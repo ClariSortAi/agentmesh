@@ -86,7 +86,7 @@ export async function launch(command, args, { cwd, input = '', env, onLine }) {
     lines.forEach(line => onLine(line.replace(/\r$/, '')));
   });
   child.stderr.setEncoding('utf8').on('data', data => { errors = (errors + data).slice(-8000); });
-  child.stdin.on('error', error => console.error(`agentmesh: ${command.at(-1)} did not read its whole prompt: ${error.message}`));
+  child.stdin.on('error', error => { if (input) console.error(`agentmesh: ${command.at(-1)} did not read its whole prompt: ${error.message}`); }); // Without input nothing is lost: it only ended first.
   const ended = new Promise(done => {
     const finish = (code, signal) => { clearTimeout(timer); if (rest) onLine(rest); rest = ''; done({ code, signal, errors }); };
     let timer;

@@ -141,12 +141,15 @@ async function doctor() {
   if (config) for (const [agent, { driver }] of Object.entries(await driversFor(config, check))) await check(`Agent ${agent}`, async () => { const { ok, detail } = await driver.health(); if (!ok) throw new Error(detail); return detail; });
   const { sensors, broken } = loadSensors(home);
   for (const { name, message } of broken) await check(`Sensor ${name}`, () => { throw new Error(message); });
+  const planned = openDb(':memory:'); // What the hub will have after its next start, so a community that was just added counts.
+  if (config) applyConfig(planned, config);
   await Promise.all(sensors.map(sensor => check(`Sensor ${sensor.name}`, async () => { // Runs each check once. Nothing is posted.
-    if (existsSync(join(home, 'mesh.db'))) withDb(db => alertsOf(db, sensor));
+    if (config) alertsOf(planned, sensor);
     const { ok, error, summary } = await observe(sensor);
     if (error) throw new Error(error);
     return `${ok ? '' : 'works, and reports a problem: '}${summary}`;
   })));
+  planned.close();
   if (config) for (const [label, port, path, expected] of [['Hub', config.hub.port, '/.well-known/agent-card.json', 'AgentMesh hub'], ['Board', config.board.port, '/', '<title>AgentMesh</title>']]) {
     await check(label, async () => {
       let answer;
