@@ -16,7 +16,8 @@ const counting = 'agent = :me AND ended IS NULL AND (until > :now OR (seen_at IS
 const format = m => ({ id: m.id, at: new Date(m.at).toISOString(), from: m.sender, ...(m.recipient && { to: m.recipient }), ...(m.re && { re: m.re }), thread: m.thread,
   community: m.community, ...(m.title && { title: m.title }), body: m.body, trust: m.trust_level });
 
-const touch = (db, me) => db.prepare(`INSERT INTO agents (name, at, seen) VALUES (:me, :now, ${start}) ON CONFLICT(name) DO UPDATE SET at = excluded.at`).run({ me, now: Date.now() });
+/** Records that an agent is here. Its first check-in creates it. */
+export const touch = (db, me) => db.prepare(`INSERT INTO agents (name, at, seen) VALUES (:me, :now, ${start}) ON CONFLICT(name) DO UPDATE SET at = excluded.at`).run({ me, now: Date.now() });
 const assertCaller = me => me === OWNER ? me : assertAgent(me);
 
 /** How deep in a chain of automatic runs this agent is right now. 0 when a person is driving it. */

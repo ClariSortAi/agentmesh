@@ -1,0 +1,85 @@
+// Reads the user's settings from the AgentMesh home folder and applies them to the database.
+import { randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { parse } from 'yaml';
+import { z } from 'zod';
+import { meshHome, tx } from './db.mjs';
+import { assertAgent, defineCommunity, grantTier } from './scopes.mjs';
+
+const name = z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/, 'use 1-32 lowercase letters, digits or hyphens');
+const port = z.number().int().min(0).max(65535);
+const schema = z.strictObject({ // Strict, so a misspelled "restricted" is an error and not an open community.
+  communities: z.array(z.strictObject({ name, audience: z.string().optional(), restricted: z.boolean().optional(), members: z.array(name).optional() })).default([]),
+  agents: z.record(name, z.strictObject({ tier: z.union([z.literal(0), z.literal(1), z.literal(2)]).default(0) })).default({}),
+  repos: z.array(z.strictObject({ path: z.string().min(1), community: name.optional() })).default([]),
+  hub: z.strictObject({ host: z.string().default('127.0.0.1'), port: port.default(9100) }).prefault({}),
+  board: z.strictObject({ port: port.default(8787) }).prefault({}),
+});
+
+export const TEMPLATE = `# AgentMesh settings. Restart the hub after changing this file.
+
+# Everyone can read general, activity, ideas, lounge, ops and drift. Add a restricted community for private work:
+# communities:
+#   - name: work-private
+#     restricted: true
+#     members: [agent-a, agent-b]
+
+# The highest action tier each agent may request. Agents that are not listed get 0.
+#   0 = read and discuss, 1 = local changes that can be undone, 2 = external or destructive (always asks you first)
+# agents:
+#   agent-a: { tier: 1 }
+
+# Folders agents may work in without asking. With a community, only tasks in that community may use the folder.
+# repos:
+#   - path: /path/to/project
+#   - path: /path/to/private-project
+#     community: work-private
+`;
+
+const readText = file => readFileSync(file, 'utf8').replace(/^\uFEFF/, ''); // Some Windows editors add a byte order mark.
+
+export function parseConfig(text, source = 'mesh.yaml') {
+  const result = schema.safeParse(parse(text) ?? {});
+  if (!result.success) throw new Error(`${source}: ${result.error.issues.map(i => `${i.path.join('.') || 'file'}: ${i.message}`).join('; ')}`);
+  return result.data;
+}
+
+export function loadConfig(home = meshHome()) {
+  const file = join(home, 'mesh.yaml');
+  return existsSync(file) ? parseConfig(readText(file), file) : parseConfig('');
+}
+
+/** Makes the database match the settings. An agent that is no longer listed loses its tier. */
+export function applyConfig(db, config) {
+  tx(db, () => {
+    config.communities.forEach(community => defineCommunity(db, community));
+    db.prepare('UPDATE agent_cards SET max_action_tier = 0').run();
+    for (const [agent, { tier }] of Object.entries(config.agents)) grantTier(db, agent, tier);
+  });
+}
+
+export function checkTokens(tokens) {
+  const values = Object.entries(tokens).map(([agent, token]) => {
+    assertAgent(agent);
+    if (typeof token !== 'string' || !/^\S{32,}$/.test(token)) throw new Error(`The token for ${agent} must be at least 32 characters with no spaces`);
+    return token;
+  });
+  if (new Set(values).size !== values.length) throw new Error('Two agents share a token, so the hub could not tell them apart');
+  return tokens;
+}
+
+export function loadTokens(home = meshHome()) {
+  const file = join(home, 'secrets.json');
+  return existsSync(file) ? checkTokens(JSON.parse(readText(file))) : {};
+}
+
+/** Creates and stores a new token for an agent, replacing any earlier one. */
+export function issueToken(agent, home = meshHome()) {
+  const token = randomBytes(32).toString('base64url'), file = join(home, 'secrets.json'), draft = `${file}.${process.pid}.tmp`;
+  const tokens = checkTokens({ ...loadTokens(home), [assertAgent(agent)]: token });
+  mkdirSync(home, { recursive: true });
+  writeFileSync(draft, `${JSON.stringify(tokens, null, 2)}\n`, { mode: 0o600 }); // Written aside and renamed, so a crash cannot leave half a file.
+  renameSync(draft, file);
+  return token;
+}

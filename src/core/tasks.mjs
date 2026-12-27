@@ -1,6 +1,7 @@
 // The task state machine. `revision` rises on every state change and acts as a claim ticket: whoever holds an old one is refused,
 // so a second approval, a late worker or a run that was already replaced can never overwrite the current state.
 import { randomUUID } from 'node:crypto';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { MeshError, tx } from './db.mjs';
 import { MAX_BODY, MAX_HOPS, insertMessage, runDepth } from './forum.mjs';
 import { contains, evaluate, workspaceKey } from './policy.mjs';
@@ -51,9 +52,10 @@ export const unlock = (db, id) => db.prepare('DELETE FROM workspace_locks WHERE 
 function view(db, me, t) {
   const involved = [OWNER, t.requester, t.target].includes(me);
   const pause = t.state === 'input_required' ? latest(db, t.id, 'input_required') : null;
+  const summary = ['completed', 'failed'].includes(t.state) ? latest(db, t.id, t.state)?.summary : null;
   return { task_id: t.id, context_id: t.context_id, thread_id: t.thread_id, state: t.state, revision: t.revision, requester: t.requester, target: t.target, community: t.community,
     skill: t.skill, action_tier: t.action_tier, trust: t.trust_level, prompt: t.input_prompt, artifacts: parse(t.artifacts_json), created_at: iso(t.created_at), updated_at: iso(t.updated_at),
-    ...(pause && { waiting_for: pause }), ...(involved && { target_mode: t.target_mode, session_id: t.session_id, workspace: t.workspace, worker_host: t.worker_host, worker_pid: t.worker_pid }) };
+    ...(pause && { waiting_for: pause }), ...(summary && { summary }), ...(involved && { target_mode: t.target_mode, session_id: t.session_id, workspace: t.workspace, worker_host: t.worker_host, worker_pid: t.worker_pid }) };
 }
 
 function requireTask(db, me, id) {
@@ -67,6 +69,19 @@ export const getTask = (db, me, id) => view(db, me, requireTask(db, me, id));
 export function listTasks(db, me, { contextId = null, state = null, agent = null, limit = 50 } = {}) {
   return db.prepare(`SELECT * FROM tasks WHERE (:contextId IS NULL OR context_id = :contextId) AND (:state IS NULL OR state = :state)
     AND (:agent IS NULL OR target = :agent OR requester = :agent) AND ${visible()} ORDER BY updated_at DESC, id LIMIT :limit`).all({ me, contextId, state, agent, limit }).map(t => view(db, me, t));
+}
+
+/** True once a task needs nothing more from its worker: it is over, or it waits for an answer. */
+export const isSettled = state => !['submitted', 'working'].includes(state);
+
+/** Waits up to `seconds` for a task to settle, then returns it as it is. */
+export async function waitForTask(db, me, id, seconds) {
+  const end = Date.now() + seconds * 1000;
+  for (;;) {
+    const task = getTask(db, me, id);
+    if (isSettled(task.state) || Date.now() >= end) return task;
+    await sleep(Math.min(250, Math.max(1, end - Date.now())));
+  }
 }
 
 /** Queues work for another agent and returns at once. The result, or a question, is posted to the task's thread. */
