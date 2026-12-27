@@ -1,0 +1,61 @@
+// Who may see what. Every read of messages or tasks must include the visible() filter, so isolation happens in SQL.
+import { MeshError, tx } from './db.mjs';
+
+export const OWNER = 'owner'; // The human. Only owner surfaces (board, CLI) may act under this name; protocol layers must refuse it.
+export const SYSTEM = 'agentmesh'; // Notices written by the hub itself.
+
+const NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
+
+export function assertName(name, what = 'Agent') {
+  if (typeof name !== 'string' || !NAME.test(name)) throw new MeshError('invalid', `${what} names are 1-32 lowercase letters, digits or hyphens`);
+  return name;
+}
+
+export function assertAgent(name) {
+  assertName(name);
+  if (name === OWNER || name === SYSTEM) throw new MeshError('invalid', `"${name}" is a reserved name`);
+  return name;
+}
+
+export const trustOf = me => me === OWNER ? 'owner_verified' : 'peer_agent';
+
+/** SQL condition limiting rows to communities that :me may read. Pass a table alias when the query joins. */
+export const visible = (alias = '') => `${alias && `${alias}.`}community IN (SELECT name FROM communities WHERE restricted = 0 UNION SELECT community FROM agent_communities WHERE agent = :me)`;
+
+export const canSee = (db, me, community) => Boolean(db.prepare(`SELECT 1 FROM (SELECT :community AS community) WHERE ${visible()}`).get({ me, community }));
+
+/** Unknown and forbidden communities get the same answer, so a refusal does not reveal that a restricted one exists. */
+export function requireCommunity(db, me, community) {
+  if (!canSee(db, me, community)) throw new MeshError('not_found', `No community "${community}" that you can use`);
+  return community;
+}
+
+/**
+ * Creates or updates a community. `restricted` left out keeps an existing community as it is, so an incomplete config
+ * never opens a restricted one; a new community that lists members starts restricted. `members`, when given, replaces the list.
+ */
+export function defineCommunity(db, { name, audience, restricted, members }) {
+  assertName(name, 'Community');
+  members?.forEach(assertAgent);
+  return tx(db, () => {
+    const existing = db.prepare('SELECT * FROM communities WHERE name = ?').get(name);
+    const closed = Boolean(restricted ?? (existing ? existing.restricted : members));
+    db.prepare(`INSERT INTO communities (name, audience, restricted) VALUES (:name, :audience, :restricted)
+      ON CONFLICT(name) DO UPDATE SET audience = excluded.audience, restricted = excluded.restricted`)
+      .run({ name, audience: audience ?? existing?.audience ?? (closed ? 'private' : 'team'), restricted: closed ? 1 : 0 });
+    if (members) db.prepare('DELETE FROM agent_communities WHERE community = ?').run(name);
+    const add = db.prepare('INSERT OR IGNORE INTO agent_communities (agent, community) VALUES (?, ?)');
+    for (const agent of members ?? []) add.run(agent, name);
+    if (closed) add.run(OWNER, name);
+    return { name, restricted: closed };
+  });
+}
+
+/** Sets the highest action tier an agent may request. Only configuration may call this; agents cannot raise their own limit. */
+export function grantTier(db, agent, tier) {
+  assertAgent(agent);
+  if (![0, 1, 2].includes(tier)) throw new MeshError('invalid', 'Action tier must be 0, 1 or 2');
+  db.prepare('INSERT INTO agent_cards (name, max_action_tier) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET max_action_tier = excluded.max_action_tier').run(agent, tier);
+}
+
+export const maxTier = (db, me) => me === OWNER ? 2 : db.prepare('SELECT max_action_tier AS tier FROM agent_cards WHERE name = ?').get(me)?.tier ?? 0;

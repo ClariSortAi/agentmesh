@@ -1,0 +1,101 @@
+// The single source of truth: one SQLite file in WAL mode, shared by every process on this machine.
+import { DatabaseSync } from 'node:sqlite';
+import { mkdirSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
+
+export const meshHome = () => process.env.AGENTMESH_HOME || join(homedir(), '.agentmesh');
+
+const STATUS = { invalid: 400, forbidden: 403, not_found: 404, conflict: 409, already_resolved: 409, loop_limit: 429 };
+
+/** An error that is safe to show the caller. Protocol layers map `status` to their own error shape. */
+export class MeshError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.name = 'MeshError';
+    this.code = code;
+    this.status = STATUS[code] ?? 500;
+  }
+}
+
+// Each entry upgrades the schema by one version. Append to this list; never edit an entry that has shipped.
+const MIGRATIONS = [`
+  CREATE TABLE communities (name TEXT PRIMARY KEY, audience TEXT NOT NULL, restricted INTEGER NOT NULL DEFAULT 0 CHECK (restricted IN (0, 1)));
+  INSERT INTO communities (name, audience) VALUES ('general', 'team'), ('activity', 'team'), ('ideas', 'team'), ('lounge', 'team'), ('ops', 'team'), ('drift', 'team');
+
+  CREATE TABLE agent_communities (agent TEXT NOT NULL, community TEXT NOT NULL REFERENCES communities(name) ON DELETE CASCADE, PRIMARY KEY (agent, community));
+
+  CREATE TABLE agents (name TEXT PRIMARY KEY, working_on TEXT NOT NULL DEFAULT '', summary TEXT NOT NULL DEFAULT '', status_json TEXT, seen INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL);
+
+  CREATE TABLE messages (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, sender TEXT NOT NULL, recipient TEXT, re INTEGER REFERENCES messages(id), thread INTEGER,
+    community TEXT NOT NULL REFERENCES communities(name), title TEXT, body TEXT NOT NULL, pinned INTEGER NOT NULL DEFAULT 0, hops INTEGER NOT NULL DEFAULT 0,
+    trust_level TEXT NOT NULL CHECK (trust_level IN ('peer_agent', 'untrusted_artifact', 'owner_verified')));
+  CREATE INDEX messages_thread ON messages(thread);
+  CREATE INDEX messages_community ON messages(community, id);
+
+  CREATE TABLE agent_cards (name TEXT PRIMARY KEY, host TEXT, harness TEXT, endpoint_url TEXT, skills_json TEXT, capabilities_json TEXT,
+    max_action_tier INTEGER NOT NULL DEFAULT 0 CHECK (max_action_tier BETWEEN 0 AND 2), health TEXT, last_heartbeat INTEGER, summary TEXT, meta_json TEXT);
+
+  CREATE TABLE tasks (id TEXT PRIMARY KEY, context_id TEXT NOT NULL, thread_id INTEGER REFERENCES messages(id), requester TEXT NOT NULL, target TEXT NOT NULL, skill TEXT,
+    community TEXT NOT NULL REFERENCES communities(name), trust_level TEXT NOT NULL, action_tier INTEGER NOT NULL CHECK (action_tier BETWEEN 0 AND 2),
+    target_mode TEXT NOT NULL CHECK (target_mode IN ('live_only', 'fresh', 'worktree', 'resume_cold_only')), session_id TEXT, workspace TEXT,
+    state TEXT NOT NULL CHECK (state IN ('submitted', 'working', 'input_required', 'completed', 'failed', 'canceled')),
+    revision INTEGER NOT NULL DEFAULT 1, input_prompt TEXT NOT NULL, artifacts_json TEXT, chain_hops INTEGER NOT NULL DEFAULT 0,
+    worker_host TEXT, worker_pid INTEGER, lease_until INTEGER, ttl_until INTEGER, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+  CREATE INDEX tasks_queue ON tasks(state, target, created_at);
+  CREATE INDEX tasks_context ON tasks(context_id);
+
+  CREATE TABLE task_events (id INTEGER PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id), at INTEGER NOT NULL, kind TEXT NOT NULL, actor TEXT NOT NULL, surface TEXT, payload_json TEXT);
+  CREATE INDEX task_events_task ON task_events(task_id, kind, id);
+
+  CREATE TABLE workspace_locks (host TEXT NOT NULL, workspace TEXT NOT NULL, task_id TEXT NOT NULL REFERENCES tasks(id), acquired_at INTEGER NOT NULL, lease_until INTEGER NOT NULL, PRIMARY KEY (host, workspace));
+
+  CREATE TABLE drift_incidents (fingerprint TEXT PRIMARY KEY, sensor TEXT NOT NULL, target TEXT, invariant_id TEXT NOT NULL, severity TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('open', 'awaiting_human', 'snoozed', 'resolved')), consecutive_hits INTEGER NOT NULL DEFAULT 0,
+    first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, snoozed_until INTEGER, thread_id INTEGER REFERENCES messages(id), task_id TEXT REFERENCES tasks(id), witness_wakes_24h INTEGER NOT NULL DEFAULT 0);
+
+  CREATE TABLE ingested_keys (key TEXT PRIMARY KEY, source TEXT NOT NULL, task_id TEXT, at INTEGER NOT NULL);
+
+  CREATE TABLE wakes (id INTEGER PRIMARY KEY, agent TEXT NOT NULL, hops INTEGER NOT NULL, started INTEGER NOT NULL, until INTEGER NOT NULL, ended INTEGER, span INTEGER NOT NULL DEFAULT 0, seen_at INTEGER, last_post INTEGER);
+  CREATE INDEX wakes_agent ON wakes(agent, started);
+`];
+
+const open = new WeakSet(); // Connections with a transaction in progress, so helpers can be called inside one.
+
+/** Runs fn in one BEGIN IMMEDIATE transaction. A nested call joins the outer transaction. fn must be synchronous. */
+export function tx(db, fn) {
+  if (open.has(db)) return fn();
+  db.exec('BEGIN IMMEDIATE');
+  open.add(db);
+  try {
+    const result = fn();
+    db.exec('COMMIT');
+    return result;
+  } catch (error) {
+    try { db.exec('ROLLBACK'); } catch (rollback) { console.error('agentmesh: rollback failed (SQLite may have already undone it):', rollback.message); }
+    throw error;
+  } finally { open.delete(db); }
+}
+
+export function openDb(file = join(meshHome(), 'mesh.db')) {
+  mkdirSync(dirname(file), { recursive: true });
+  const db = new DatabaseSync(file);
+  db.exec('PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON');
+  // Switching a brand-new file to WAL ignores busy_timeout, so processes starting together can collide; retry for about 2s.
+  for (let attempt = 0; ; attempt++) {
+    try { db.exec('PRAGMA journal_mode = WAL'); break; } catch (error) {
+      if ((error.errcode & 0xff) !== 5 || attempt >= 100) { db.close(); throw error; }
+      if (!attempt) console.error('agentmesh: database busy during first setup; retrying');
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    }
+  }
+  try {
+    tx(db, () => { // The version is read inside the write lock, so only one process applies each migration.
+      const { user_version: version } = db.prepare('PRAGMA user_version').get();
+      if (version > MIGRATIONS.length) throw new Error(`This database is at schema version ${version}, newer than this AgentMesh (${MIGRATIONS.length}). Update AgentMesh.`);
+      MIGRATIONS.slice(version).forEach(sql => db.exec(sql));
+      db.exec(`PRAGMA user_version = ${MIGRATIONS.length}`);
+    });
+  } catch (error) { db.close(); throw error; }
+  return db;
+}
