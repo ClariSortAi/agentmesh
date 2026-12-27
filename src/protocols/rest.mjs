@@ -3,11 +3,13 @@ import { z } from 'zod';
 import { agentBrief } from '../core/brief.mjs';
 import { MeshError } from '../core/db.mjs';
 import { MAX_BODY, post, touch } from '../core/forum.mjs';
+import { MAX_SESSIONS, STATES } from '../core/sessions.mjs';
 import { duration } from '../sensors/collectors/shared.mjs';
 import { receivePulse } from '../sensors/runner.mjs';
 
 export const MAX_META = 7000; // A card holds 8000 characters, and the hub adds a few fields of its own.
 const name = z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/, 'use 1-32 lowercase letters, digits or hyphens'), id = z.number().int().positive();
+const session = z.strictObject({ id: z.string().min(1).max(64), project: z.string().min(1).max(100), branch: z.string().max(100).optional(), title: z.string().max(200).optional(), state: z.enum(STATES), at: z.iso.datetime() });
 const pulse = z.strictObject({
   ok: z.boolean().default(true), summary: z.string().max(4000).default(''), working_on: z.string().max(500).optional(),
   meta: z.record(z.string(), z.unknown()).refine(meta => JSON.stringify(meta).length <= MAX_META, `must stay under ${MAX_META} characters as JSON`).default({}),
@@ -15,6 +17,7 @@ const pulse = z.strictObject({
   sensor: name.default('pulse'), // Tells several reports by one agent apart.
   every: duration.optional(), // How often the next one comes. After three times that long without one, the agent shows as offline.
   post: z.boolean().default(true),
+  sessions: z.array(session).max(MAX_SESSIONS).optional(), // Replaces the ones it reported for this community before.
 }).refine(p => p.summary.trim() || p.working_on !== undefined || !p.ok, 'needs "summary" or "working_on"');
 const message = z.strictObject({ body: z.string().min(1).max(MAX_BODY), title: z.string().min(1).max(200).optional(), to: name.optional(), re: id.optional(), community: name.optional() });
 

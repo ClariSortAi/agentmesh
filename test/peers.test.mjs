@@ -13,6 +13,7 @@ import { TEMPLATE, applyConfig, loadConfig, loadTokens, parseConfig } from '../s
 import { openDb } from '../src/core/db.mjs';
 import { history, post } from '../src/core/forum.mjs';
 import { OWNER, SYSTEM } from '../src/core/scopes.mjs';
+import { listSessions } from '../src/core/sessions.mjs';
 import { HARNESS, addPeer, peerSetup, sensorFor, withPeer } from '../src/core/setup.mjs';
 import { delegate } from '../src/core/tasks.mjs';
 import { serveHub } from '../src/protocols/http.mjs';
@@ -139,6 +140,21 @@ test('a worker on another machine shows its sessions on the hub, each where it b
   assert.equal(brief.agent.meta.recent, 1);
   assert.doesNotMatch(JSON.stringify(brief), /acme/);
   assert.match(history(db, 'alpha', { community: 'work-private' })[0].body, /acme/);
+  const listed = await until(() => { const all = listSessions(db, OWNER, { agent: 'laptop' }); return all.length === 2 && all; }, 'the list of sessions');
+  assert.deepEqual(listed.map(s => [s.project, s.community]).sort(), [['acme', 'work-private'], ['shop', 'activity']]);
+  assert.deepEqual(brief.sessions.map(s => [s.project, s.state]), [['shop', 'working']]);
+});
+
+test('sessions from another machine replace only what that report covered', async t => {
+  const { db, call } = await mesh(t), laptop = call('laptop'), at = new Date().toISOString(), one = (id, project, state = 'open') => ({ id, project, state, at });
+  const send = (sessions, extra) => laptop('/v1/agents/laptop/pulse', { summary: 'x', every: '1m', sessions, ...extra }), names = me => listSessions(db, me).map(s => s.project).sort();
+  await send([one('a', 'shop'), one('b', 'api', 'working')]); await send([one('c', 'acme')], { community: 'work-private' });
+  assert.deepEqual([names('guest'), names('alpha')], [['api', 'shop'], ['acme', 'api', 'shop']]);
+  await send([one('a', 'shop')]); await laptop('/v1/agents/laptop/pulse', { summary: 'No list in this one' });
+  assert.deepEqual([names('guest'), names('alpha')], [['shop'], ['acme', 'shop']]);
+  assert.deepEqual((await Promise.all([[one('a', 'x', 'asleep')], [{ ...one('a', 'x'), private_title: 'x' }], Array.from({ length: 101 }, (_, i) => one(String(i), 'x'))].map(list => send(list)))).map(r => r.status), [400, 400, 400]);
+  const [report] = reportsOf(codexSensor('/x'), { ok: true, summary: 'x', sessions: [{ ...one('a', 'shop'), private_title: 'A client name' }] });
+  assert.doesNotMatch(JSON.stringify(report), /client/, 'a title that is not shared stays on its machine');
 });
 
 test('what a worker sends says what is wrong, and leaves decisions about the hub to the hub', () => {

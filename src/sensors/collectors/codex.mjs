@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import * as zlib from 'node:zlib';
 import { z } from 'zod';
-import { ONE_DEFAULT, isTemporary, oneDefault, parseJson, path, projectName, readPart, reportSessions, repositoryOf, samePath, sessionOptions } from './shared.mjs';
+import { MINUTE, ONE_DEFAULT, isTemporary, oneDefault, parseJson, path, projectName, readPart, reportSessions, repositoryOf, samePath, sessionOptions } from './shared.mjs';
 
 const HEAD = 1024 * 1024, TAIL = 256 * 1024;
 export const codexSchema = z.strictObject({ type: z.literal('codex_sessions'), home: path.optional(), ...sessionOptions }).refine(oneDefault, ONE_DEFAULT);
@@ -47,7 +47,7 @@ export async function codexSessions(check, signal, context = {}) {
       const start = samePath(about.cwd), id = about.id ?? basename(file), active = now - info.mtimeMs <= check.active_within;
       if (isTemporary(start) || sessions.get(id)?.at >= info.mtimeMs) continue;
       const repository = repositoryOf(start), folders = [start, ...[...about.runtime_workspace_roots ?? [], ...await laterFolders(full)].filter(folder => typeof folder === 'string').map(samePath), repository?.folder].filter(Boolean);
-      sessions.set(id, { id, at: info.mtimeMs, active, folders, project: projectName(repository?.folder ?? start), title: titles.get(id),
+      sessions.set(id, { id, at: info.mtimeMs, active, state: now - info.mtimeMs < 2 * MINUTE ? 'working' : active ? 'open' : 'recent', folders, project: projectName(repository?.folder ?? start), title: titles.get(id),
         branch: about.git?.branch ?? (active ? repository?.branch : null), repository: about.git?.repository_url }); // What is checked out now says nothing about an older session.
     } catch (error) { if (signal?.aborted) throw error; console.error(`agentmesh: could not read a Codex session file (${error.code ?? error.message})`); }
   }

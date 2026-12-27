@@ -24,13 +24,16 @@ function fitting(sensor, meta = {}) {
   return {};
 }
 
+/** Titles that are not meant for other agents stay on this machine. */
+const shown = sessions => sessions && { sessions: sessions.map(({ private_title: _, ...session }) => session) };
+
 /** The reports for one result: the sensor's own community first, then one for each community its rules lead to. */
 export function reportsOf(sensor, result) {
   const { routes = [], ...own } = result, wrong = breaches(sensor, own).filter(rule => rule.breach).map(rule => rule.breach), shared = { sensor: sensor.name, every: `${Math.round(sensor.every / 1000)}s`, post: sensor.post };
   if (own.error) return [{ ...shared, community: sensor.community, ok: false, summary: 'The check could not run; the log on its machine has the details' }];
   const failed = wrong.filter(text => own.ok || text !== (sensor.message ?? 'The check reports a problem'));
-  return [{ ...shared, community: sensor.community, ok: !wrong.length, summary: [...failed, own.summary].filter(Boolean).join('. ').slice(0, 4000), meta: fitting(sensor, own.meta), ...(own.key && { key: `${own.key} ${wrong.length}` }) },
-    ...routes.map(({ community, ok, summary, meta, key }) => ({ ...shared, community, ok, summary: summary.slice(0, 4000), meta: fitting(sensor, meta), key }))];
+  return [{ ...shared, community: sensor.community, ok: !wrong.length, summary: [...failed, own.summary].filter(Boolean).join('. ').slice(0, 4000), meta: fitting(sensor, own.meta), ...shown(own.sessions), ...(own.key && { key: `${own.key} ${wrong.length}` }) },
+    ...routes.map(({ community, ok, summary, meta, key, sessions }) => ({ ...shared, community, ok, summary: summary.slice(0, 4000), meta: fitting(sensor, meta), ...shown(sessions), key }))];
 }
 
 export async function sendPulse({ url, token, agent }, report, signal) {

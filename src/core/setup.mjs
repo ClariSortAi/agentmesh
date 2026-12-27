@@ -85,8 +85,8 @@ const RULES = `  # Decide who may see which project. The first rule that matches
   # redact_patterns: ["Project Name"]
   # summary: true                   # also show session titles`;
 const SENSORS = {
-  'claude-code': agent => `agent: ${agent}\nevery: 5m\ncheck:\n  type: claude_sessions\n${RULES}\n`,
-  codex: agent => `agent: ${agent}\nevery: 5m\ncheck:\n  type: codex_sessions\n${RULES}\n`,
+  'claude-code': agent => `agent: ${agent}\nevery: 1m\ncheck:\n  type: claude_sessions\n${RULES}\n`,
+  codex: agent => `agent: ${agent}\nevery: 1m\ncheck:\n  type: codex_sessions\n${RULES}\n`,
   hermes: agent => `agent: ${agent}\nevery: 5m\nmessage: Hermes needs attention\ncheck:\n  type: hermes
   # home: ~/.hermes                 # found by itself in the usual places
   # fail_patterns: ["not logged in"] # words in a job's latest answer that mean it failed

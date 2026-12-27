@@ -42,24 +42,43 @@ async function openSessions(folder) {
   return open;
 }
 
+const stateOf = live => !live ? 'recent' : live.status === 'waiting' ? 'waiting' : live.status === 'busy' ? 'working' : 'open';
+
+/** What a file says, read again only after it changed. With many sessions, most files are the same as last time. */
+const known = new Map();
+async function contents(file, { mtimeMs, size }) {
+  const before = known.get(file);
+  if (before?.mtimeMs === mtimeMs && before.size === size) return before;
+  const now = { mtimeMs, size, last: await lately(file), first: await firstFolder(file) };
+  if (known.size > 2000) known.clear();
+  known.set(file, now);
+  return now;
+}
+
 export async function claudeSessions(check, signal, context = {}) {
   const now = context.now ?? Date.now(), home = check.home ?? process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude'), root = join(home, 'projects');
   if (!existsSync(root)) throw new Error('There is no Claude Code projects folder here; set "home" in the check');
-  const open = await openSessions(join(home, 'sessions')), sessions = [];
+  const open = await openSessions(join(home, 'sessions')), sessions = [], tried = new Set();
   for (const project of (await readdir(root, { withFileTypes: true })).filter(entry => entry.isDirectory())) {
     for (const name of (await readdir(join(root, project.name))).filter(file => file.endsWith('.jsonl'))) { // Subagents have folders of their own and are not counted.
       signal?.throwIfAborted();
       const file = join(root, project.name, name), id = basename(name, '.jsonl');
       try {
         const info = await stat(file), live = open.get(id);
-        if (now - info.mtimeMs > check.within) continue;
-        const last = await lately(file), first = await firstFolder(file), folders = [...new Set([first, ...last.folders, live?.cwd].filter(Boolean).map(samePath))];
+        tried.add(id);
+        if (!live && now - info.mtimeMs > check.within) continue;
+        const { last, first } = await contents(file, info), folders = [...new Set([first, ...last.folders, live?.cwd].filter(Boolean).map(samePath))];
         if (!folders.length || isTemporary(folders[0])) continue; // Nothing was said yet, or a test run.
         const place = [last.folders[0], first].filter(Boolean).map(samePath), repository = place.map(repositoryOf).find(Boolean);
-        sessions.push({ id, at: info.mtimeMs, active: live?.status === 'busy' || now - info.mtimeMs <= check.active_within, place: project.name, folders: [...folders, repository?.folder].filter(Boolean),
-          project: projectName(repository?.folder ?? place.at(-1)), branch: last.branch && last.branch !== 'HEAD' ? last.branch : null, title: last.title });
+        sessions.push({ id, at: info.mtimeMs, state: stateOf(live), active: live?.status === 'busy' || now - info.mtimeMs <= check.active_within, place: project.name, folders: [...folders, repository?.folder].filter(Boolean),
+          project: projectName(repository?.folder ?? place.at(-1)), branch: last.branch && last.branch !== 'HEAD' ? last.branch : null, title: last.title ?? live?.name });
       } catch (error) { if (signal?.aborted) throw error; console.error(`agentmesh: could not read a Claude Code session file (${error.code ?? error.message})`); }
     }
+  }
+  for (const [id, live] of open) { // Just opened: nothing was said yet, so there is no file.
+    if (tried.has(id) || typeof live.cwd !== 'string' || isTemporary(samePath(live.cwd))) continue;
+    const folder = samePath(live.cwd), repository = repositoryOf(folder);
+    sessions.push({ id, at: live.startedAt ?? now, state: stateOf(live), active: live.status === 'busy', folders: [folder, repository?.folder].filter(Boolean), project: projectName(repository?.folder ?? folder), branch: repository?.branch, title: live.name });
   }
   return reportSessions('Claude Code', sessions, check, { ...context, now });
 }

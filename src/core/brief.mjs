@@ -3,6 +3,7 @@ import { MeshError } from './db.mjs';
 import { history } from './forum.mjs';
 import { HEARTBEAT_MS } from './reconciler.mjs';
 import { OWNER, SYSTEM, visible } from './scopes.mjs';
+import { countSessions, listSessions } from './sessions.mjs';
 import { listTasks } from './tasks.mjs';
 
 const iso = ms => ms == null ? null : new Date(ms).toISOString();
@@ -33,10 +34,10 @@ export function agentBrief(db, me, { agent, hours = 24 } = {}) {
   const agents = listAgents(db), since = iso(Date.now() - hours * 3_600_000);
   if (!agent) {
     return { hours, agents: agents.map(a => {
-      const tasks = listTasks(db, me, { agent: a.name, limit: 100 });
+      const tasks = listTasks(db, me, { agent: a.name, limit: 100 }), sessions = listSessions(db, me, { agent: a.name });
       return { name: a.name, health: a.health, working_on: a.working_on, last_seen: a.last_seen, summary: a.summary,
         tasks: { recent: tasks.filter(t => t.updated_at >= since).length, working: tasks.filter(t => t.state === 'working').length, waiting_for_input: tasks.filter(t => t.state === 'input_required').length },
-        open_incidents: openIncidents(db, me, a.name).length };
+        ...(sessions.length && { sessions: countSessions(sessions) }), open_incidents: openIncidents(db, me, a.name).length };
     }) };
   }
   const name = agent.trim().toLowerCase().replace(/^@/, '').replace(/[\s_]+/g, '-'); // People say "Build Bot"; the agent is build-bot.
@@ -44,7 +45,8 @@ export function agentBrief(db, me, { agent, hours = 24 } = {}) {
   if (!card) throw new MeshError('not_found', `No agent named "${name}". Known agents: ${agents.map(a => a.name).join(', ') || 'none yet'}`);
   const mentions = new RegExp(`(?<![\\w@./-])@${name}(?![a-z0-9-])`, 'i');
   const messages = history(db, me, { limit: 500 }).filter(m => m.at >= since && (m.from === name || m.to === name || mentions.test(m.body)));
-  return { hours, agent: card, recent_messages: messages.slice(-15).map(m => ({ ...m, body: clip(m.body, 500) })),
+  const sessions = listSessions(db, me, { agent: name });
+  return { hours, agent: card, ...(sessions.length && { session_counts: countSessions(sessions), sessions: sessions.slice(0, 20).map(({ agent: _, restricted: __, ...s }) => s) }), recent_messages: messages.slice(-15).map(m => ({ ...m, body: clip(m.body, 500) })),
     recent_tasks: listTasks(db, me, { agent: name, limit: 20 }).filter(t => t.updated_at >= since || !['completed', 'failed', 'canceled'].includes(t.state)).map(shortTask),
     open_incidents: openIncidents(db, me, name) };
 }

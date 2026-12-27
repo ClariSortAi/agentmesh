@@ -8,9 +8,10 @@ import { expand } from '../core/config.mjs';
 import { MeshError, tx } from '../core/db.mjs';
 import { insertMessage, status, touch } from '../core/forum.mjs';
 import { SYSTEM, assertAgent, canSee, requireCommunity } from '../core/scopes.mjs';
+import { saveSessions } from '../core/sessions.mjs';
 import { cancel, delegate } from '../core/tasks.mjs';
 import { checkSchema, runCheck } from './builtins.mjs';
-import { duration, iso, routesOf } from './collectors/shared.mjs';
+import { MINUTE, duration, iso, routesOf } from './collectors/shared.mjs';
 
 const TRUST = 'untrusted_artifact', DAY = 86_400_000, MAX_RUNS = 2, MAX_META = 8000;
 const name = z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/, 'use 1-32 lowercase letters, digits or hyphens');
@@ -160,7 +161,8 @@ export function record(db, sensor, result, { repos = [], now = Date.now() } = {}
   return tx(db, () => {
     const community = alertsOf(db, sensor), { routes = [], ...own } = result, full = { ok: false, summary: '', meta: {}, ...own };
     updateCard(db, sensor, { ...full, summary: full.error ?? full.summary }, now);
-    const posted = postPulse(db, sensor, full, now);
+    const posted = postPulse(db, sensor, full, now), listed = [{ community: sensor.community, sessions: own.sessions }, ...routes].flatMap(part => (part.sessions ?? []).map(s => ({ ...s, community: part.community })));
+    if (sensor.agent && own.sessions) saveSessions(db, { source: sensor.name, agent: sensor.agent, community: sensor.from && sensor.community }, listed, now + 3 * (sensor.every ?? 5 * MINUTE)); // Three missed reports, and they are gone.
     for (const { community: room, ...report } of routes) postPulse(db, { ...sensor, community: room }, report, now, `pulse:${sensor.name}:${room}`); // What is news in one community says nothing about another.
     for (const rule of breaches(sensor, full)) judge(db, sensor, rule, full.error ?? full.summary, { community, repos, now });
     return { posted };
@@ -173,15 +175,15 @@ const PUSHED = '/'; // Between the agent and the sensor in the name of a pushed 
  * Stores a report that an agent sent about itself. It gets the same treatment as a local sensor's, but is posted under the agent's own name.
  * The status line and the card can be read by every agent, so a report for a restricted community changes neither.
  */
-export function receivePulse(db, me, { sensor = 'pulse', ok, summary = '', working_on: workingOn, meta = {}, community = 'activity', key, every, post = true }, { now = Date.now() } = {}) {
+export function receivePulse(db, me, { sensor = 'pulse', ok, summary = '', working_on: workingOn, meta = {}, community = 'activity', key, every, post = true, sessions }, { now = Date.now() } = {}) {
   assertAgent(me);
   return tx(db, () => {
     requireCommunity(db, me, community);
     touch(db, me);
     const open = !isRestricted(db, community), { expected_by: _, ...details } = meta;
     if (open && workingOn !== undefined) status(db, me, workingOn);
-    const from = { name: `${me}${PUSHED}${sensor}`, agent: me, from: me, community, post, check: {}, severity: 'medium', after: 2, clear_after: 2, invariants: [] };
-    const { posted } = record(db, from, { ok, summary, key, meta: { ...details, ...(every && { expected_by: iso(now + 3 * every) }) } }, { now });
+    const from = { name: `${me}${PUSHED}${sensor}`, agent: me, from: me, community, post, every, check: {}, severity: 'medium', after: 2, clear_after: 2, invariants: [] };
+    const { posted } = record(db, from, { ok, summary, key, sessions, meta: { ...details, ...(every && { expected_by: iso(now + 3 * every) }) } }, { now });
     return { agent: me, community, posted, card_updated: open };
   });
 }

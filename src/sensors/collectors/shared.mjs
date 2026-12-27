@@ -7,6 +7,7 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { expand } from '../../core/config.mjs';
+import { MAX_SESSIONS, STATES } from '../../core/sessions.mjs';
 
 export const MINUTE = 60_000, HOUR = 3_600_000, DAY = 86_400_000;
 const UNIT = { s: 1000, m: MINUTE, h: HOUR, d: DAY };
@@ -132,7 +133,9 @@ export function reportSessions(label, sessions, check, { community: own = 'activ
   return { ...mine, routes: results.filter(result => result.community !== own) };
 }
 
-function describe(label, sessions, { within, summary: titles, limit }, clean, now) {
+const IMPORTANCE = Object.fromEntries(STATES.map((state, i) => [state, i]));
+function describe(label, all, { within, summary: titles, limit }, clean, now) {
+  const sessions = all.filter(s => now - s.at <= within); // One that is still open is listed even when it has been quiet for longer.
   const span = within % DAY || within === DAY ? `${Math.round(within / HOUR)} h` : `${within / DAY} days`, projects = new Map();
   for (const s of sessions) {
     const name = clean(s.project, 60), known = projects.get(name);
@@ -146,7 +149,10 @@ function describe(label, sessions, { within, summary: titles, limit }, clean, no
     summary: sessions.length ? `${label}: ${active} active, ${plural(sessions.length, 'session')} in the last ${span}. ${shown.map(line).join('; ')}${projects.size > shown.length ? `; and ${projects.size - shown.length} more` : ''}.${latest ? ` Latest: ${clean(latest, 160)}` : ''}`
       : `${label}: no sessions to show here in the last ${span}.`,
     meta: { active, recent: sessions.length, hours: Math.round(within / HOUR), last_active: sessions.length ? iso(sessions[0].at) : null,
-      sessions: sessions.slice(0, limit).map(s => ({ project: clean(s.project, 60), ...(s.branch && { branch: clean(s.branch, 60) }), last_active: iso(s.at), active: s.active, ...(titles && s.title && { title: clean(s.title, 160) }) })) },
+    },
+    // The hub keeps these one by one. A title that was not shared with the agents is for the owner's own board.
+    sessions: [...all].sort((a, b) => IMPORTANCE[a.state] - IMPORTANCE[b.state] || b.at - a.at).slice(0, MAX_SESSIONS)
+      .map(s => ({ id: digest(s.id).slice(0, 12), project: clean(s.project, 60) || 'unnamed', ...(s.branch && { branch: clean(s.branch, 60) }), ...(s.title && { [titles ? 'title' : 'private_title']: clean(s.title, 160) }), state: s.state, at: iso(s.at) })),
     key: digest(sessions.filter(s => iso(s.at).slice(0, 10) === today).map(s => s.id).sort().join()), // News is a session that was not there earlier today, not one that grew old.
   };
 }

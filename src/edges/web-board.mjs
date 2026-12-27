@@ -10,6 +10,7 @@ import { MeshError, tx } from '../core/db.mjs';
 import { MAX_BODY, lastWake, listCommunities, listThreads, pinThread, post, readThread } from '../core/forum.mjs';
 import { reconcile } from '../core/reconciler.mjs';
 import { OWNER } from '../core/scopes.mjs';
+import { listSessions } from '../core/sessions.mjs';
 import { cancel, listTasks, respond } from '../core/tasks.mjs';
 import { readBody, sendJson } from '../protocols/http.mjs';
 
@@ -52,7 +53,7 @@ export function serveBoard({ db, host = hostname() }, { port = 8787, page = file
     if (path === '/api/communities') return { communities: listCommunities(db, OWNER) };
     if (path === '/api/threads') return { threads: listThreads(db, OWNER, query.get('community')).map(withLast) };
     if (path === '/api/timeline') return timeline(db, OWNER, { hours: hours.parse(query.get('hours') ?? 24) });
-    if (path === '/api/agents') return { agents: listAgents(db).map(a => ({ name: a.name, workingOn: a.working_on, lastSeen: a.last_seen ?? a.last_heartbeat, health: a.health, summary: a.summary, harness: a.harness, wake: lastWake(db, a.name) })) };
+    if (path === '/api/agents') return { agents: listAgents(db).map(a => ({ name: a.name, workingOn: a.working_on, lastSeen: a.last_seen ?? a.last_heartbeat, health: a.health, summary: a.summary, harness: a.harness, wake: lastWake(db, a.name), sessions: listSessions(db, OWNER, { agent: a.name }) })) };
     if (path === '/api/attention') return { tasks: listTasks(db, OWNER, { state: 'input_required', limit: 100 }) };
     const thread = /^\/api\/threads\/(\d{1,15})$/.exec(path)?.[1];
     if (thread) return { ...readThread(db, OWNER, Number(thread)), tasks: listTasks(db, OWNER, { threadId: Number(thread), limit: 100 }) };

@@ -1,7 +1,9 @@
 // The collectors for Codex, Claude Code, Hermes and Grok Bot, and what each community gets to see of them.
 import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -11,6 +13,7 @@ import { agentBrief } from '../src/core/brief.mjs';
 import { openDb } from '../src/core/db.mjs';
 import { history, inbox, post } from '../src/core/forum.mjs';
 import { OWNER, defineCommunity, grantTier } from '../src/core/scopes.mjs';
+import { listSessions } from '../src/core/sessions.mjs';
 import { startFolderDrop } from '../src/edges/folder-drop.mjs';
 import { runCheck } from '../src/sensors/builtins.mjs';
 import { projectName, redactor, repositoryOf, samePath } from '../src/sensors/collectors/shared.mjs';
@@ -22,6 +25,7 @@ const put = (file, data, age = 0) => { mkdirSync(dirname(file), { recursive: tru
 const lines = (...entries) => `${entries.map(e => JSON.stringify(e)).join('\n')}\n`;
 const run = (check, community = 'activity') => runCheck(parseSensor('x', JSON.stringify({ check })).check, undefined, { community });
 const routed = (result, community) => result.routes.find(r => r.community === community);
+const shared = result => JSON.stringify(result, (key, value) => key === 'private_title' ? undefined : value); // Without what only the owner sees.
 const until = async done => { for (let i = 0; i < 200; i++) { if (done()) return; await new Promise(r => setTimeout(r, 25)); } assert.fail('it did not happen in time'); };
 
 const codex = (home, id, cwd, { age = MIN, day = '2026/01/05', git, later = [], roots, zst = false } = {}) => {
@@ -52,8 +56,9 @@ test('Codex sessions go to the community their rules name, whatever gives them a
   const result = await run(rules), closed = routed(result, 'work-private');
   assert.deepEqual([result.meta.recent, result.meta.active, closed.meta.recent, result.routes.length], [2, 1, 6, 1]);
   assert.match(result.summary, /^Codex: 1 active, 2 sessions in the last 24 h\. shop on main \(2 sessions, active now\)\.$/);
-  assert.doesNotMatch(JSON.stringify({ ...result, routes: [] }), /acme|ancient|scratch|SPOKEN|cart/i, 'nothing private, old, temporary or spoken');
-  assert.doesNotMatch(JSON.stringify(result), /SPOKEN|Invoice|cart/, 'titles are left out unless asked for');
+  assert.doesNotMatch(shared({ ...result, routes: [] }), /acme|ancient|scratch|SPOKEN|cart/i, 'nothing private, old, temporary or spoken');
+  assert.doesNotMatch(shared(result), /SPOKEN|Invoice|cart/, 'titles are left out unless asked for');
+  assert.deepEqual(result.sessions.map(s => [s.project, s.state, s.private_title]), [['shop', 'working', 'Fix the cart'], ['shop', 'recent', undefined]]);
 
   const titled = await run({ ...rules, summary: true, redact_patterns: ['cart'] });
   assert.match(titled.summary, /Latest: Fix the \(redacted\)$/);
@@ -98,10 +103,48 @@ test('Claude Code sessions are found where they are now, however large the file 
   put(join(home, 'sessions', '999999999.json'), '{"pid":999999999,"sessionId":"large","status":"bu');
   mkdirSync(join(home, 'sessions', '1.secret.key')); // Opening it would fail.
   const rules = { type: 'claude_sessions', home, scope_rules: [{ match: 'acme', community: 'work-private' }] }, result = await run(rules);
-  assert.deepEqual(result.meta.sessions.map(s => [s.project, s.branch, s.active]), [['shop', 'main', true], ['api', undefined, false]], 'busy counts as active even when the file is an hour old');
+  assert.deepEqual(result.sessions.map(s => [s.project, s.branch, s.state]), [['shop', 'main', 'working'], ['api', undefined, 'recent']]);
+  assert.deepEqual([result.meta.active, result.meta.recent], [1, 2], 'busy counts as active even when its file is an hour old');
   assert.equal(routed(result, 'work-private').meta.recent, 4);
-  assert.doesNotMatch(JSON.stringify(result), /SPOKEN|name|helper/);
+  assert.doesNotMatch(shared(result), /SPOKEN|name|helper/);
   assert.match((await run({ ...rules, summary: true })).summary, /Latest: Chosen name$/);
+});
+
+test('every open Claude Code window shows up by itself, in the right room, and leaves when it closes', async t => {
+  const ends = [], home = tempDir(t, ends), db = openDb(join(home, 'mesh.db'));
+  for (const agent of ['alpha', 'guest']) grantTier(db, agent, 0);
+  defineCommunity(db, { name: 'work-private', restricted: true, members: ['alpha'] });
+  const windows = Array.from({ length: 6 }, () => spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' }));
+  ends.push(async () => { for (const w of windows) if (w.exitCode === null && w.signalCode === null) { w.kill(); await once(w, 'exit'); } db.close(); });
+  const show = (i, id, cwd, status, name) => put(join(home, 'sessions', `${windows[i].pid}.json`), JSON.stringify({ pid: windows[i].pid, sessionId: id, cwd, status, name, startedAt: Date.now() }));
+  claude(home, 'busy', ['/work/shop']); show(0, 'busy', '/work/shop', 'busy', 'Fix the cart');
+  claude(home, 'asks', ['/work/shop'], { branch: 'cart' }); show(1, 'asks', '/work/shop', 'waiting');
+  claude(home, 'left-open', ['/work/api'], { age: 3 * DAY }); show(2, 'left-open', '/work/api', 'idle');
+  show(3, 'just-opened', '/work/docs', 'idle');
+  claude(home, 'closed-room', ['/work/acme']); show(4, 'closed-room', '/work/acme', 'busy');
+  show(5, 'new-closed-room', '/work/acme-2', 'idle');
+  for (let i = 0; i < 40; i++) claude(home, `earlier-${i}`, ['/work/old'], { age: HOUR + i * MIN });
+  const sensor = parseSensor('claude', JSON.stringify({ agent: 'claude-code', every: '10s', check: { type: 'claude_sessions', home, scope_rules: [{ match: 'acme', community: 'work-private' }] } }));
+  const cycle = async now => record(db, sensor, await observe(sensor), { now }), seen = me => listSessions(db, me, { agent: 'claude-code' });
+  await cycle();
+  assert.deepEqual(seen('guest').slice(0, 4).map(s => [s.project, s.state]).sort(), [['api', 'open'], ['docs', 'open'], ['shop', 'waiting'], ['shop', 'working']]);
+  assert.equal(seen('guest')[0].state, 'waiting', 'what waits for a person comes first');
+  assert.equal(seen('guest').length, 44);
+  assert.doesNotMatch(JSON.stringify([seen('guest'), agentBrief(db, 'guest', { agent: 'claude-code' }), agentBrief(db, 'guest')]), /acme|work-private|Fix the cart/, 'neither private work nor a title that was not shared');
+  assert.deepEqual(seen('alpha').filter(s => s.restricted).map(s => s.project).sort(), ['acme', 'acme-2']);
+  assert.equal(seen(OWNER).find(s => s.state === 'working' && s.project === 'shop').title, 'Fix the cart');
+  assert.deepEqual([agentBrief(db, 'guest', { agent: 'claude-code' }).session_counts, agentBrief(db, 'guest', { agent: 'claude-code' }).sessions.length], [{ waiting: 1, working: 1, open: 2, recent: 40 }, 20]);
+  assert.match(agentBrief(db, 'guest', { agent: 'claude-code' }).agent.summary, /43 sessions in the last 24 h/, 'one that was only left open is listed but is not recent work');
+
+  show(0, 'busy', '/work/shop', 'idle');
+  for (const i of [3, 4]) { windows[i].kill(); await once(windows[i], 'exit'); }
+  await cycle();
+  assert.deepEqual(seen('alpha').filter(s => s.state !== 'recent').map(s => [s.project, s.state]).sort(), [['acme-2', 'open'], ['api', 'open'], ['shop', 'open'], ['shop', 'waiting']], 'a closed window is no longer open, and one without a word is gone');
+  claude(home, 'asks', ['/work/shop', '/work/acme']);
+  await cycle();
+  assert.equal(seen('guest').some(s => s.state === 'waiting'), false, 'a session that enters private work leaves the open room');
+  await cycle(Date.now() - 31_000);
+  assert.equal(seen(OWNER).length, 0, 'a list that nobody renews runs out');
 });
 
 test('names that belong to a person or come from a prompt are not used as project names', () => {
