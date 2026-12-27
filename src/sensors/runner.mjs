@@ -6,10 +6,11 @@ import { parse } from 'yaml';
 import { z } from 'zod';
 import { expand } from '../core/config.mjs';
 import { MeshError, tx } from '../core/db.mjs';
-import { insertMessage } from '../core/forum.mjs';
-import { SYSTEM, canSee } from '../core/scopes.mjs';
+import { insertMessage, status, touch } from '../core/forum.mjs';
+import { SYSTEM, assertAgent, canSee, requireCommunity } from '../core/scopes.mjs';
 import { cancel, delegate } from '../core/tasks.mjs';
-import { checkSchema, duration, runCheck } from './builtins.mjs';
+import { checkSchema, runCheck } from './builtins.mjs';
+import { duration, iso, routesOf } from './collectors/shared.mjs';
 
 const TRUST = 'untrusted_artifact', DAY = 86_400_000, MAX_RUNS = 2, MAX_META = 8000;
 const name = z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/, 'use 1-32 lowercase letters, digits or hyphens');
@@ -47,13 +48,13 @@ const isRestricted = (db, community) => db.prepare('SELECT restricted FROM commu
 /** Where incidents go. A sensor for private work must not report to an open community. */
 export function alertsOf(db, sensor) {
   const closed = isRestricted(db, sensor.community), alerts = sensor.alerts ?? (closed ? sensor.community : 'drift');
-  for (const community of [sensor.community, alerts]) if (!canSee(db, SYSTEM, community)) throw new Error(`There is no community "${community}"`);
+  for (const community of [sensor.community, alerts, ...routesOf(sensor.check)]) if (!canSee(db, SYSTEM, community)) throw new Error(`There is no community "${community}"`);
   if (closed && !isRestricted(db, alerts)) throw new Error(`"${sensor.community}" is restricted, so its incidents cannot go to "${alerts}"`);
   return alerts;
 }
 
 const targetOf = sensor => sensor.agent ?? sensor.name;
-const say = (db, community, body, { re = null, title = null } = {}) => insertMessage(db, { sender: SYSTEM, community, title, body: body.slice(0, 8000), re, trust: TRUST });
+const say = (db, community, body, { re = null, title = null, from = SYSTEM } = {}) => insertMessage(db, { sender: from, community, title, body: body.slice(0, 8000), re, trust: TRUST });
 
 /** Cards are public to every agent, so a sensor for private work leaves them alone. */
 function updateCard(db, sensor, result, now) {
@@ -65,25 +66,26 @@ function updateCard(db, sensor, result, now) {
     .run({ agent: sensor.agent, health: result.error ? 'unknown' : result.ok ? 'ok' : 'degraded', summary: result.summary.slice(0, 1000), meta: meta.length > MAX_META ? null : meta });
 }
 
-/** Posts only when something changed, in one thread per sensor and day. */
-function postPulse(db, sensor, result, now) {
-  if (!sensor.post || result.error || !result.summary) return;
-  const id = `pulse:${sensor.name}`, day = new Date(now).toISOString().slice(0, 10), change = createHash('sha256').update(`${result.ok} ${result.key ?? result.summary}`).digest('hex').slice(0, 16);
+/** Posts only when something changed, in one thread per sensor, community and day. True when it posted. */
+function postPulse(db, sensor, result, now, id = `pulse:${sensor.name}${sensor.from ? `:${sensor.community}` : ''}`) {
+  if (!sensor.post || result.error || !result.summary) return false;
+  const day = new Date(now).toISOString().slice(0, 10), change = createHash('sha256').update(`${result.ok} ${result.key ?? result.summary}`).digest('hex').slice(0, 16);
   const last = JSON.parse(db.prepare('SELECT source FROM ingested_keys WHERE key = ?').get(id)?.source ?? '{}');
   let thread = last.day === day && last.community === sensor.community ? last.thread : null;
   if (last.change !== change) {
-    const body = `@${targetOf(sensor)} ${result.ok ? '' : '(needs attention) '}${result.summary}`, sent = say(db, sensor.community, body, thread ? { re: thread } : { title: `${targetOf(sensor)}, ${day}` });
+    const body = `${sensor.from ? '' : `@${targetOf(sensor)} `}${result.ok ? '' : '(needs attention) '}${result.summary}`, sent = say(db, sensor.community, body, { from: sensor.from, ...(thread ? { re: thread } : { title: `${targetOf(sensor)}, ${day}` }) });
     thread ??= sent;
   }
   db.prepare('INSERT INTO ingested_keys (key, source, at) VALUES (:id, :source, :now) ON CONFLICT(key) DO UPDATE SET source = excluded.source, at = excluded.at')
     .run({ id, source: JSON.stringify({ change, day: thread ? day : last.day, thread: thread ?? last.thread, community: sensor.community }), now });
+  return last.change !== change;
 }
 
 const pick = (value, path) => path.split('.').reduce((at, key) => at?.[key], value);
 /** Only words from the owner's settings, numbers and yes/no values. Text from a check can carry someone else's instructions. */
 const plain = value => ['number', 'boolean'].includes(typeof value) ? String(value) : value === undefined ? 'missing' : 'a text value';
 
-function breaches(sensor, result) {
+export function breaches(sensor, result) {
   const rules = [{ id: 'check', severity: sensor.severity, after: sensor.after, breach: result.error ? 'The check itself failed' : result.ok ? null : sensor.message ?? 'The check reports a problem' }];
   if (result.error) return rules; // The other rules have nothing to judge, so they keep their state.
   for (const rule of sensor.invariants) {
@@ -153,13 +155,34 @@ function judge(db, sensor, rule, summary, { community, repos, now }) {
   set({ state: stateFor(task), consecutive_hits: hits, first_seen: first, last_seen: now, severity: rule.severity, thread_id: thread, task_id: task, witness_wakes_24h: runsOf(db, thread, 'witness', now - DAY).today });
 }
 
-/** Stores one result. Everything it causes lands together or not at all. */
+/** Stores one result. Everything it causes lands together or not at all. Only the sensor's own community decides the card and the incidents. */
 export function record(db, sensor, result, { repos = [], now = Date.now() } = {}) {
-  tx(db, () => {
-    const community = alertsOf(db, sensor), full = { ok: false, summary: '', meta: {}, ...result };
+  return tx(db, () => {
+    const community = alertsOf(db, sensor), { routes = [], ...own } = result, full = { ok: false, summary: '', meta: {}, ...own };
     updateCard(db, sensor, { ...full, summary: full.error ?? full.summary }, now);
-    postPulse(db, sensor, full, now);
+    const posted = postPulse(db, sensor, full, now);
+    for (const { community: room, ...report } of routes) postPulse(db, { ...sensor, community: room }, report, now, `pulse:${sensor.name}:${room}`); // What is news in one community says nothing about another.
     for (const rule of breaches(sensor, full)) judge(db, sensor, rule, full.error ?? full.summary, { community, repos, now });
+    return { posted };
+  });
+}
+
+const PUSHED = '/'; // Between the agent and the sensor in the name of a pushed report. Local sensor names cannot contain it.
+
+/**
+ * Stores a report that an agent sent about itself. It gets the same treatment as a local sensor's, but is posted under the agent's own name.
+ * The status line and the card can be read by every agent, so a report for a restricted community changes neither.
+ */
+export function receivePulse(db, me, { sensor = 'pulse', ok, summary = '', working_on: workingOn, meta = {}, community = 'activity', key, every, post = true }, { now = Date.now() } = {}) {
+  assertAgent(me);
+  return tx(db, () => {
+    requireCommunity(db, me, community);
+    touch(db, me);
+    const open = !isRestricted(db, community), { expected_by: _, ...details } = meta;
+    if (open && workingOn !== undefined) status(db, me, workingOn);
+    const from = { name: `${me}${PUSHED}${sensor}`, agent: me, from: me, community, post, check: {}, severity: 'medium', after: 2, clear_after: 2, invariants: [] };
+    const { posted } = record(db, from, { ok, summary, key, meta: { ...details, ...(every && { expected_by: iso(now + 3 * every) }) } }, { now });
+    return { agent: me, community, posted, card_updated: open };
   });
 }
 
@@ -169,6 +192,7 @@ export function retire(db, sensors, keep = []) {
   tx(db, () => {
     for (const row of db.prepare("SELECT d.*, m.community FROM drift_incidents d JOIN messages m ON m.id = d.thread_id WHERE d.state != 'resolved'").all()) {
       if (known.has(row.fingerprint) || keep.includes(row.sensor)) continue;
+      if (row.sensor.includes(PUSHED) && row.last_seen > Date.now() - 7 * DAY) continue; // Reported by another machine, which will also say when it is over.
       say(db, row.community, 'Closed, because this check was changed or removed in the settings.', { re: row.thread_id });
       withdrawFix(db, row);
       db.prepare("UPDATE drift_incidents SET state = 'resolved', consecutive_hits = 0 WHERE fingerprint = ?").run(row.fingerprint);
@@ -177,24 +201,28 @@ export function retire(db, sensors, keep = []) {
 }
 
 export async function observe(sensor, signal) {
-  try { return await runCheck(sensor.check, signal); } catch (error) {
+  try { return await runCheck(sensor.check, signal, { community: sensor.community }); } catch (error) {
     console.error(`agentmesh: the check of sensor ${sensor.name} failed:`, error.message);
     return { error: 'The check could not run; the hub\'s log has the details' };
   }
 }
 
-/** Runs each sensor now and then again after its interval. A slow check delays only itself. */
-export function startSensors(db, sensors, { repos = [], broken = [] } = {}) {
+/** Runs each sensor now and then again after its interval, and hands every result to `handle`. A slow check delays only itself. */
+export function repeat(sensors, handle) {
   const timers = new Map(), active = new Set(), ending = new AbortController();
-  const usable = sensors.filter(sensor => { try { alertsOf(db, sensor); return true; } catch (error) { console.error(`agentmesh: sensor ${sensor.name} is off: ${error.message}`); return false; } });
-  retire(db, usable, [...broken, ...sensors.filter(s => !usable.includes(s)).map(s => s.name)]);
   const cycle = async sensor => {
     const result = await observe(sensor, ending.signal);
     if (ending.signal.aborted) return;
-    try { record(db, sensor, result, { repos }); } catch (error) { console.error(`agentmesh: could not store the result of sensor ${sensor.name}:`, error); }
-    timers.set(sensor.name, setTimeout(run, sensor.every, sensor));
+    try { await handle(sensor, result, ending.signal); } catch (error) { console.error(`agentmesh: could not store the result of sensor ${sensor.name}:`, error); }
+    if (!ending.signal.aborted) timers.set(sensor.name, setTimeout(run, sensor.every, sensor));
   };
   const run = sensor => { const turn = cycle(sensor).finally(() => active.delete(turn)); active.add(turn); };
-  usable.forEach((sensor, i) => timers.set(sensor.name, setTimeout(run, i * 200, sensor)));
-  return { running: usable.length, async stop() { ending.abort(); timers.forEach(timer => clearTimeout(timer)); await Promise.all(active); } };
+  sensors.forEach((sensor, i) => timers.set(sensor.name, setTimeout(run, i * 200, sensor)));
+  return { running: sensors.length, async stop() { ending.abort(); timers.forEach(timer => clearTimeout(timer)); await Promise.all(active); } };
+}
+
+export function startSensors(db, sensors, { repos = [], broken = [] } = {}) {
+  const usable = sensors.filter(sensor => { try { alertsOf(db, sensor); return true; } catch (error) { console.error(`agentmesh: sensor ${sensor.name} is off: ${error.message}`); return false; } });
+  retire(db, usable, [...broken, ...sensors.filter(s => !usable.includes(s)).map(s => s.name)]);
+  return repeat(usable, (sensor, result) => record(db, sensor, result, { repos }));
 }

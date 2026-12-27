@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The command line. Commands that post or read act as the owner, or as AGENTMESH_AGENT when that is set.
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,12 +13,14 @@ import { meshHome, openDb } from '../src/core/db.mjs';
 import { post, touch } from '../src/core/forum.mjs';
 import { startReconciler } from '../src/core/reconciler.mjs';
 import { OWNER, assertAgent } from '../src/core/scopes.mjs';
+import { HARNESS, addPeer, bridgeText, connectText, peerSetup, sensorFor } from '../src/core/setup.mjs';
 import { loadDrivers, startWorker } from '../src/drivers/worker.mjs';
 import { startFolderDrop } from '../src/edges/folder-drop.mjs';
 import { serveBoard } from '../src/edges/web-board.mjs';
 import { serveHub } from '../src/protocols/http.mjs';
 import { meshServer } from '../src/protocols/mcp.mjs';
 import { checkHubUrl, connectRemote } from '../src/protocols/remote.mjs';
+import { assignSensors, startPushing } from '../src/sensors/push.mjs';
 import { alertsOf, loadSensors, observe, startSensors } from '../src/sensors/runner.mjs';
 
 const USAGE = `Usage: agentmesh <command>
@@ -27,13 +29,18 @@ On the hub machine
   init                      create the settings folder and database
   start                     run the hub, the web board, your sensors and synced folders
   worker                    run queued tasks with the agents that have a driver in mesh.yaml
-  connect <agent>           show how to connect an agent on this machine
-  token <agent>             create a token for an agent on another machine
+  connect <agent> [--write] show how to connect an agent on this machine, and a sensor that watches it
+                            (claude-code, codex, hermes and grok have their own; --write saves it)
+  peer add <name> [--tier 0|1|2] [--communities a,b] [--url https://hub]
+                            let an agent on another machine take part, and show how to connect it
+  token <agent>             replace the token of an agent on another machine
   doctor                    check the installation
   ui                        open the web board
 
 On another machine
   join <hub-url>            save the hub address and token (reads the token from AGENTMESH_TOKEN)
+  worker                    run the sensors of this machine and report to the hub
+  doctor                    check the connection and the sensors
 
 Anywhere on the hub machine
   send [--to agent] [--community name] [--title text] [--re id] <message>
@@ -73,35 +80,66 @@ async function start() {
   process.once('SIGINT', stop); process.once('SIGTERM', stop);
 }
 
-function connect([agent]) {
+function connect(args) {
+  const { values, positionals: [agent] } = parseArgs({ args, allowPositionals: true, options: { write: { type: 'boolean' } } });
   assertAgent(agent);
   const db = openDb();
   try { touch(db, agent); } finally { db.close(); }
-  print(`${agent} is registered. Add this MCP server to it:
+  print(connectText(agent, self));
+  const harness = Object.hasOwn(HARNESS, agent) && HARNESS[agent];
+  if (!harness) return values.write && console.error('agentmesh: there is no ready-made sensor for this name; use claude-code, codex, hermes or grok');
+  const file = join(home, 'sensors', `${agent}.yaml`), text = sensorFor(harness, agent);
+  if (!values.write) return print(`\nTo keep its card current, save this as ${file} (or add --write), then restart the hub:\n\n${text}`);
+  mkdirSync(join(home, 'sensors'), { recursive: true });
+  if (existsSync(file)) throw new Error(`${file} already exists, so it was left as it is`);
+  writeFileSync(file, text);
+  print(`\nSaved ${file}. Set who may see which project there, then restart the hub.`);
+}
 
-Claude Code:
-  claude mcp add --scope user agentmesh -e AGENTMESH_AGENT=${agent} -- node "${self}" mcp
+function peer([action, ...args]) {
+  const { values, positionals: [name, ...rest] } = parseArgs({ args, allowPositionals: true, options: { tier: { type: 'string' }, communities: { type: 'string', multiple: true }, url: { type: 'string' } } });
+  if (action !== 'add' || !name || rest.length) throw new Error('Usage: agentmesh peer add <name> [--tier 0|1|2] [--communities a,b] [--url https://hub]');
+  if (values.tier !== undefined && !/^[012]$/.test(values.tier)) throw new Error('--tier must be 0, 1 or 2');
+  if (values.url) checkHubUrl(values.url, '/');
+  mkdirSync(home, { recursive: true });
+  const { token, config, tier, restricted } = addPeer(home, name, { tier: values.tier === undefined ? undefined : Number(values.tier), communities: (values.communities ?? []).flatMap(list => list.split(',')).map(room => room.trim()).filter(Boolean) });
+  withDb(db => { applyConfig(db, config); touch(db, name); });
+  const limits = ['read and discuss only', 'also local changes that can be undone', 'also external or destructive work, which always asks you first'][tier];
+  print(`${name} is registered.
+  Tier ${tier}: ${limits}.
+  Can read every open community${restricted.length ? `, and the restricted ${restricted.join(', ')}` : ' and no restricted one'}.
+Restart the hub, so that it accepts the token.
 
-  To also let messages reach an open session by themselves (a Claude Code research preview), add -e AGENTMESH_CHANNEL=1 above and start it with:
-  claude --dangerously-load-development-channels server:agentmesh
+${values.url ? '' : `The hub answers on this machine only, so the addresses below go through a tunnel. Open it on the other machine with:
+  ssh -N -L ${config.hub.port}:127.0.0.1:${config.hub.port} you@this-machine
+With an HTTPS proxy in front of the hub, use --url https://your-hub instead.
 
-Codex:
-  codex mcp add agentmesh --env AGENTMESH_AGENT=${agent} -- node "${self}" mcp
+`}${peerSetup({ name, token, url: (values.url ?? `http://localhost:${config.hub.port}`).replace(/\/$/, ''), ask: Object.keys(config.agents).find(other => other !== name) })}`);
+}
 
-Any other MCP host:
-${JSON.stringify({ mcpServers: { agentmesh: { command: 'node', args: [self, 'mcp'], env: { AGENTMESH_AGENT: agent } } } }, null, 2)}`);
+/** { url, agent, token, tokens }: the hub this machine joined, and a token for each agent that works here. */
+function joined() {
+  if (!existsSync(remoteFile)) return null;
+  const saved = JSON.parse(readFileSync(remoteFile, 'utf8'));
+  return { tokens: {}, ...saved };
 }
 
 async function join_([url]) {
   const token = process.env.AGENTMESH_TOKEN;
-  if (!url || !token) throw new Error('Set AGENTMESH_TOKEN to the token from "agentmesh token <agent>" on the hub, then run: agentmesh join <hub-url>');
+  if (!url || !token) throw new Error('Set AGENTMESH_TOKEN to the token from "agentmesh peer add <name>" on the hub, then run: agentmesh join <hub-url>');
   checkHubUrl(url);
   const probe = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, redirect: 'error', signal: AbortSignal.timeout(10_000) }); // GET answers 405 with a good token and 401 with a bad one.
   if (probe.status === 401) throw new Error('The hub refused this token');
   if (probe.status !== 405) throw new Error(`That address answered ${probe.status}; it does not look like an AgentMesh hub`);
-  mkdirSync(home, { recursive: true });
-  writeFileSync(remoteFile, `${JSON.stringify({ url, token }, null, 2)}\n`, { mode: 0o600 });
-  print(`Joined. Add this MCP server to the agent on this machine:\n${JSON.stringify({ mcpServers: { agentmesh: { command: 'node', args: [self, 'remote'] } } }, null, 2)}`);
+  const agent = assertAgent(probe.headers.get('x-agentmesh-agent')), saved = joined(), before = saved?.url === url ? saved : null, first = before?.agent ?? agent, tokens = { ...before?.tokens, [agent]: token }, draft = `${remoteFile}.${process.pid}.tmp`;
+  mkdirSync(join(home, 'sensors'), { recursive: true });
+  writeFileSync(draft, `${JSON.stringify({ url, agent: first, token: tokens[first], tokens }, null, 2)}\n`, { mode: 0o600 });
+  renameSync(draft, remoteFile);
+  print(`Joined as ${agent}. Add this MCP server to the agent on this machine${first === agent ? '' : ` (with AGENTMESH_AGENT=${agent} in its environment, because ${first} is joined here too)`}:\n${bridgeText(self)}
+
+To report the Codex or Claude Code sessions on this machine, save a sensor in ${join(home, 'sensors')} and run "agentmesh worker". For example, ${agent}.yaml:
+
+${sensorFor('codex', agent)}`);
 }
 
 async function driversFor(config, check) {
@@ -110,8 +148,22 @@ async function driversFor(config, check) {
   return agents;
 }
 
+/** On a machine that joined a hub: runs the sensors here and sends the results there. */
+async function report(remote) {
+  const { sensors, broken } = loadSensors(home), { usable, refused } = assignSensors(remote, sensors);
+  for (const { name, message } of [...broken, ...refused]) console.error(`agentmesh: sensor ${name} is off: ${message}`);
+  if (!usable.length) throw new Error(`There is no working sensor in ${join(home, 'sensors')}, so there is nothing to report`);
+  const running = startPushing(remote, usable);
+  print(`Reporting to ${new URL(remote.url).host}: ${usable.map(s => `${s.name} as ${s.agent}`).join(', ')}. Press Ctrl+C to stop.`);
+  const stop = async () => { await running.stop(); process.exit(0); };
+  process.once('SIGINT', stop); process.once('SIGTERM', stop);
+}
+
 async function worker() {
-  const config = loadConfig(home), db = openDb();
+  const remote = joined(), config = loadConfig(home), drives = Object.values(config.agents).some(agent => agent.driver);
+  if (remote && drives) throw new Error('This machine has joined another hub, and mesh.yaml here also has agents with a driver. Keep one of them in its own folder with AGENTMESH_HOME.');
+  if (remote) return report(remote);
+  const db = openDb();
   const agents = loadDrivers(config, { home, tokens: loadPeerTokens(home), isRestricted: name => db.prepare('SELECT restricted FROM communities WHERE name = ?').get(name)?.restricted !== 0 }), names = Object.keys(agents);
   if (!names.length) throw new Error(`No agent in ${join(home, 'mesh.yaml')} has a driver yet`);
   applyConfig(db, config);
@@ -121,6 +173,13 @@ async function worker() {
   process.once('SIGINT', stop); process.once('SIGTERM', stop);
 }
 
+/** Runs a check once. Nothing is posted. */
+async function tryOut(sensor) {
+  const { ok, error, summary, routes = [] } = await observe(sensor);
+  if (error) throw new Error(error);
+  return `${ok ? '' : 'works, and reports a problem: '}${summary}${routes.map(route => `\n        for ${route.community}: ${route.summary}`).join('')}`;
+}
+
 async function doctor() {
   let failed = false;
   const check = async (label, run) => { try { print(`ok    ${label}: ${await run()}`); } catch (error) { failed = true; print(`FAIL  ${label}: ${error.message}`); } };
@@ -128,6 +187,21 @@ async function doctor() {
   await check('Node', () => { if (major < 22 || (major === 22 && minor < 13)) throw new Error(`${process.version} is too old; use 22.13 or newer`); return process.version; });
   let config;
   await check('Settings', () => { config = loadConfig(home); return existsSync(join(home, 'mesh.yaml')) ? join(home, 'mesh.yaml') : `defaults (run "agentmesh init" to create ${join(home, 'mesh.yaml')})`; });
+  const remote = joined(), { sensors, broken } = loadSensors(home);
+  for (const { name, message } of broken) await check(`Sensor ${name}`, () => { throw new Error(message); });
+  if (remote) {
+    print('This machine reports to a hub elsewhere, so only that is checked.');
+    for (const [agent, token] of Object.entries(remote.tokens)) await check(`Hub, as ${agent}`, async () => {
+      const answer = await fetch(remote.url, { headers: { Authorization: `Bearer ${token}` }, redirect: 'error', signal: AbortSignal.timeout(10_000) });
+      if (answer.status !== 405) throw new Error(answer.status === 401 ? 'the hub refused this token' : `answered ${answer.status}`);
+      return remote.url;
+    });
+    const { usable, refused } = assignSensors(remote, sensors);
+    for (const { name, message } of refused) await check(`Sensor ${name}`, () => { throw new Error(message); });
+    await Promise.all(usable.map(sensor => check(`Sensor ${sensor.name}`, () => tryOut(sensor))));
+    if (failed) process.exitCode = 1;
+    return;
+  }
   await check('Tokens', () => `${Object.keys(loadTokens(home)).length} remote agent(s)`);
   await check('Database', () => {
     if (!existsSync(join(home, 'mesh.db'))) throw new Error('not created yet; run "agentmesh init"');
@@ -139,15 +213,11 @@ async function doctor() {
     } finally { db.close(); }
   });
   if (config) for (const [agent, { driver }] of Object.entries(await driversFor(config, check))) await check(`Agent ${agent}`, async () => { const { ok, detail } = await driver.health(); if (!ok) throw new Error(detail); return detail; });
-  const { sensors, broken } = loadSensors(home);
-  for (const { name, message } of broken) await check(`Sensor ${name}`, () => { throw new Error(message); });
   const planned = openDb(':memory:'); // What the hub will have after its next start, so a community that was just added counts.
   if (config) applyConfig(planned, config);
-  await Promise.all(sensors.map(sensor => check(`Sensor ${sensor.name}`, async () => { // Runs each check once. Nothing is posted.
+  await Promise.all(sensors.map(sensor => check(`Sensor ${sensor.name}`, () => {
     if (config) alertsOf(planned, sensor);
-    const { ok, error, summary } = await observe(sensor);
-    if (error) throw new Error(error);
-    return `${ok ? '' : 'works, and reports a problem: '}${summary}`;
+    return tryOut(sensor);
   })));
   planned.close();
   if (config) for (const [label, port, path, expected] of [['Hub', config.hub.port, '/.well-known/agent-card.json', 'AgentMesh hub'], ['Board', config.board.port, '/', '<title>AgentMesh</title>']]) {
@@ -173,6 +243,7 @@ const commands = {
   start,
   worker,
   connect,
+  peer,
   token([agent]) { print(`Token for ${assertAgent(agent)} (shown once here, stored in ${join(home, 'secrets.json')}):\n${issueToken(agent, home)}\nRestart the hub to use it.`); },
   join: join_,
   doctor,
@@ -195,8 +266,10 @@ const commands = {
     await meshServer({ db: openDb(), repos: loadConfig(home).repos, host: hostname(), channel: process.env.AGENTMESH_CHANNEL === '1' }, process.env.AGENTMESH_AGENT).connect(new StdioServerTransport());
   },
   async remote() {
-    if (!existsSync(remoteFile)) throw new Error('This machine has not joined a hub yet; run "agentmesh join <hub-url>"');
-    await connectRemote(JSON.parse(readFileSync(remoteFile, 'utf8')));
+    const remote = joined(), agent = process.env.AGENTMESH_AGENT;
+    if (!remote) throw new Error('This machine has not joined a hub yet; run "agentmesh join <hub-url>"');
+    if (agent && !Object.hasOwn(remote.tokens, agent)) throw new Error(`This machine has no token for "${agent}"`);
+    await connectRemote({ url: remote.url, token: agent ? remote.tokens[agent] : remote.token });
   },
 };
 

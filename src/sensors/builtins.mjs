@@ -8,15 +8,13 @@ import { z } from 'zod';
 import { expand } from '../core/config.mjs';
 import { commandLines, findCommand, killTree } from '../core/process.mjs';
 import { launch } from '../drivers/interface.mjs';
+import { claudeSchema, claudeSessions } from './collectors/claude-code.mjs';
+import { codexSchema, codexSessions } from './collectors/codex.mjs';
+import { grokBot, grokSchema } from './collectors/grok-bot.mjs';
+import { hermes, hermesSchema } from './collectors/hermes.mjs';
+import { HOUR, MINUTE, ago, duration, path, pattern } from './collectors/shared.mjs';
 
 const run = promisify(execFile);
-const UNIT = { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 };
-export const duration = z.string().regex(/^\d{1,6}[smhd]$/, 'use a number and a unit, such as 30s, 5m, 2h or 7d').transform(text => Number(text.slice(0, -1)) * UNIT[text.at(-1)]);
-const pattern = z.string().min(1).refine(text => { try { new RegExp(text); return true; } catch { return false; } }, 'is not a valid pattern');
-
-const path = z.string().min(1).transform(expand);
-
-const ago = ms => ms < UNIT.h ? `${Math.max(0, Math.round(ms / UNIT.m))} min` : ms < 2 * UNIT.d ? `${(ms / UNIT.h).toFixed(1)} h` : `${(ms / UNIT.d).toFixed(1)} days`;
 const report = z.object({ ok: z.boolean(), summary: z.string().max(4000).default(''), meta: z.record(z.string(), z.unknown()).default({}), key: z.string().max(1000).optional() });
 
 async function commandJson({ command, cwd, timeout }, signal) {
@@ -63,7 +61,7 @@ async function fileFreshness({ path: target, match, max_age }) {
     if (!newest) return { ok: false, summary: 'No matching file', meta: { files: 0 } };
   }
   const age = Date.now() - newest.mtimeMs;
-  return { ok: age <= max_age, summary: `Last updated ${ago(age)} ago`, meta: { age_minutes: Math.round(age / UNIT.m), updated_at: newest.mtime.toISOString() }, key: newest.mtime.toISOString() };
+  return { ok: age <= max_age, summary: `Last updated ${ago(age)} ago`, meta: { age_minutes: Math.round(age / MINUTE), updated_at: newest.mtime.toISOString() }, key: newest.mtime.toISOString() };
 }
 
 /** Reports counts only, because a log line can contain anything. */
@@ -84,7 +82,7 @@ async function processCheck({ match, min }) {
 
 async function gitAge({ path: folder, max_age }) {
   const { stdout } = await run('git', ['-C', folder, 'log', '-1', '--format=%ct'], { windowsHide: true, timeout: 20_000 }), at = Number(stdout.trim()) * 1000, age = Date.now() - at;
-  return { ok: age <= max_age, summary: `Last commit ${ago(age)} ago`, meta: { age_hours: Math.round(age / UNIT.h * 10) / 10 }, key: String(at) };
+  return { ok: age <= max_age, summary: `Last commit ${ago(age)} ago`, meta: { age_hours: Math.round(age / HOUR * 10) / 10 }, key: String(at) };
 }
 
 const timeout = duration.prefault('30s');
@@ -96,8 +94,13 @@ export const checkSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('log_pattern'), path, bad: pattern, good: pattern.optional(), tail_kb: z.number().int().min(1).max(4096).default(256) }),
   z.strictObject({ type: z.literal('process'), match: z.string().min(2), min: z.number().int().min(1).default(1) }),
   z.strictObject({ type: z.literal('git_age'), path, max_age: duration }),
+  codexSchema, claudeSchema, hermesSchema, grokSchema,
 ]);
-const checks = { command_json: commandJson, http, disk, file_freshness: fileFreshness, log_pattern: logPattern, process: processCheck, git_age: gitAge };
+const checks = { command_json: commandJson, http, disk, file_freshness: fileFreshness, log_pattern: logPattern, process: processCheck, git_age: gitAge,
+  codex_sessions: codexSessions, claude_sessions: claudeSessions, hermes, grok_bot: grokBot };
 
-/** `key` in a result says what counts as news: a pulse is posted when it, or ok, changes. */
-export const runCheck = (check, signal) => checks[check.type](check, signal);
+/**
+ * `key` in a result says what counts as news: a pulse is posted when it, or ok, changes. `routes` holds reports for other communities.
+ * context: { community }, the sensor's own community.
+ */
+export const runCheck = (check, signal, context) => checks[check.type](check, signal, context);

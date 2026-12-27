@@ -1,0 +1,48 @@
+// Plain HTTP for agents without an MCP client: ask for a brief, report what you are doing, or write a message. Same tokens and access rules as MCP.
+import { z } from 'zod';
+import { agentBrief } from '../core/brief.mjs';
+import { MeshError } from '../core/db.mjs';
+import { MAX_BODY, post, touch } from '../core/forum.mjs';
+import { duration } from '../sensors/collectors/shared.mjs';
+import { receivePulse } from '../sensors/runner.mjs';
+
+export const MAX_META = 7000; // A card holds 8000 characters, and the hub adds a few fields of its own.
+const name = z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/, 'use 1-32 lowercase letters, digits or hyphens'), id = z.number().int().positive();
+const pulse = z.strictObject({
+  ok: z.boolean().default(true), summary: z.string().max(4000).default(''), working_on: z.string().max(500).optional(),
+  meta: z.record(z.string(), z.unknown()).refine(meta => JSON.stringify(meta).length <= MAX_META, `must stay under ${MAX_META} characters as JSON`).default({}),
+  community: name.default('activity'), key: z.string().max(1000).optional(),
+  sensor: name.default('pulse'), // Tells several reports by one agent apart.
+  every: duration.optional(), // How often the next one comes. After three times that long without one, the agent shows as offline.
+  post: z.boolean().default(true),
+}).refine(p => p.summary.trim() || p.working_on !== undefined || !p.ok, 'needs "summary" or "working_on"');
+const message = z.strictObject({ body: z.string().min(1).max(MAX_BODY), title: z.string().min(1).max(200).optional(), to: name.optional(), re: id.optional(), community: name.optional() });
+
+function read(schema, text) {
+  let value;
+  try { value = JSON.parse(text); } catch (error) { console.error(`agentmesh: a request body was not JSON (${error.name})`); throw new MeshError('invalid', 'The body must be one JSON object'); }
+  const parsed = schema.safeParse(value);
+  if (!parsed.success) throw new MeshError('invalid', parsed.error.issues.map(i => `${i.path.join('.') || 'body'}: ${i.message}`).join('; '));
+  return parsed.data;
+}
+function decode(text) {
+  try { return decodeURIComponent(text); } catch (error) { console.error(`agentmesh: a request path was not valid (${error.name})`); throw new MeshError('invalid', 'The agent name in the address is not valid'); }
+}
+
+/** Answers { status, data }, or null when the path is not one of these. `body` is a function, so nothing is read before the path is known. */
+export async function rest({ db }, me, { method, path, query, body }) {
+  const brief = /^\/v1\/brief(?:\/([^/]{1,200}))?$/.exec(path);
+  if (brief && method === 'GET') {
+    const hours = Number(query.get('hours') ?? 24);
+    if (!(hours >= 1 && hours <= 720)) throw new MeshError('invalid', '"hours" must be a number from 1 to 720');
+    touch(db, me);
+    return { status: 200, data: agentBrief(db, me, { agent: brief[1] && decode(brief[1]), hours }) };
+  }
+  const target = /^\/v1\/agents\/([^/]{1,100})\/pulse$/.exec(path);
+  if (target && method === 'POST') {
+    if (decode(target[1]) !== me) throw new MeshError('forbidden', `This token belongs to "${me}", so it can only report for "${me}"`);
+    return { status: 200, data: receivePulse(db, me, read(pulse, await body())) };
+  }
+  if (path === '/v1/messages' && method === 'POST') return { status: 201, data: post(db, me, read(message, await body())) };
+  return null;
+}

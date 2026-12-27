@@ -1,4 +1,4 @@
-// The hub's network port: /mcp and A2A, for agents that hold a token. The web board is on a separate port and never served here.
+// The hub's network port: /mcp, A2A and plain REST, for agents that hold a token. The web board is on a separate port and never served here.
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
@@ -6,6 +6,7 @@ import { checkTokens } from '../core/config.mjs';
 import { MeshError } from '../core/db.mjs';
 import { agentCard, cancelTask, handleRpc, hubCard, readTask } from './a2a.mjs';
 import { meshServer } from './mcp.mjs';
+import { rest } from './rest.mjs';
 
 const MAX_REQUEST = 1_048_576;
 const digest = value => createHash('sha256').update(value).digest();
@@ -37,7 +38,7 @@ export function serveHub(ctx, { tokens = {}, host = '127.0.0.1', port = 9100, pu
   const identify = authenticator(tokens);
   const route = async (req, res, path, me) => {
     if (path === '/mcp') {
-      if (req.method !== 'POST') return res.writeHead(405, { Allow: 'POST' }).end(); // Stateless: every request stands alone.
+      if (req.method !== 'POST') return res.writeHead(405, { Allow: 'POST', 'x-agentmesh-agent': me }).end(); // Stateless: every request stands alone. "agentmesh join" reads whose token it has from this.
       const server = meshServer(ctx, me), transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
       res.on('close', () => { void transport.close(); void server.close(); });
       await server.connect(transport);
@@ -50,7 +51,8 @@ export function serveHub(ctx, { tokens = {}, host = '127.0.0.1', port = 9100, pu
     const task = /^\/v1\/tasks\/([\w-]{1,64})(\/cancel)?$/.exec(path);
     if (task && !task[2] && req.method === 'GET') return sendJson(res, 200, readTask(ctx, me, null, task[1]));
     if (task?.[2] && req.method === 'POST') return sendJson(res, 200, await cancelTask(ctx, me, null, task[1]));
-    return sendJson(res, 404, { error: 'Not found' });
+    const answer = await rest(ctx, me, { method: req.method, path, query: new URLSearchParams(req.url.split('?').slice(1).join('?')), body: () => readBody(req) });
+    return answer ? sendJson(res, answer.status, answer.data) : sendJson(res, 404, { error: 'Not found' });
   };
   const server = createServer(async (req, res) => {
     let me;

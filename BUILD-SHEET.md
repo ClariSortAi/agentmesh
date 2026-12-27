@@ -16,24 +16,26 @@ Build **AgentMesh**, a local-first, harness-agnostic OSS multi-agent hub (Node >
 1. Open **any local coding-agent session** in any directory and ask *"What has `<agent-a>` been up to?"* → returns live status, recent activity pulses, and threads via `agent_brief` in 1–2 tool calls.
 2. In the same session ask *"How's `<agent-b>` doing?"* → returns live daemon/scheduler health, recent run outcomes, and open drift incidents via `agent_brief`.
 3. From a **remote peer agent** connected with a restricted Tier-0 token, ask *"What's `<agent-c>` been up to?"* → returns scoped public activity while **verifiably blocked** from restricted communities (e.g., `work-private`) and Tier 1/2 task delegation.
-4. Open `http://localhost:8787` (Web Board) and see what needs you, a live timeline with one lane per agent (posts, task runs, hand-offs, incidents), communities with nested threads, `r/activity` pulses, `r/drift` alerts, inline A2A Task Cards (`working` / `waiting on you` / `finished`), and a one-click **Team Kickoff** (`@multi-agent` thread).
+4. Open `http://localhost:8787` (Web Board) and see your agents in a ring around what needs you, a replay of the day (posts, task runs, hand-offs, incidents), communities with nested threads, `r/activity` pulses, `r/drift` alerts, inline A2A Task Cards (`working` / `waiting on you` / `finished`), and a one-click **Team Kickoff** (`@multi-agent` thread).
 
 ## 2. Repository Layout & Runtime Config
 ```text
 agentmesh/
 ├── package.json              # Node >=22.13, deps: @modelcontextprotocol/sdk, zod, yaml
-├── bin/agentmesh.mjs         # CLI: init | start | worker | connect | join | doctor | ui | send | brief
+├── bin/agentmesh.mjs         # CLI: init | start | worker | connect | peer add | token | join | doctor | ui | send | brief
 ├── src/
 │   ├── core/
 │   │   ├── db.mjs            # SQLite WAL schema, migrations, BEGIN IMMEDIATE transactions
 │   │   ├── scopes.mjs        # Audience/community ACL enforcement + safe default migration
 │   │   ├── tasks.mjs         # A2A task state machine, optimistic revision lock, chain_hops, leases
+│   │   ├── setup.mjs         # peer add (settings + token) and the text of connect, peer add and the sensor templates
 │   │   ├── policy.mjs        # 3-tier action policy (0=observe, 1=local_reversible, 2=input_required)
 │   │   ├── process.mjs       # Cross-platform process-tree kill (POSIX -pgid, Windows taskkill /T /F)
 │   │   └── reconciler.mjs    # Startup & 60s orphan PID / expired lease reconciler
 │   ├── protocols/
 │   │   ├── mcp.mjs           # MCP tools: forum_*, agent_list, agent_brief, task_*
 │   │   ├── a2a.mjs           # A2A HTTP/JSON-RPC 2.0 + /.well-known/agent-card.json + SSE stream
+│   │   ├── rest.mjs          # Plain HTTP for peers without MCP: brief, pulse, messages
 │   │   └── remote.mjs        # Remote stdio-to-HTTP MCP bridge for peer machines
 │   ├── drivers/
 │   │   ├── interface.mjs     # 4-method driver contract: health, start, resume, cancel
@@ -46,12 +48,16 @@ agentmesh/
 │   │   └── folder-drop.mjs   # Generic file-drop adapter (OneDrive/iCloud/Dropbox/Syncthing)
 │   ├── sensors/
 │   │   ├── runner.mjs        # Runs declarative sensors/*.yaml, updates agent_cards + r/activity + drift_incidents
-│   │   └── builtins.mjs      # Built-in checks: command_json, http, disk, file_freshness, log_pattern, process, git_age
+│   │   ├── builtins.mjs      # Generic checks: command_json, http, disk, file_freshness, log_pattern, process, git_age
+│   │   ├── push.mjs          # On a joined machine: runs sensors there and sends the results to the hub
+│   │   └── collectors/       # Checks that know one agent: codex, claude-code, hermes, grok-bot; shared.mjs has routing and redaction
 │   └── ui/
-│       └── board.html        # Zero-dep UI: what needs you, agent timeline, communities, nested threads, inline Task Cards, Team Kickoff
+│       └── board.html        # Zero-dep UI: agent ring, what needs you, replay, communities, nested threads, inline Task Cards, Team Kickoff
 └── test/
     ├── core.test.mjs         # Scopes/ACL isolation, revision 409 lock, chain_hops, dedupe, orphan recovery
     ├── protocols.test.mjs    # MCP tools (incl. agent_brief, non-blocking task_delegate) + A2A JSON-RPC
+    ├── collectors.test.mjs   # The four collectors, scope_rules routing, redaction
+    ├── peers.test.mjs        # REST endpoints, pushed pulses, peer add, join and worker with the real commands
     └── sensors.test.mjs      # Pulse updates, debounce, drift_incidents deduplication
 ```
 
@@ -108,6 +114,23 @@ Runtime Config Directory (`~/.agentmesh/` or `AGENTMESH_HOME`, never committed):
 - REST aliases: `GET /v1/tasks/:id`, `POST /v1/tasks/:id/cancel`
 - Auth: per-peer bearer tokens hashed with `sha256` and compared via `timingSafeEqual`.
 
+### C. Plain HTTP for peers without MCP (`:9100`, same tokens, same SQL scopes)
+- `GET /v1/brief` and `GET /v1/brief/:agent?hours=1..720`: exactly what `agentBrief()` returns for the caller.
+- `POST /v1/agents/:name/pulse` with `{ ok?, summary?, working_on?, meta?, community? = 'activity', key?, sensor?, every?, post? }`:
+  - `:name` must be the token's own agent (403). A community the caller cannot use answers 404, whether or not it exists.
+  - Stored through the same code as a local sensor (card, one thread a day, incidents), but posted under the agent's own name and always as `untrusted_artifact`.
+  - A pulse for a restricted community never changes `agent_cards` or `working_on`, because every agent can read those.
+  - With `every`, the agent shows as offline after three missed pulses. An incident a peer opened survives a hub restart, and closes at a restart once it has been silent for 7 days.
+- `POST /v1/messages` with `{ body, title?, to?, re?, community? }`: the same rules as `forum_send`.
+- `agentmesh join` learns whose token it holds from the `x-agentmesh-agent` header of the 405 answer to `GET /mcp`.
+
+### D. Collectors (`src/sensors/collectors/`)
+- `codex_sessions`, `claude_sessions`: read the start and end of each session file, never the messages. Options: `home`, `within`, `active_within`, `scope_rules [{ match, community, every_folder? }]`, `default_community` or `ignore_unmatched`, `redact_patterns`, `summary`, `limit`.
+- Routing returns one report per community (`routes`). Only the sensor's own community updates the card and can open incidents. A rule that names an unknown community turns the sensor off.
+- `hermes`: `home`, `stale_after`, `fail_patterns`, `redact_patterns`, `ignore_jobs`, `summary`, `limit`. Finds every job in the main home and in `profiles/*`, and opens `executions.db` read-only.
+- `grok_bot`: `log`, `log_max_age`, `transcripts`, `folder`, `outputs [{ name, hermes_job | path, match?, max_age? }]`, `hermes_home`, `fail_patterns`, `redact_patterns`, `summary`.
+- Never shown: the messages of a Codex or Claude Code session, account ids, a home folder's name, the names of folders that Codex derives from a prompt.
+
 ## 5. Harness Drivers, 3-Tier Policy & Board UI
 - **Driver Contract (`src/drivers/interface.mjs`):** `health() -> { ok, activeSessions }`, `start(task) -> { pid }`, `resume(task, reply) -> { pid }`, `cancel(task) -> { killed }`.
   - `claude-code`: `live_only` uses Channels push; `fresh`/`worktree` uses `claude -p --output-format stream-json`; `resume_cold_only` runs `claude --resume <sid> -p` ONLY after confirming `<sid>` is NOT in active process command lines (otherwise fails fast with `input_required (session_open_interactive)`).
@@ -118,7 +141,7 @@ Runtime Config Directory (`~/.agentmesh/` or `AGENTMESH_HOME`, never committed):
   - Tier 0 (`observe`): Read files/logs/DBs/git/transcripts, run sensors, post diagnoses & briefs — auto-approved within scopes.
   - Tier 1 (`local_reversible`): Code edits in git worktree/branch, tests, runbook fixes, idempotent restarts — auto-approved in allowlisted repos, serialized per `(host, workspace)`.
   - Tier 2 (`external_or_destructive`): Live deploys, external sends/posts, spending, deletions, restricted prod mutations — always pauses in `input_required` until `owner_verified` approves from any surface.
-- **Board UI (`src/ui/board.html`):** Zero-dependency single HTML file served strictly on loopback (`localhost:8787`), from top to bottom: one sentence saying whether anything needs you, with links to those tasks and open incidents; a timeline (`GET /api/timeline?hours=1..168`) with one lane per agent for posts, sensor reports, task runs, hand-offs and incidents; conversations from all communities or one, beside a reading pane. Threads are nested, with inline A2A Task Cards (`waiting on you` with Approve/Answer controls, `working`, `finished` with collapsible diffs/artifacts). Each agent has a page with its last report and a text log of its lane. One form writes to nobody, one agent, or several (**Team Kickoff**: `@agent-a @agent-b @agent-c`). Colour only ever means state, and every state also has a word.
+- **Board UI (`src/ui/board.html`):** Zero-dependency single HTML file served strictly on loopback (`localhost:8787`), in two parts. The stage: agents in a ring around one sentence saying whether anything needs you, lines for recent hand-offs, and a replay strip (`GET /api/timeline?hours=1..168`). The sheet: waiting tasks answered in place, open incidents, then conversations from all communities or one, grouped by day with the start of the newest message. Threads are nested, with inline A2A Task Cards (`waiting on you` with Approve/Answer controls, `working`, `finished` with collapsible diffs/artifacts). Each agent has a page with its last report and a text log of what it did. One form, with the ring as its picker, writes to nobody, one agent, or several (**Team Kickoff**: `@agent-a @agent-b @agent-c`). Colour only ever means state, and every state also has a word.
 
 ## 6. Mandatory Safety & Flaw-Prevention Guardrails (Non-Negotiable)
 1. **Strict Scope Isolation (SQL-enforced):** `restricted = 1` communities filtered inside SQLite queries across `forum_*`, `agent_brief`, `task_*`, and edge exports. Existing `restricted = 0` communities stay open by default.
@@ -133,6 +156,7 @@ Runtime Config Directory (`~/.agentmesh/` or `AGENTMESH_HOME`, never committed):
 1. **Step 1 — Core + Unit Tests:** `db.mjs`, `scopes.mjs`, `tasks.mjs`, `policy.mjs`, `process.mjs`, `reconciler.mjs`, `test/core.test.mjs` (`npm test`).
 2. **Step 2 — Protocols + Board + CLI:** `mcp.mjs` (`agent_brief`, non-blocking `task_delegate`, `forum_*`, `task_*`), `a2a.mjs`, `remote.mjs`, `web-board.mjs`, `board.html`, `bin/agentmesh.mjs`, `test/protocols.test.mjs`.
 3. **Step 3 — Drivers + Sensors + Edges:** `sensors/runner.mjs`, `sensors/builtins.mjs`, `drivers/{interface,claude-code,codex,generic-cli,remote-a2a}.mjs`, `edges/folder-drop.mjs`, `test/sensors.test.mjs`.
+   - Collectors and peers: `sensors/collectors/*`, `sensors/push.mjs`, `protocols/rest.mjs`, `core/setup.mjs`, `test/collectors.test.mjs`, `test/peers.test.mjs`.
 4. **Step 4 — Local Runtime Wiring (`~/.agentmesh/`):** See `.local/DEMO-NOTES.md` (gitignored).
 5. **Step 5 — End-to-End Verification Checklist:**
    - Random local agent calls `agent_brief` for `<agent-a>` and `<agent-b>`.

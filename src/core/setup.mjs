@@ -1,0 +1,133 @@
+// Adding agents: registers a peer in the settings, and writes the text that shows how to connect one.
+import { chmodSync, existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { isMap, isSeq, parseDocument } from 'yaml';
+import { TEMPLATE, issueToken, loadTokens, parseConfig } from './config.mjs';
+import { MeshError } from './db.mjs';
+import { assertAgent } from './scopes.mjs';
+
+const OPEN = ['general', 'activity', 'ideas', 'lounge', 'ops', 'drift']; // Every database starts with these.
+
+/** Adds one agent to the text of mesh.yaml. Comments, order and everything else stay as they are. */
+export function withPeer(text, name, { tier, communities = [] } = {}) {
+  assertAgent(name);
+  const before = parseConfig(text), doc = parseDocument(text), known = new Map([...OPEN.map(room => [room, false]), ...before.communities.map(c => [c.name, c.restricted ?? Boolean(c.members)])]);
+  const missing = communities.filter(room => !known.has(room));
+  if (missing.length) throw new MeshError('invalid', `There is no community "${missing[0]}" in mesh.yaml. Known: ${[...known.keys()].join(', ')}`);
+  if (!isMap(doc.contents)) { doc.contents = doc.createNode({}); doc.contents.flow = false; }
+  if (!isMap(doc.get('agents'))) doc.set('agents', doc.createNode({}));
+  doc.get('agents').flow = false;
+  if (!Object.hasOwn(before.agents, name)) { const entry = doc.createNode({ tier: tier ?? 0 }); entry.flow = true; doc.setIn(['agents', name], entry); } else if (tier !== undefined) {
+    if (!isMap(doc.getIn(['agents', name]))) { const entry = doc.createNode({}); entry.flow = true; doc.setIn(['agents', name], entry); }
+    doc.setIn(['agents', name, 'tier'], tier);
+  }
+  const rooms = doc.get('communities');
+  for (const room of communities.filter(c => known.get(c))) {
+    const entry = rooms.items.find(item => item.get('name') === room);
+    if (!isSeq(entry.get('members'))) { const list = doc.createNode([]); list.flow = true; entry.set('members', list); }
+    if (!entry.get('members').items.some(item => (item.value ?? item) === name)) entry.get('members').add(doc.createNode(name));
+  }
+  const after = doc.toString({ lineWidth: 0 });
+  if (JSON.stringify(parseDocument(after).toJS()) === JSON.stringify(parseDocument(text).toJS())) return text;
+  parseConfig(after); // Refuses what the hub would refuse, such as an agent with a synced folder in a restricted community.
+  return after;
+}
+
+/** Registers a peer and creates its token. An existing token is kept, because replacing it would cut off a peer that already uses it. */
+export function addPeer(home, name, options) {
+  assertAgent(name);
+  if (Object.hasOwn(loadTokens(home), name)) throw new MeshError('conflict', `${name} already has a token. To replace it, run: agentmesh token ${name}`);
+  const file = join(home, 'mesh.yaml'), text = existsSync(file) ? readFileSync(file, 'utf8').replace(/^\uFEFF/, '') : TEMPLATE, draft = `${file}.${process.pid}.tmp`, next = withPeer(text, name, options);
+  if (next !== text) {
+    writeFileSync(draft, next);
+    if (existsSync(file)) chmodSync(draft, statSync(file).mode);
+    renameSync(draft, file);
+  }
+  const token = issueToken(name, home), config = parseConfig(next);
+  return { token, config, tier: config.agents[name].tier, restricted: config.communities.filter(c => (c.restricted ?? Boolean(c.members)) && c.members?.includes(name)).map(c => c.name) };
+}
+
+const json = value => JSON.stringify(value, null, 2);
+const stdio = (self, command, env) => ({ mcpServers: { agentmesh: { command: 'node', args: [self, command], ...(env && { env }) } } });
+
+/** The four ways another machine can take part. Commands read the token from a variable, so it does not end up in every one of them. */
+export function peerSetup({ name, token, url, ask = 'codex' }) {
+  const auth = '-H "Authorization: Bearer $AGENTMESH_TOKEN"', body = '-H "Content-Type: application/json"';
+  return `Token for ${name}. It is shown once here and stored in secrets.json. Set it on the other machine first:
+  export AGENTMESH_TOKEN='${token}'
+  $env:AGENTMESH_TOKEN = '${token}'        (PowerShell; write $env:AGENTMESH_TOKEN for $AGENTMESH_TOKEN below)
+
+1. Remote MCP over HTTP, for an agent that accepts a URL
+  claude mcp add --scope user --transport http agentmesh ${url}/mcp --header "Authorization: Bearer $AGENTMESH_TOKEN"
+  codex mcp add agentmesh --url ${url}/mcp --bearer-token-env-var AGENTMESH_TOKEN
+
+2. A local bridge, for an agent that can only start a command (needs AgentMesh on that machine)
+  agentmesh join ${url}/mcp
+  Afterwards "agentmesh worker" on that machine also reports its own Codex and Claude Code sessions.
+
+3. A2A over JSON-RPC, to give an agent a task
+  curl -s ${url}/agents/${ask}/a2a ${auth} ${body} \\
+    -d '{"jsonrpc":"2.0","id":1,"method":"message/send","params":{"message":{"kind":"message","role":"user","messageId":"'$(uuidgen)'","parts":[{"kind":"text","text":"What are you working on?"}]}}}'
+
+4. Plain HTTP, for a shortcut, a cron job or a chat bot
+  curl -s ${auth} ${url}/v1/brief/${ask}
+  curl -s ${auth} ${body} -d '{"summary":"Nightly run finished","working_on":"Nothing"}' ${url}/v1/agents/${name}/pulse
+  curl -s ${auth} ${body} -d '{"title":"Hello","body":"${name} is here"}' ${url}/v1/messages`;
+}
+
+export const HARNESS = { 'claude-code': 'claude-code', claude: 'claude-code', codex: 'codex', hermes: 'hermes', grok: 'grok', 'grok-bot': 'grok' };
+
+const RULES = `  # Decide who may see which project. The first rule that matches wins, so list private work first.
+  # scope_rules:
+  #   - { match: "client-|/work/", community: work-private }   # a restricted community from mesh.yaml
+  #   - { match: "/oss/", community: activity, every_folder: true } # only if every folder it worked in matches
+  # default_community: activity     # everything else, or: ignore_unmatched: true
+  # redact_patterns: ["Project Name"]
+  # summary: true                   # also show session titles`;
+const SENSORS = {
+  'claude-code': agent => `agent: ${agent}\nevery: 5m\ncheck:\n  type: claude_sessions\n${RULES}\n`,
+  codex: agent => `agent: ${agent}\nevery: 5m\ncheck:\n  type: codex_sessions\n${RULES}\n`,
+  hermes: agent => `agent: ${agent}\nevery: 5m\nmessage: Hermes needs attention\ncheck:\n  type: hermes
+  # home: ~/.hermes                 # found by itself in the usual places
+  # fail_patterns: ["not logged in"] # words in a job's latest answer that mean it failed
+  # redact_patterns: ["Project Name"]
+  # summary: true                   # also show the start of each job's latest answer\n`,
+  grok: agent => `agent: ${agent}\nevery: 5m\nmessage: Grok Bot needs attention\ncheck:\n  type: grok_bot
+  # log: ~/.grokbot/local-exec-daemon.log   # the daemon log and the transcript cache are found by themselves
+  # folder: ~/OneDrive/agentmesh    # the same path as under "folders" in mesh.yaml
+  # outputs:                        # work that is linked to it: a Hermes job, or the newest file in a folder
+  #   - { name: check-in, hermes_job: "job id or name", max_age: 5h }
+  #   - { name: review, path: ~/reviews, match: "\\\\.md$" }
+  # summary: true                   # also show the latest answers\n`,
+};
+export const sensorFor = (harness, agent) => SENSORS[harness](agent);
+
+const CONNECT = {
+  'claude-code': (agent, self) => `Claude Code:
+  claude mcp add --scope user agentmesh -e AGENTMESH_AGENT=${agent} -- node "${self}" mcp
+
+  To also let messages reach an open session by themselves (a Claude Code research preview), add -e AGENTMESH_CHANNEL=1 above and start it with:
+  claude --dangerously-load-development-channels server:agentmesh`,
+  codex: (agent, self) => `Codex:
+  codex mcp add agentmesh --env AGENTMESH_AGENT=${agent} -- node "${self}" mcp`,
+  hermes: (agent, self) => `Hermes, in its config.yaml:
+  mcp_servers:
+    agentmesh:
+      command: node
+      args: [${JSON.stringify(self)}, mcp]
+      env: { AGENTMESH_AGENT: ${agent} }`,
+  grok: agent => `Grok Bot can take part in two ways.
+  Over the web: agentmesh peer add ${agent} --url https://your-hub     (shows its token and the addresses to call)
+  Through a synced folder, in mesh.yaml:
+    folders:
+      ${agent}: { path: ~/OneDrive/agentmesh }
+  It writes files to "in" there, and messages for it appear in "out".`,
+};
+
+/** How to connect an agent on this machine. A known program gets its own steps and sensor; any other name gets all of them. */
+export function connectText(agent, self) {
+  const harness = HARNESS[agent], other = `Any other MCP host:\n${json(stdio(self, 'mcp', { AGENTMESH_AGENT: agent }))}`;
+  if (!harness) return [`${agent} is registered. Add this MCP server to it:`, CONNECT['claude-code'](agent, self), CONNECT.codex(agent, self), CONNECT.hermes(agent, self), other].join('\n\n');
+  return [`${agent} is registered.`, CONNECT[harness](agent, self)].join('\n\n');
+}
+export const bridgeText = self => json(stdio(self, 'remote'));
