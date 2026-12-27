@@ -11,7 +11,13 @@ const name = z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/, 'use 1-32 lowercase l
 const port = z.number().int().min(0).max(65535);
 const schema = z.strictObject({ // Strict, so a misspelled "restricted" is an error and not an open community.
   communities: z.array(z.strictObject({ name, audience: z.string().optional(), restricted: z.boolean().optional(), members: z.array(name).optional() })).default([]),
-  agents: z.record(name, z.strictObject({ tier: z.union([z.literal(0), z.literal(1), z.literal(2)]).default(0) })).default({}),
+  agents: z.record(name, z.strictObject({
+    tier: z.union([z.literal(0), z.literal(1), z.literal(2)]).default(0),
+    driver: name.optional(), command: z.array(z.string().min(1)).min(1).optional(), model: z.string().regex(/^[\w.:/[\]-]+$/).optional(),
+    allow: z.array(z.string().min(1)).default([]), skills: z.array(z.string().min(1).max(64)).default([]), minutes: z.number().int().min(1).max(720).default(30), wake: z.boolean().default(false),
+    peer: name.optional(), remote_agent: name.optional(), remote_community: name.optional(),
+  })).default({}),
+  peers: z.record(name, z.strictObject({ url: z.string() })).default({}),
   repos: z.array(z.strictObject({ path: z.string().min(1), community: name.optional() })).default([]),
   hub: z.strictObject({ host: z.string().default('127.0.0.1'), port: port.default(9100) }).prefault({}),
   board: z.strictObject({ port: port.default(8787) }).prefault({}),
@@ -30,6 +36,19 @@ export const TEMPLATE = `# AgentMesh settings. Restart the hub after changing th
 # agents:
 #   agent-a: { tier: 1 }
 
+# Agents that "agentmesh worker" can start on this machine. Built-in drivers: claude-code, codex, remote-a2a.
+# Any other name is a file in the drivers folder, such as drivers/my-cli.yaml.
+#   agent-a: { tier: 1, driver: claude-code, allow: ["Bash(npm test *)"] }
+#   agent-b: { driver: codex, minutes: 20, wake: true }
+# wake: true also starts the agent when a message is addressed to it. That uses the agent's model without you asking each time.
+# allow: commands Claude Code may run in tier 1 tasks. Without it, tier 1 can edit files but not run anything.
+
+# An agent on another AgentMesh hub. Put the token that hub gave you in peers.json, next to this file: {"office": "the token"}
+# peers:
+#   office: { url: "https://hub.example" }
+# agents:
+#   office-reviewer: { driver: remote-a2a, peer: office, remote_agent: reviewer }
+
 # Folders agents may work in without asking. With a community, only tasks in that community may use the folder.
 # repos:
 #   - path: /path/to/project
@@ -42,6 +61,9 @@ const readText = file => readFileSync(file, 'utf8').replace(/^\uFEFF/, ''); // S
 export function parseConfig(text, source = 'mesh.yaml') {
   const result = schema.safeParse(parse(text) ?? {});
   if (!result.success) throw new Error(`${source}: ${result.error.issues.map(i => `${i.path.join('.') || 'file'}: ${i.message}`).join('; ')}`);
+  for (const [agent, { driver, peer }] of Object.entries(result.data.agents)) {
+    if (driver === 'remote-a2a' && !Object.hasOwn(result.data.peers, peer ?? '')) throw new Error(`${source}: agents.${agent}.peer: name one of the entries under "peers"`);
+  }
   return result.data;
 }
 
@@ -72,6 +94,12 @@ export function checkTokens(tokens) {
 export function loadTokens(home = meshHome()) {
   const file = join(home, 'secrets.json');
   return existsSync(file) ? checkTokens(JSON.parse(readText(file))) : {};
+}
+
+/** The tokens other hubs gave to this one, by peer name. */
+export function loadPeerTokens(home = meshHome()) {
+  const file = join(home, 'peers.json');
+  return existsSync(file) ? JSON.parse(readText(file)) : {};
 }
 
 /** Creates and stores a new token for an agent, replacing any earlier one. */

@@ -7,10 +7,10 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 import { VERSION } from './mcp.mjs';
 
 /** The token would cross the network in clear text over plain HTTP, so that is allowed only to this machine (for example an SSH tunnel). */
-export function checkHubUrl(url) {
+export function checkHubUrl(url, path = '/mcp') {
   const hub = new URL(url), loopback = ['127.0.0.1', 'localhost', '[::1]'].includes(hub.hostname);
-  if (hub.username || hub.password || hub.search || hub.hash || hub.pathname !== '/mcp' || !(hub.protocol === 'https:' || (hub.protocol === 'http:' && loopback))) {
-    throw new Error('Use an https:// address ending in /mcp, or http://localhost through an SSH tunnel');
+  if (hub.username || hub.password || hub.search || hub.hash || hub.pathname !== path || !(hub.protocol === 'https:' || (hub.protocol === 'http:' && loopback))) {
+    throw new Error(`Use an https:// address${path === '/' ? ' without a path' : ` ending in ${path}`}, or http://localhost through an SSH tunnel`);
   }
   return hub;
 }

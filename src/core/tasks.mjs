@@ -132,6 +132,19 @@ export function delegate(db, me, { target, prompt, skill = null, contextId, comm
   });
 }
 
+/** What a worker needs to know from a task's past: the latest answer, which approvals were given, and whether a run already began. */
+function past(db, id) {
+  const found = { reply: null, replyFrom: null, question: null, approvals: [], started: false };
+  let asked = null;
+  for (const { kind, actor, payload_json: json } of db.prepare("SELECT kind, actor, payload_json FROM task_events WHERE task_id = ? AND kind IN ('input_required', 'approved', 'replied', 'started') ORDER BY id").all(id)) {
+    if (kind === 'input_required') asked = parse(json);
+    else if (kind === 'approved') found.approvals.push(asked.prompt);
+    else if (kind === 'started') found.started = true;
+    else if (asked.kind !== 'blocked') Object.assign(found, { reply: parse(json).reply, replyFrom: actor, question: asked.kind === 'question' ? asked.prompt : null }); // "Try again now" is not an answer to the agent's own question.
+  }
+  return found;
+}
+
 /** Takes the oldest runnable task for an agent, or null. Changing work in one folder runs one task at a time per machine. */
 export function claim(db, agent, { host, leaseMs = LEASE_MS }) {
   assertAgent(agent);
@@ -147,7 +160,7 @@ export function claim(db, agent, { host, leaseMs = LEASE_MS }) {
     if (needsLock(task)) db.prepare('INSERT INTO workspace_locks (host, workspace, task_id, acquired_at, lease_until) VALUES (?, ?, ?, ?, ?)').run(host, task.workspace, task.id, now, leaseUntil);
     const claimed = transition(db, task, 'working', { worker_host: host, worker_pid: null, lease_until: leaseUntil });
     addEvent(db, task.id, 'claimed', agent, { host });
-    return { ...claimed, reply: latest(db, task.id, 'replied')?.reply ?? null };
+    return { ...claimed, ...past(db, task.id) };
   });
 }
 
@@ -159,6 +172,12 @@ export function attachWorker(db, { id, revision, pid, stamp = null, sessionId = 
     return changes > 0;
   });
 }
+
+/** False once the task was canceled, or given to another run. */
+export const isHeld = (db, { id, revision }) => Boolean(db.prepare("SELECT 1 FROM tasks WHERE id = ? AND revision = ? AND state = 'working'").get(id, revision));
+
+/** The process ended and its result is being collected, so the reconciler must not take the task for abandoned. */
+export const processEnded = (db, { id, revision }) => db.prepare("UPDATE tasks SET worker_pid = NULL WHERE id = ? AND revision = ? AND state = 'working'").run(id, revision);
 
 /** Keeps a claim alive. False means it was canceled or replaced, so the caller must stop the process. */
 export function renewLease(db, { id, revision, leaseMs = LEASE_MS }) {
@@ -176,24 +195,29 @@ function heldTask(db, { id, revision }) {
   return task;
 }
 
-/** The worker needs an answer. The folder lock is released, because nothing runs while the task waits. */
-export function pause(db, { id, revision, prompt }) {
+/**
+ * The worker needs an answer. The folder lock is released, because nothing runs while the task waits.
+ * kind: 'question' is asked by the agent, 'blocked' waits until something outside the task is cleared, 'approval' only the owner can give.
+ */
+export function pause(db, { id, revision, prompt, kind = 'question', sessionId = null }) {
   return tx(db, () => {
     const task = heldTask(db, { id, revision });
     unlock(db, id);
-    addEvent(db, id, 'input_required', task.target, { kind: 'question', prompt });
-    announce(db, task, { body: prompt });
-    return transition(db, task, 'input_required', { worker_pid: null, lease_until: null });
+    const approval = kind === 'approval';
+    addEvent(db, id, 'input_required', approval ? SYSTEM : task.target, { kind, prompt });
+    announce(db, task, approval ? { sender: SYSTEM, to: OWNER, body: `Approval needed before ${task.target} starts. ${prompt}.` } : { body: prompt });
+    return transition(db, task, 'input_required', { worker_pid: null, lease_until: null, session_id: sessionId ?? task.session_id });
   });
 }
 
-export function finish(db, { id, revision, ok = true, summary = '', artifacts = null }) {
+/** note: what to say in the thread when the full result is already there. */
+export function finish(db, { id, revision, ok = true, summary = '', artifacts = null, note = summary, sessionId = null }) {
   return tx(db, () => {
     const task = heldTask(db, { id, revision });
     unlock(db, id);
     addEvent(db, id, ok ? 'completed' : 'failed', task.target, { summary });
-    announce(db, task, { body: summary.trim() || (ok ? 'Done.' : 'The task failed without a message.') });
-    return transition(db, task, ok ? 'completed' : 'failed', { artifacts_json: artifacts && JSON.stringify(artifacts), worker_pid: null, lease_until: null });
+    announce(db, task, { body: note.trim() || (ok ? 'Done.' : 'The task failed without a message.') });
+    return transition(db, task, ok ? 'completed' : 'failed', { artifacts_json: artifacts && JSON.stringify(artifacts), worker_pid: null, lease_until: null, session_id: sessionId ?? task.session_id });
   });
 }
 

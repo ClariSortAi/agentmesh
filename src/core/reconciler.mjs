@@ -4,7 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { MeshError, tx } from './db.mjs';
 import { isAlive, killTree, processStamp } from './process.mjs';
 import { SYSTEM } from './scopes.mjs';
-import { KEY_TTL_MS, addEvent, announce, transition, unlock, reap } from './tasks.mjs';
+import { KEY_TTL_MS, addEvent, announce, isHeld, reap, transition, unlock } from './tasks.mjs';
 
 export const HEARTBEAT_MS = 60_000;
 
@@ -62,7 +62,10 @@ export async function reconcile(db, { host = hostname(), graceMs = 2000, process
   const dead = working.filter(t => t.lease_until > now && t.worker_host === host && t.worker_pid && !processes.isAlive(t.worker_pid));
   if (dead.length) await sleep(graceMs); // A process that just ended normally needs a moment to have its result recorded.
   for (const task of dead) if (settleOrphan(db, task, 'its process ended without reporting a result')) done.orphaned++;
-  for (const task of working.filter(t => t.lease_until <= now)) {
+  const expired = working.filter(t => t.lease_until <= now);
+  if (expired.length && !dead.length) await sleep(graceMs); // After the computer sleeps every lease looks expired, so let live workers renew first.
+  for (const task of expired) {
+    if (!isHeld(db, task) || db.prepare('SELECT lease_until FROM tasks WHERE id = ?').get(task.id).lease_until > Date.now()) continue;
     // Only the machine that ran it can stop it. A worker elsewhere stops itself when renewLease returns false.
     if (task.worker_host === host && task.worker_pid && !await stop(task, task.worker_pid)) continue;
     if (settleOrphan(db, task, 'its worker stopped responding')) done.orphaned++;

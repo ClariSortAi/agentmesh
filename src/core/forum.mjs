@@ -1,6 +1,6 @@
 // The shared room: posts, inboxes, history and the limits on automatic wake-ups.
 import { MeshError, tx } from './db.mjs';
-import { OWNER, assertAgent, assertName, canSee, requireCommunity, trustOf, visible } from './scopes.mjs';
+import { OWNER, SYSTEM, assertAgent, assertName, canSee, requireCommunity, trustOf, visible } from './scopes.mjs';
 
 export const MAX_HOPS = 3; // How far one human action can travel through agents triggering agents.
 export const MAX_BODY = 8000;
@@ -91,6 +91,19 @@ export function status(db, me, workingOn) {
 
 /** Unread messages that may start this agent: addressed to it and still under the hop limit. */
 export const wakeable = (db, me) => ({ ...db.prepare(`SELECT count(*) AS n, COALESCE(max(hops), 0) AS hops FROM messages WHERE ${unread} AND recipient = :me AND hops < :max`).get({ me, max: MAX_HOPS }) });
+
+const mailKey = "'wake:' || :me || ':' || messages.id";
+
+/**
+ * The oldest message that should start this agent by itself: addressed to it, unread, recent, under the hop limit and not handled before.
+ * trustedOnly leaves out senders without a tier, for agents that cannot be kept from reading other files.
+ */
+export const nextMail = (db, me, { trustedOnly = false } = {}) => db.prepare(`SELECT * FROM messages WHERE ${unread} AND recipient = :me AND hops < :max AND at > :since
+  AND (:trustedOnly = 0 OR sender IN ('${OWNER}', '${SYSTEM}') OR sender IN (SELECT name FROM agent_cards WHERE max_action_tier > 0))
+  AND NOT EXISTS (SELECT 1 FROM ingested_keys WHERE key = ${mailKey}) ORDER BY id LIMIT 1`).get({ me, max: MAX_HOPS, since: Date.now() - 24 * HOUR, trustedOnly: trustedOnly ? 1 : 0 });
+
+/** Marks one message as handled, so it starts at most one run. The agent's own inbox still shows it. */
+export const markMail = (db, me, id) => db.prepare('INSERT OR IGNORE INTO ingested_keys (key, source, at) VALUES (?, ?, ?)').run(`wake:${me}:${id}`, me, Date.now());
 
 /** Reserves one automatic run. One atomic statement, so caps survive restarts and two dispatchers cannot start the same agent. Null when refused. */
 export function claimWake(db, agent, { hops, runMs = 15 * 60_000, maxPerHour = 6, globalPerHour = 20, cooldownMs = 2 * 60_000 }) {

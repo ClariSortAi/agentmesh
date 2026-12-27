@@ -12,7 +12,7 @@ import { contains, evaluate, workspaceKey } from '../src/core/policy.mjs';
 import { isAlive, killTree, processStamp, spawnTree } from '../src/core/process.mjs';
 import { reconcile } from '../src/core/reconciler.mjs';
 import { OWNER, defineCommunity, grantTier } from '../src/core/scopes.mjs';
-import { attachWorker, cancel, claim, delegate, finish, getTask, listTasks, pause, renewLease, respond } from '../src/core/tasks.mjs';
+import { attachWorker, cancel, claim, delegate, finish, getTask, listTasks, pause, processEnded, renewLease, respond } from '../src/core/tasks.mjs';
 
 const HOST = 'test-host';
 const code = expected => error => { assert.equal(error.code, expected, `${error.code}: ${error.message}`); return true; };
@@ -306,6 +306,17 @@ test('a result that arrives during the check wins over the reconciler', async t 
   finish(db, { ...run, summary: 'made it' });
   assert.equal((await checking).orphaned, 0);
   assert.equal(getTask(db, 'alpha', task.task_id).state, 'completed');
+});
+
+test('a run survives the computer going to sleep, and collecting its result', async t => {
+  const [db] = mesh(t), killed = [], processes = { isAlive: () => true, processStamp: async () => 'same', killTree: async pid => { killed.push(pid); return true; } };
+  delegate(db, 'alpha', { target: 'beta', prompt: 'Long job' });
+  const task = claim(db, 'beta', { host: HOST }); attachWorker(db, { ...task, pid: 4242, stamp: 'same' }); expireLease(db, task.id);
+  const pass = reconcile(db, { host: HOST, graceMs: 100, processes }); renewLease(db, task); await pass; // Its worker wakes up a moment after the hub.
+  assert.deepEqual([getTask(db, OWNER, task.id).state, killed], ['working', []]);
+  processEnded(db, task); await reconcile(db, { host: HOST, graceMs: 10, processes: { ...processes, isAlive: () => false } });
+  assert.equal(getTask(db, OWNER, task.id).state, 'working', 'the process is over but its result is still on the way');
+  finish(db, { ...task, summary: 'ok' });
 });
 
 test('an unresponsive run is stopped, but a reused process id is never killed', async t => {

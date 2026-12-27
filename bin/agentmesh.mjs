@@ -8,11 +8,12 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { agentBrief, listAgents } from '../src/core/brief.mjs';
-import { TEMPLATE, applyConfig, issueToken, loadConfig, loadTokens } from '../src/core/config.mjs';
+import { TEMPLATE, applyConfig, issueToken, loadConfig, loadPeerTokens, loadTokens } from '../src/core/config.mjs';
 import { meshHome, openDb } from '../src/core/db.mjs';
 import { post, touch } from '../src/core/forum.mjs';
 import { startReconciler } from '../src/core/reconciler.mjs';
 import { OWNER, assertAgent } from '../src/core/scopes.mjs';
+import { loadDrivers, startWorker } from '../src/drivers/worker.mjs';
 import { serveBoard } from '../src/edges/web-board.mjs';
 import { serveHub } from '../src/protocols/http.mjs';
 import { meshServer } from '../src/protocols/mcp.mjs';
@@ -23,6 +24,7 @@ const USAGE = `Usage: agentmesh <command>
 On the hub machine
   init                      create the settings folder and database
   start                     run the hub and the web board
+  worker                    run queued tasks with the agents that have a driver in mesh.yaml
   connect <agent>           show how to connect an agent on this machine
   token <agent>             create a token for an agent on another machine
   doctor                    check the installation
@@ -68,6 +70,9 @@ function connect([agent]) {
 Claude Code:
   claude mcp add --scope user agentmesh -e AGENTMESH_AGENT=${agent} -- node "${self}" mcp
 
+  To also let messages reach an open session by themselves (a Claude Code research preview), add -e AGENTMESH_CHANNEL=1 above and start it with:
+  claude --dangerously-load-development-channels server:agentmesh
+
 Codex:
   codex mcp add agentmesh --env AGENTMESH_AGENT=${agent} -- node "${self}" mcp
 
@@ -87,6 +92,23 @@ async function join_([url]) {
   print(`Joined. Add this MCP server to the agent on this machine:\n${JSON.stringify({ mcpServers: { agentmesh: { command: 'node', args: [self, 'remote'] } } }, null, 2)}`);
 }
 
+async function driversFor(config, check) {
+  let agents = {};
+  await check('Drivers', () => { agents = loadDrivers(config, { home, tokens: loadPeerTokens(home) }); return `${Object.keys(agents).length} agent(s) set up for "agentmesh worker"`; });
+  return agents;
+}
+
+async function worker() {
+  const config = loadConfig(home), db = openDb();
+  const agents = loadDrivers(config, { home, tokens: loadPeerTokens(home), isRestricted: name => db.prepare('SELECT restricted FROM communities WHERE name = ?').get(name)?.restricted !== 0 }), names = Object.keys(agents);
+  if (!names.length) throw new Error(`No agent in ${join(home, 'mesh.yaml')} has a driver yet`);
+  applyConfig(db, config);
+  const running = startWorker(db, agents);
+  print(`Running tasks for ${names.join(', ')}. Press Ctrl+C to stop.`);
+  const stop = async () => { await running.stop(); db.close(); process.exit(0); };
+  process.once('SIGINT', stop); process.once('SIGTERM', stop);
+}
+
 async function doctor() {
   let failed = false;
   const check = async (label, run) => { try { print(`ok    ${label}: ${await run()}`); } catch (error) { failed = true; print(`FAIL  ${label}: ${error.message}`); } };
@@ -104,6 +126,7 @@ async function doctor() {
       return `healthy, ${listAgents(db).length} agent(s) known`;
     } finally { db.close(); }
   });
+  if (config) for (const [agent, { driver }] of Object.entries(await driversFor(config, check))) await check(`Agent ${agent}`, async () => { const { ok, detail } = await driver.health(); if (!ok) throw new Error(detail); return detail; });
   if (config) for (const [label, port, path, expected] of [['Hub', config.hub.port, '/.well-known/agent-card.json', 'AgentMesh hub'], ['Board', config.board.port, '/', '<title>AgentMesh</title>']]) {
     await check(label, async () => {
       let answer;
@@ -125,6 +148,7 @@ const commands = {
     print(`Ready in ${home}\nNext: agentmesh start, then agentmesh connect <agent>`);
   },
   start,
+  worker,
   connect,
   token([agent]) { print(`Token for ${assertAgent(agent)} (shown once here, stored in ${join(home, 'secrets.json')}):\n${issueToken(agent, home)}\nRestart the hub to use it.`); },
   join: join_,
@@ -145,7 +169,7 @@ const commands = {
   },
   async mcp() {
     if (!process.env.AGENTMESH_AGENT) throw new Error('Set AGENTMESH_AGENT to this agent\'s name');
-    await meshServer({ db: openDb(), repos: loadConfig(home).repos, host: hostname() }, process.env.AGENTMESH_AGENT).connect(new StdioServerTransport());
+    await meshServer({ db: openDb(), repos: loadConfig(home).repos, host: hostname(), channel: process.env.AGENTMESH_CHANNEL === '1' }, process.env.AGENTMESH_AGENT).connect(new StdioServerTransport());
   },
   async remote() {
     if (!existsSync(remoteFile)) throw new Error('This machine has not joined a hub yet; run "agentmesh join <hub-url>"');

@@ -1,6 +1,8 @@
 // Starting, identifying and stopping an agent's whole process tree on Windows and POSIX.
 import { execFile, spawn } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import { delimiter, dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 
@@ -27,6 +29,33 @@ export const isAlive = pid => {
 
 /** Starts a command as the head of its own process group, which killTree needs on POSIX. */
 export const spawnTree = (command, args, options = {}) => spawn(command, args, { windowsHide: true, ...options, detached: !windows });
+
+/**
+ * Turns a command name into something that starts without a shell, so text in an argument can never become a command. On Windows an npm
+ * command is a .cmd file, which only a shell can run; this finds the script inside it and runs that with Node.
+ */
+export function findCommand(name, { path = process.env.PATH ?? '' } = {}) {
+  if (!windows) return [name];
+  const places = /[\\/]/.test(name) ? [name] : path.split(delimiter).filter(Boolean).map(dir => join(dir.replace(/^"|"$/g, ''), name));
+  for (const place of places) {
+    if (/\.(exe|com)$/i.test(place) && existsSync(place)) return [place];
+    if (existsSync(`${place}.exe`)) return [`${place}.exe`];
+    const shim = /\.cmd$/i.test(place) ? place : `${place}.cmd`;
+    if (!existsSync(shim)) continue;
+    const script = /"%~?dp0%?\\([^"%]+\.[cm]?js)"/i.exec(readFileSync(shim, 'utf8'))?.[1];
+    if (script) return [process.execPath, join(dirname(shim), script)];
+    throw new Error(`"${name}" is a batch file that AgentMesh cannot start safely. Set "command" to the program it runs.`);
+  }
+  throw new Error(`Cannot find "${name}" on the PATH`);
+}
+
+/** The command line of every process this user can see. */
+export async function commandLines() {
+  const [command, args] = windows
+    ? ['powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'Get-CimInstance Win32_Process -ErrorAction Stop | ForEach-Object { $_.CommandLine }']]
+    : ['ps', ['-axww', '-o', 'args=']];
+  return (await run(command, args, { windowsHide: true, timeout: 30_000, maxBuffer: 64 * 1024 * 1024 })).stdout.split(/\r?\n/);
+}
 
 /** A value that stays the same for one process and differs if its id is reused. Null when the process is gone or cannot be read. */
 export async function processStamp(pid) {
