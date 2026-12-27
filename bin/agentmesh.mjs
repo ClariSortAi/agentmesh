@@ -10,7 +10,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { agentBrief, listAgents } from '../src/core/brief.mjs';
 import { TEMPLATE, applyConfig, issueToken, loadConfig, loadPeerTokens, loadTokens } from '../src/core/config.mjs';
 import { meshHome, openDb } from '../src/core/db.mjs';
-import { post, touch } from '../src/core/forum.mjs';
+import { post, register } from '../src/core/forum.mjs';
 import { startReconciler } from '../src/core/reconciler.mjs';
 import { OWNER, assertAgent } from '../src/core/scopes.mjs';
 import { HARNESS, addPeer, bridgeText, connectText, peerSetup, sensorFor } from '../src/core/setup.mjs';
@@ -84,7 +84,7 @@ function connect(args) {
   const { values, positionals: [agent] } = parseArgs({ args, allowPositionals: true, options: { write: { type: 'boolean' } } });
   assertAgent(agent);
   const db = openDb();
-  try { touch(db, agent); } finally { db.close(); }
+  try { register(db, agent); } finally { db.close(); }
   print(connectText(agent, self));
   const harness = Object.hasOwn(HARNESS, agent) && HARNESS[agent];
   if (!harness) return values.write && console.error('agentmesh: there is no ready-made sensor for this name; use claude-code, codex, antigravity, hermes or grok');
@@ -103,7 +103,7 @@ function peer([action, ...args]) {
   if (values.url) checkHubUrl(values.url, '/');
   mkdirSync(home, { recursive: true });
   const { token, config, tier, restricted } = addPeer(home, name, { tier: values.tier === undefined ? undefined : Number(values.tier), communities: (values.communities ?? []).flatMap(list => list.split(',')).map(room => room.trim()).filter(Boolean) });
-  withDb(db => { applyConfig(db, config); touch(db, name); });
+  withDb(db => { applyConfig(db, config); register(db, name); });
   const limits = ['read and discuss only', 'also local changes that can be undone', 'also external or destructive work, which always asks you first'][tier];
   print(`${name} is registered.
   Tier ${tier}: ${limits}.

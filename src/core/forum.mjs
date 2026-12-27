@@ -18,6 +18,8 @@ const format = m => ({ id: m.id, at: new Date(m.at).toISOString(), from: m.sende
 
 /** Records that an agent is here. Its first check-in creates it. */
 export const touch = (db, me) => db.prepare(`INSERT INTO agents (name, at, seen) VALUES (:me, :now, ${start}) ON CONFLICT(name) DO UPDATE SET at = excluded.at`).run({ me, now: Date.now() });
+/** Makes an agent known when a person sets it up. That is not a contact, so it leaves the time alone. */
+export const register = (db, name) => db.prepare(`INSERT OR IGNORE INTO agents (name, at, seen) VALUES (:name, 0, ${start})`).run({ name });
 const assertCaller = me => me === OWNER ? me : assertAgent(me);
 
 /** How deep in a chain of automatic runs this agent is right now. 0 when a person is driving it. */
@@ -86,7 +88,7 @@ export function status(db, me, workingOn) {
   assertCaller(me);
   touch(db, me);
   if (workingOn !== undefined) db.prepare('UPDATE agents SET working_on = ?, working_on_at = ? WHERE name = ?').run(workingOn, Date.now(), me);
-  return db.prepare('SELECT name, working_on AS workingOn, working_on_at AS since, at FROM agents ORDER BY at DESC').all().map(a => ({ name: a.name, workingOn: a.workingOn, ...(a.workingOn && a.since && { since: new Date(a.since).toISOString() }), lastSeen: new Date(a.at).toISOString() }));
+  return db.prepare('SELECT name, working_on AS workingOn, working_on_at AS since, at FROM agents ORDER BY at DESC').all().map(a => ({ name: a.name, workingOn: a.workingOn, ...(a.workingOn && a.since && { since: new Date(a.since).toISOString() }), lastSeen: a.at ? new Date(a.at).toISOString() : null }));
 }
 
 /** Unread messages that may start this agent: addressed to it and still under the hop limit. */

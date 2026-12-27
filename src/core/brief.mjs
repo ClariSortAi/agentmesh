@@ -20,7 +20,7 @@ export function listAgents(db, { skill, host, onlineOnly = false } = {}) {
   return db.prepare(`SELECT n.name, a.working_on, a.working_on_at, a.at, c.host, c.harness, c.skills_json, c.health, c.last_heartbeat, c.summary, c.meta_json, COALESCE(c.max_action_tier, 0) AS tier
     FROM (SELECT name FROM agents UNION SELECT name FROM agent_cards) n LEFT JOIN agents a ON a.name = n.name LEFT JOIN agent_cards c ON c.name = n.name
     WHERE n.name != ? ORDER BY max(COALESCE(a.at, 0), COALESCE(c.last_heartbeat, 0)) DESC, n.name`).all(OWNER).map(r => ({
-    name: r.name, health: late(r) ? 'offline' : r.health ?? 'unknown', working_on: r.working_on ?? '', working_on_since: r.working_on ? iso(r.working_on_at) : null, last_seen: iso(r.at),
+    name: r.name, health: late(r) ? 'offline' : r.health ?? 'unknown', working_on: r.working_on ?? '', working_on_since: r.working_on ? iso(r.working_on_at) : null, last_seen: iso(r.at || null),
     host: r.host, harness: r.harness, skills: json(r.skills_json) ?? [], max_action_tier: r.tier, last_heartbeat: iso(r.last_heartbeat), summary: r.summary, meta: json(r.meta_json),
   })).filter(a => (!skill || a.skills.includes(skill)) && (!host || a.host === host) && (!onlineOnly || a.health === 'ok'));
 }

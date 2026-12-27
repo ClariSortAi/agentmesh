@@ -8,7 +8,7 @@ import { hostname } from 'node:os';
 import { dirname, join, parse as parsePath } from 'node:path';
 import { z } from 'zod';
 import { MeshError, tx } from '../core/db.mjs';
-import { MAX_BODY, inbox, peek, post, touch } from '../core/forum.mjs';
+import { MAX_BODY, inbox, peek, post, register } from '../core/forum.mjs';
 import { KEY_TTL_MS, delegate, listTasks, respond } from '../core/tasks.mjs';
 
 const MAX_FILE = 128 * 1024;
@@ -46,7 +46,7 @@ export function startFolderDrop(db, { path, agent }, { repos = [], pollMs = 5000
   if (!existsSync(dirname(path))) throw new Error(`The folder for ${agent} cannot be created, because ${dirname(path)} does not exist`);
   const dirs = Object.fromEntries(['in', 'out', 'done', 'failed'].map(d => [d, join(path, d)]));
   Object.values(dirs).forEach(d => mkdirSync(d, { recursive: true }));
-  touch(db, agent);
+  register(db, agent);
   let seen = new Map();
   const written = new Map(), passed = new Set();
 

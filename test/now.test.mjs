@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { blindSpots } from '../src/core/blindspots.mjs';
 import { agentBrief, listAgents } from '../src/core/brief.mjs';
 import { openDb } from '../src/core/db.mjs';
-import { post, status, touch } from '../src/core/forum.mjs';
+import { post, register, status, touch } from '../src/core/forum.mjs';
 import { agentNow } from '../src/core/now.mjs';
 import { reconcile } from '../src/core/reconciler.mjs';
 import { OWNER, defineCommunity, grantTier } from '../src/core/scopes.mjs';
@@ -32,7 +32,9 @@ describe('state and blind spots', { concurrency: 5 }, () => {
 test('the state of an agent rests on the best evidence, and says how old it is', t => {
   const { db, now, session, open } = mesh(t);
   assert.deepEqual(now('bot'), { state: 'unknown', doing: '', from: null, minutes: null });
-  touch(db, 'bot');
+  register(db, 'bot');
+  assert.equal(now('bot').state, 'unknown', 'being set up is not making contact');
+  touch(db, 'bot'); register(db, 'bot');
   assert.deepEqual(now('bot'), { state: 'seen', doing: '', from: 'contact', minutes: 0 }, 'making contact is not doing something');
   status(db, 'bot', 'Sorting mail'); db.prepare("UPDATE agents SET working_on_at = ? WHERE name = 'bot'").run(Date.now() - 3 * HOUR); touch(db, 'bot');
   assert.deepEqual(now('bot'), { state: 'said', doing: 'Sorting mail', from: 'agent', minutes: 180 }, 'a later contact does not make old words new');
