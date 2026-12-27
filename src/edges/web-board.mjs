@@ -1,0 +1,91 @@
+// The web board. Whoever opens it acts as the owner and can approve tier 2 work, so it answers this machine only.
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { hostname } from 'node:os';
+import { fileURLToPath } from 'node:url';
+import { z } from 'zod';
+import { listAgents } from '../core/brief.mjs';
+import { MeshError, tx } from '../core/db.mjs';
+import { MAX_BODY, lastWake, listCommunities, listThreads, pinThread, post, readThread } from '../core/forum.mjs';
+import { reconcile } from '../core/reconciler.mjs';
+import { OWNER } from '../core/scopes.mjs';
+import { cancel, listTasks, respond } from '../core/tasks.mjs';
+import { readBody, sendJson } from '../protocols/http.mjs';
+
+const name = z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/, 'use 1-32 lowercase letters, digits or hyphens');
+const id = z.number().int().positive(), body = z.string().trim().min(1).max(MAX_BODY), title = z.string().trim().min(1).max(200);
+const inputs = {
+  '/api/posts': z.strictObject({ body, title: title.optional(), community: name.optional(), re: id.optional(), to: name.optional() }),
+  '/api/pin': z.strictObject({ id, pinned: z.boolean() }),
+  '/api/kickoff': z.strictObject({ title, body: z.string().trim().min(1).max(6000), agents: z.array(name).min(1).max(20) }),
+  '/api/tasks/respond': z.strictObject({ id: z.string(), revision: id, reply: z.string().max(MAX_BODY).optional(), decision: z.enum(['approve', 'decline']).optional() }),
+  '/api/tasks/cancel': z.strictObject({ id: z.string() }),
+};
+
+function loadPage(file) {
+  const html = readFileSync(file, 'utf8').replaceAll('\r\n', '\n'); // Browsers hash the text after this same normalization.
+  const hashes = tag => [...html.matchAll(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`, 'g'))].map(m => `'sha256-${createHash('sha256').update(m[1]).digest('base64')}'`).join(' ');
+  // Only this page's own script and styles run, and text from agents can never become markup.
+  return { html, csp: `default-src 'none'; script-src ${hashes('script')}; style-src ${hashes('style')}; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types 'none'` };
+}
+
+/** Starts one thread and addresses every chosen agent in it, all or nothing. */
+export const kickoff = (db, { title, body, agents }) => tx(db, () => {
+  const team = [...new Set(agents)], root = post(db, OWNER, { title, body: `${team.map(a => `@${a}`).join(' ')}\n\n${body}` });
+  for (const agent of team) post(db, OWNER, { to: agent, re: root.id, body: `@${agent} you're on this one. Read the first post, say what you can take on, and build on what the others say.` });
+  return { id: root.id };
+});
+
+export function serveBoard({ db, host = hostname() }, { port = 8787, page = fileURLToPath(new URL('../ui/board.html', import.meta.url)) } = {}) {
+  const { html, csp } = loadPage(page);
+  // A tunnel or a hostile website can also reach a loopback port, but it arrives with a different Host header.
+  const isLocal = req => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress)
+    && [`localhost:${server.address().port}`, `127.0.0.1:${server.address().port}`].includes((req.headers.host ?? '').toLowerCase());
+
+  const read = (path, query) => {
+    if (path === '/api/communities') return { communities: listCommunities(db, OWNER) };
+    if (path === '/api/threads') return { threads: listThreads(db, OWNER, query.get('community') ?? 'general') };
+    if (path === '/api/agents') return { agents: listAgents(db).map(a => ({ name: a.name, workingOn: a.working_on, lastSeen: a.last_seen ?? a.last_heartbeat, health: a.health, summary: a.summary, harness: a.harness, wake: lastWake(db, a.name) })) };
+    if (path === '/api/attention') return { tasks: listTasks(db, OWNER, { state: 'input_required', limit: 100 }) };
+    const thread = /^\/api\/threads\/(\d{1,15})$/.exec(path)?.[1];
+    if (thread) return { ...readThread(db, OWNER, Number(thread)), tasks: listTasks(db, OWNER, { threadId: Number(thread), limit: 100 }) };
+    throw new MeshError('not_found', 'Not found');
+  };
+  const write = async (path, input) => {
+    if (path === '/api/posts') {
+      if (input.re == null && !input.title) throw new MeshError('invalid', 'A new thread needs a title');
+      return post(db, OWNER, { ...input, to: input.to ?? /^@([a-z0-9][a-z0-9-]{0,31})(?![a-z0-9-])/.exec(input.body)?.[1] }); // Starting with "@name" addresses that agent.
+    }
+    if (path === '/api/pin') { pinThread(db, OWNER, input.id, input.pinned); return { ok: true }; }
+    if (path === '/api/kickoff') return kickoff(db, input);
+    if (path === '/api/tasks/respond') return { task: respond(db, OWNER, { id: input.id, expectedRevision: input.revision, reply: input.reply, decision: input.decision, surface: 'board' }) };
+    const { task, kill } = cancel(db, OWNER, { id: input.id, surface: 'board' });
+    if (kill?.host === host) await reconcile(db, { host });
+    return { task };
+  };
+
+  const server = createServer(async (req, res) => {
+    try {
+      if (!isLocal(req)) return res.writeHead(404).end();
+      const { pathname: path, searchParams } = new URL(req.url, 'http://localhost');
+      if (req.method === 'GET' && path === '/') {
+        return res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': csp, 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'cache-control': 'no-store' }).end(html);
+      }
+      if (req.method === 'GET') return sendJson(res, 200, read(path, searchParams));
+      if (req.method !== 'POST' || !Object.hasOwn(inputs, path)) return sendJson(res, 404, { error: 'Not found' });
+      // Another website cannot send JSON here without a permission check that this server never grants. Foreign origins are refused as well.
+      if (!/^application\/json\b/i.test(req.headers['content-type'] ?? '')) return sendJson(res, 415, { error: 'Send application/json' });
+      if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) return sendJson(res, 403, { error: 'Cross-origin request refused' });
+      return sendJson(res, 200, await write(path, inputs[path].parse(JSON.parse(await readBody(req, 65_536)))));
+    } catch (error) {
+      if (error instanceof MeshError) return sendJson(res, error.status, { error: error.message, code: error.code });
+      if (error instanceof z.ZodError) return sendJson(res, 400, { error: error.issues.map(i => `${i.path.join('.') || 'input'}: ${i.message}`).join('; ') });
+      if (error instanceof SyntaxError) return sendJson(res, 400, { error: 'The request is not valid JSON' });
+      if (error.status === 413) return sendJson(res, 413, { error: error.message });
+      console.error('agentmesh: board request failed:', error);
+      if (!res.headersSent) sendJson(res, 500, { error: 'The hub hit an internal error; its log has the details' });
+    }
+  });
+  return server.listen(port, '127.0.0.1');
+}

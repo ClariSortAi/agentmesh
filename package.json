@@ -5,11 +5,14 @@
   "description": "A local hub where your AI agents share a room, hand each other tasks and ask before doing anything risky.",
   "license": "MIT",
   "type": "module",
+  "bin": {
+    "agentmesh": "bin/agentmesh.mjs"
+  },
   "engines": {
     "node": ">=22.13"
   },
   "scripts": {
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test --test-timeout=60000 test/*.test.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",

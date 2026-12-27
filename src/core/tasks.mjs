@@ -66,9 +66,9 @@ function requireTask(db, me, id) {
 
 export const getTask = (db, me, id) => view(db, me, requireTask(db, me, id));
 
-export function listTasks(db, me, { contextId = null, state = null, agent = null, limit = 50 } = {}) {
-  return db.prepare(`SELECT * FROM tasks WHERE (:contextId IS NULL OR context_id = :contextId) AND (:state IS NULL OR state = :state)
-    AND (:agent IS NULL OR target = :agent OR requester = :agent) AND ${visible()} ORDER BY updated_at DESC, id LIMIT :limit`).all({ me, contextId, state, agent, limit }).map(t => view(db, me, t));
+export function listTasks(db, me, { contextId = null, threadId = null, state = null, agent = null, limit = 50 } = {}) {
+  return db.prepare(`SELECT * FROM tasks WHERE (:contextId IS NULL OR context_id = :contextId) AND (:threadId IS NULL OR thread_id = :threadId) AND (:state IS NULL OR state = :state)
+    AND (:agent IS NULL OR target = :agent OR requester = :agent) AND ${visible()} ORDER BY updated_at DESC, id LIMIT :limit`).all({ me, contextId, threadId, state, agent, limit }).map(t => view(db, me, t));
 }
 
 /** True once a task needs nothing more from its worker: it is over, or it waits for an answer. */

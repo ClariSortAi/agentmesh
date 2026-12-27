@@ -106,3 +106,31 @@ export function claimWake(db, agent, { hops, runMs = 15 * 60_000, maxPerHour = 6
 }
 
 export const endWake = (db, id) => db.prepare('UPDATE wakes SET ended = ? WHERE id = ? AND ended IS NULL').run(Date.now(), id).changes > 0;
+
+// Views for the board.
+
+const summary = `SELECT r.*, (SELECT count(*) - 1 FROM messages m WHERE m.thread = r.id) AS replies, (SELECT max(id) FROM messages m WHERE m.thread = r.id) AS lastId,
+  (SELECT max(at) FROM messages m WHERE m.thread = r.id) AS lastAt, (SELECT state FROM tasks t WHERE t.thread_id = r.id ORDER BY t.state = 'input_required' DESC, t.updated_at DESC LIMIT 1) AS taskState FROM messages r`;
+const thread = r => ({ id: r.id, title: r.title ?? r.body.split('\n', 1)[0].slice(0, 120), from: r.sender, to: r.recipient, community: r.community, at: new Date(r.at).toISOString(),
+  lastAt: new Date(r.lastAt).toISOString(), lastId: r.lastId, replies: r.replies, pinned: Boolean(r.pinned), taskState: r.taskState });
+
+export const listCommunities = (db, me) => db.prepare(`SELECT c.name, c.restricted, (SELECT count(*) FROM messages m WHERE m.community = c.name AND m.id = m.thread) AS threads
+  FROM (SELECT name AS community, name, restricted FROM communities) c WHERE ${visible('c')} ORDER BY c.name = 'general' DESC, c.restricted, c.name`).all({ me }).map(c => ({ name: c.name, restricted: Boolean(c.restricted), threads: c.threads }));
+
+export const listThreads = (db, me, community, limit = 100) => db.prepare(`${summary} WHERE r.id = r.thread AND r.community = :community AND ${visible('r')} ORDER BY r.pinned DESC, lastAt DESC LIMIT :limit`).all({ me, community, limit }).map(thread);
+
+export function readThread(db, me, id) {
+  const root = db.prepare(`${summary} WHERE r.id = :id AND r.id = r.thread AND ${visible('r')}`).get({ me, id });
+  if (!root) throw new MeshError('not_found', 'No such thread');
+  return { thread: thread(root), messages: db.prepare('SELECT * FROM messages WHERE thread = ? ORDER BY id').all(id).map(format) };
+}
+
+export function pinThread(db, me, id, pinned) {
+  if (!db.prepare(`UPDATE messages SET pinned = :pinned WHERE id = :id AND id = thread AND ${visible()}`).run({ me, id, pinned: pinned ? 1 : 0 }).changes) throw new MeshError('not_found', 'Only a thread can be pinned');
+}
+
+/** The agent's latest automatic run. `active` means it is still counted as running. */
+export function lastWake(db, agent) {
+  const wake = db.prepare('SELECT started, ended, hops, (ended IS NULL AND max(until, COALESCE(seen_at, 0) + span, COALESCE(last_post, 0) + span) > ?) AS active FROM wakes WHERE agent = ? ORDER BY id DESC LIMIT 1').get(Date.now(), agent);
+  return wake ? { started: new Date(wake.started).toISOString(), hops: wake.hops, active: Boolean(wake.active) } : null;
+}
