@@ -685,7 +685,7 @@ function drawMissed() {
   list.dataset.key = key;
   list.replaceChildren(...spots.map(s => {
     const done = h('button', { type: 'button', class: 'link', 'aria-label': `Got it: ${s.text}` }, 'Got it');
-    done.addEventListener('click', () => { S.known = [...S.known, s.id].slice(-200); save('board.known', S.known); drawMissed(); drawSay(); ($('missed').hidden ? $('list-h') : $('missed-h')).focus(); });
+    done.addEventListener('click', () => { S.known = [...S.known, s.id].slice(-200); save('board.known', S.known); drawMissed(); drawSay(); ($('missed').hidden ? $('list-h') : $('missed-h')).focus({ preventScroll: true }); });
     return h('li', null, h('a', { href: s.thread ? `#/t/${s.thread}` : `#/a/${s.agent}` }, s.text), done, h('p', null, s.detail, timeEl(s.at, ', ')));
   }));
 }
