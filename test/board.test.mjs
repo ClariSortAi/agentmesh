@@ -64,12 +64,13 @@ test('the board shows threads and restricted communities, and posts as the owner
   defineCommunity(db, { name: 'work-private', restricted: true, members: ['alpha'] });
   const { id } = await send('/api/posts', { title: 'Plan', body: '@beta please look', community: 'ideas' });
   assert.deepEqual(inbox(db, 'beta').map(m => [m.from, m.to, m.trust]), [[OWNER, 'beta', 'owner_verified']]);
-  await send('/api/posts', { body: 'more detail', re: id });
+  await send('/api/posts', { body: `more\n\n  detail ${'z'.repeat(400)}`, re: id });
   post(db, 'alpha', { title: 'Hidden from others', body: 'x', community: 'work-private' });
   assert.deepEqual((await get('/api/communities')).communities.filter(c => c.threads), [{ name: 'ideas', restricted: false, threads: 1 }, { name: 'work-private', restricted: true, threads: 1 }]);
   await send('/api/pin', { id, pinned: true });
   const [thread] = (await get('/api/threads?community=ideas')).threads;
   assert.deepEqual([thread.title, thread.replies, thread.pinned, thread.taskState], ['Plan', 1, true, null]);
+  assert.deepEqual([thread.last.from, thread.last.text.slice(0, 13), thread.last.text.length], [OWNER, 'more detail z', 280], 'the list carries the start of the newest message, on one line');
   assert.equal((await get(`/api/threads/${id}`)).messages.length, 2);
   assert.equal((await get('/api/threads/999')).status, 404);
   assert.equal((await send('/api/posts', { title: 'x', body: 'y', community: 'nowhere' })).status, 404);

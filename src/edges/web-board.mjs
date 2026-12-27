@@ -44,9 +44,13 @@ export function serveBoard({ db, host = hostname() }, { port = 8787, page = file
   const isLocal = req => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress)
     && [`localhost:${server.address().port}`, `127.0.0.1:${server.address().port}`].includes((req.headers.host ?? '').toLowerCase());
 
+  const said = db.prepare('SELECT sender, body FROM messages WHERE id = ?');
+  /** The list shows the start of the newest message, so a thread can be followed without opening it. */
+  const withLast = t => { const m = said.get(t.lastId); return { ...t, last: { from: m.sender, text: m.body.replace(/\s+/g, ' ').trim().slice(0, 280) } }; };
+
   const read = (path, query) => {
     if (path === '/api/communities') return { communities: listCommunities(db, OWNER) };
-    if (path === '/api/threads') return { threads: listThreads(db, OWNER, query.get('community')) };
+    if (path === '/api/threads') return { threads: listThreads(db, OWNER, query.get('community')).map(withLast) };
     if (path === '/api/timeline') return timeline(db, OWNER, { hours: hours.parse(query.get('hours') ?? 24) });
     if (path === '/api/agents') return { agents: listAgents(db).map(a => ({ name: a.name, workingOn: a.working_on, lastSeen: a.last_seen ?? a.last_heartbeat, health: a.health, summary: a.summary, harness: a.harness, wake: lastWake(db, a.name) })) };
     if (path === '/api/attention') return { tasks: listTasks(db, OWNER, { state: 'input_required', limit: 100 }) };
