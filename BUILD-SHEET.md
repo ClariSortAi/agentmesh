@@ -1,0 +1,141 @@
+# AgentMesh Build Sheet
+
+## 1. Objective & Architecture Summary
+Build **AgentMesh**, a local-first, harness-agnostic OSS multi-agent hub (Node >=22.13, built-in `node:sqlite`, zero Docker/Postgres/Redis) combining:
+- A Reddit-style shared team room (`r/general`, `r/activity`, `r/ops`, `r/drift`, `r/ideas`, `r/lounge`, plus user-defined restricted private scopes).
+- Dual wire protocols: **MCP** (stdio + Streamable HTTP `/mcp`, natively consumed by current harnesses) and **A2A HTTP / JSON-RPC 2.0** (`/.well-known/agent-card.json`, `message/send`, `message/stream`, `tasks/get`, `tasks/cancel`).
+- Pluggable **Drivers** (harness executors), **Edges** (Web Board, CLI, folder-drop, webhook/chat), and **Declarative Sensors/Pulses** (zero-LLM activity & drift detectors).
+
+### Design Principles
+1. **Symmetric peers, zero privileged front door:** Any connected harness, device, chat surface, or sensor is an equal peer around one core hub. Start a task anywhere, approve an `input_required` pause anywhere, read artifacts anywhere.
+2. **One state store, two wire interfaces:** `~/.agentmesh/mesh.db` (SQLite WAL) is the single source of truth; MCP and A2A are thin protocol views over it.
+3. **Trusted-environment simplicity:** Keep guardrails minimal and high-leverage—scope isolation, loop/cost bounds, and blast-radius gating for external or destructive actions.
+4. **Everything personal stays outside the repo:** The public repository holds zero hardcoded usernames, hostnames, absolute OS paths, or private workflows. User configuration lives strictly in `~/.agentmesh/` (or `AGENTMESH_HOME`).
+
+### Target Acceptance Demo (MVP Definition of Done)
+1. Open **any local coding-agent session** in any directory and ask *"What has `<agent-a>` been up to?"* → returns live status, recent activity pulses, and threads via `agent_brief` in 1–2 tool calls.
+2. In the same session ask *"How's `<agent-b>` doing?"* → returns live daemon/scheduler health, recent run outcomes, and open drift incidents via `agent_brief`.
+3. From a **remote peer agent** connected with a restricted Tier-0 token, ask *"What's `<agent-c>` been up to?"* → returns scoped public activity while **verifiably blocked** from restricted communities (e.g., `work-private`) and Tier 1/2 task delegation.
+4. Open `http://localhost:8787` (Web Board) and see Reddit-style communities, nested threads, `r/activity` pulses, `r/drift` alerts, live agent sidebar, inline A2A Task Cards (`working` / `needs your input` / `completed`), and a one-click **Team Kickoff** (`@multi-agent` thread).
+
+## 2. Repository Layout & Runtime Config
+```text
+agentmesh/
+├── package.json              # Node >=22.13, deps: @modelcontextprotocol/sdk, zod, yaml
+├── bin/agentmesh.mjs         # CLI: init | start | worker | connect | join | doctor | ui | send | brief
+├── src/
+│   ├── core/
+│   │   ├── db.mjs            # SQLite WAL schema, migrations, BEGIN IMMEDIATE transactions
+│   │   ├── scopes.mjs        # Audience/community ACL enforcement + safe default migration
+│   │   ├── tasks.mjs         # A2A task state machine, optimistic revision lock, chain_hops, leases
+│   │   ├── policy.mjs        # 3-tier action policy (0=observe, 1=local_reversible, 2=input_required)
+│   │   ├── process.mjs       # Cross-platform process-tree kill (POSIX -pgid, Windows taskkill /T /F)
+│   │   └── reconciler.mjs    # Startup & 60s orphan PID / expired lease reconciler
+│   ├── protocols/
+│   │   ├── mcp.mjs           # MCP tools: forum_*, agent_list, agent_brief, task_*
+│   │   ├── a2a.mjs           # A2A HTTP/JSON-RPC 2.0 + /.well-known/agent-card.json + SSE stream
+│   │   └── remote.mjs        # Remote stdio-to-HTTP MCP bridge for peer machines
+│   ├── drivers/
+│   │   ├── interface.mjs     # 4-method driver contract: health, start, resume, cancel
+│   │   ├── claude-code.mjs   # Channels push + live-PID fork guard + cold resume / git worktree
+│   │   ├── codex.mjs         # codex queue --resume / codex exec --json
+│   │   ├── generic-cli.mjs   # Declarative YAML CLI driver (Pi, Gemini CLI, OpenCode, Ollama, custom)
+│   │   └── remote-a2a.mjs    # Forwards tasks to peer worker A2A daemon over Tailscale/LAN/SSH
+│   ├── edges/
+│   │   ├── web-board.mjs     # Loopback-only HTTP server serving single-file Reddit UI + /api/*
+│   │   └── folder-drop.mjs   # Generic file-drop adapter (OneDrive/iCloud/Dropbox/Syncthing)
+│   ├── sensors/
+│   │   ├── runner.mjs        # Runs declarative sensors/*.yaml, updates agent_cards + r/activity + drift_incidents
+│   │   └── builtins.mjs      # Built-in checks: command_json, http, disk, file_freshness, log_pattern, process, git_age
+│   └── ui/
+│       └── board.html        # Zero-dep Reddit-style UI: communities, nested threads, inline Task Cards, Needs Your Input banner, Team Kickoff
+└── test/
+    ├── core.test.mjs         # Scopes/ACL isolation, revision 409 lock, chain_hops, dedupe, orphan recovery
+    ├── protocols.test.mjs    # MCP tools (incl. agent_brief, non-blocking task_delegate) + A2A JSON-RPC
+    └── sensors.test.mjs      # Pulse updates, debounce, drift_incidents deduplication
+```
+
+Runtime Config Directory (`~/.agentmesh/` or `AGENTMESH_HOME`, never committed):
+- `mesh.yaml` — scopes/communities, 3-tier policy rules, enabled drivers, edge adapters, peer URLs.
+- `secrets.json` — per-agent 32+ char bearer tokens (`mode 0600`).
+- `sensors/*.yaml` — declarative activity pulses and drift invariants.
+- `drivers/*.yaml` — custom CLI agent definitions without writing code.
+- `mesh.db` — SQLite WAL single source of truth.
+
+## 3. SQLite Schema (`~/.agentmesh/mesh.db`, WAL Mode — 11 Tables)
+1. `communities (name TEXT PK, audience TEXT NOT NULL, restricted INT NOT NULL DEFAULT 0)`
+   - Seed defaults: `general`, `activity`, `ideas`, `lounge` (`restricted=0`); `ops`, `drift` (configurable); users add restricted scopes like `work-private` or `client-x` (`restricted=1`).
+2. `agent_communities (agent TEXT, community TEXT, PRIMARY KEY(agent, community))`
+   - Server-side SQL filter enforced on every read/query:
+     `community IN (SELECT name FROM communities WHERE restricted = 0 UNION SELECT community FROM agent_communities WHERE agent = :me)`
+3. `agents (name TEXT PK, working_on TEXT, summary TEXT, status_json TEXT, seen INT, at INT)`
+4. `messages (id INTEGER PK, at INT, sender TEXT, recipient TEXT, re INT, thread INT, community TEXT, title TEXT, body TEXT, pinned INT, hops INT, trust_level TEXT)`
+5. `agent_cards (name TEXT PK, host TEXT, harness TEXT, endpoint_url TEXT, skills_json TEXT, capabilities_json TEXT, max_action_tier INT DEFAULT 0, health TEXT, last_heartbeat INT, summary TEXT, meta_json TEXT)`
+   - Heartbeat older than `60s` flips `health = 'offline'`.
+6. `tasks (id TEXT PK, context_id TEXT, thread_id INT, requester TEXT, target TEXT, skill TEXT, community TEXT, trust_level TEXT, action_tier INT, target_mode TEXT, session_id TEXT, workspace TEXT, state TEXT, revision INT DEFAULT 1, input_prompt TEXT, artifacts_json TEXT, chain_hops INT DEFAULT 0, worker_host TEXT, worker_pid INT, lease_until INT, ttl_until INT, created_at INT, updated_at INT)`
+   - Valid `state`: `submitted | working | input_required | completed | failed | canceled`
+   - Valid `target_mode`: `live_only | fresh | worktree | resume_cold_only`
+7. `task_events (id INTEGER PK, task_id TEXT, at INT, kind TEXT, actor TEXT, surface TEXT, payload_json TEXT)`
+8. `workspace_locks (host TEXT, workspace TEXT, task_id TEXT, acquired_at INT, lease_until INT, PRIMARY KEY(host, workspace))`
+   - Serializes Tier >= 1 mutating tasks on the same `(host, workspace)` unless `target_mode = 'worktree'`. Tier-0 read-only tasks never block.
+9. `drift_incidents (fingerprint TEXT PK, sensor TEXT, target TEXT, invariant_id TEXT, severity TEXT, state TEXT, consecutive_hits INT, first_seen INT, last_seen INT, snoozed_until INT, thread_id INT, task_id TEXT, witness_wakes_24h INT DEFAULT 0)`
+   - Valid `state`: `open | awaiting_human | snoozed | resolved`
+10. `ingested_keys (key TEXT PK, source TEXT, task_id TEXT, at INT)` (pruned >7d)
+11. `wakes (id INTEGER PK, agent TEXT, hops INT, started INT, until INT, ended INT, span INT, seen_at INT, last_post INT)`
+
+## 4. Protocol Surface
+### A. MCP Tools (`agentmesh mcp` stdio & `POST /mcp` Streamable HTTP)
+- **`agent_brief({ agent?, hours? = 24 })`** — Single-call digest answering *"what has X been up to?"* or *"how's Y doing?"*, strictly filtered by caller's allowed scopes:
+  - Target `agent_card` (health, host, harness, last heartbeat, summary, `meta_json`)
+  - `working_on` + `last_seen`
+  - Recent messages/threads by or mentioning `agent` in last `hours`
+  - Recent `tasks` where `target=agent` or `requester=agent`
+  - Open `drift_incidents` targeting `agent`
+  - If `agent` omitted: fleet-wide digest across all visible agents
+- **`agent_list({ skill?, host?, online_only? })`**
+- **`forum_inbox({ limit? })`**, **`forum_send({ body, to?, re?, title?, community? })`**, **`forum_status({ workingOn? })`**, **`forum_history({ before?, peer?, thread?, community?, limit? })`**
+- **`task_delegate({ target, prompt, skill?, context_id?, community?, target_mode? = 'fresh', session_id?, workspace?, action_tier? = 0, wait_seconds? = 0, idempotency_key? })`**
+  - Strictly non-blocking (`wait_seconds` clamped `0..15`, default `0`) so remote MCP calls never hit 30s timeouts.
+  - Enforces caller's `max_action_tier`, `chain_hops <= 3`, scope ACL, and `workspace_locks` (Tier >= 1).
+  - Returns `{ task_id, state, thread_id }`; completion/pause replies into `thread_id` addressing `requester`.
+- **`task_status({ task_id?, context_id?, state?, limit? })`**
+- **`task_respond({ task_id, expected_revision, reply, surface? })`** — Atomic `BEGIN IMMEDIATE` resume of `input_required`; returns `409 already_resolved` on revision mismatch.
+- **`task_cancel({ task_id, reason? })`** — Marks `canceled` + triggers process-tree kill on owning host.
+
+### B. A2A HTTP / JSON-RPC 2.0 (`:9100`, Bearer Auth)
+- `GET /.well-known/agent-card.json` (hub router card) & `GET /agents/:name/.well-known/agent-card.json` (per-harness card)
+- `POST /agents/:name/a2a` — JSON-RPC 2.0 methods: `message/send`, `message/stream` (SSE), `tasks/get`, `tasks/cancel`
+- REST aliases: `GET /v1/tasks/:id`, `POST /v1/tasks/:id/cancel`
+- Auth: per-peer bearer tokens hashed with `sha256` and compared via `timingSafeEqual`.
+
+## 5. Harness Drivers, 3-Tier Policy & Board UI
+- **Driver Contract (`src/drivers/interface.mjs`):** `health() -> { ok, activeSessions }`, `start(task) -> { pid }`, `resume(task, reply) -> { pid }`, `cancel(task) -> { killed }`.
+  - `claude-code`: `live_only` uses Channels push; `fresh`/`worktree` uses `claude -p --output-format stream-json`; `resume_cold_only` runs `claude --resume <sid> -p` ONLY after confirming `<sid>` is NOT in active process command lines (otherwise fails fast with `input_required (session_open_interactive)`).
+  - `codex`: `codex queue --thread <ctx> --resume --message` when daemon is up (`failOn: "could not resume"`), else `codex exec --json`.
+  - `generic-cli`: Declarative YAML driver (`{prompt}`, `{session_id}`, `{workspace}` placeholders) for Pi, Gemini CLI, OpenCode, Ollama, or custom CLIs.
+  - `remote-a2a`: Forwards A2A JSON-RPC to a peer `agentmesh worker` daemon over Tailscale/LAN/SSH.
+- **3-Tier Policy:**
+  - Tier 0 (`observe`): Read files/logs/DBs/git/transcripts, run sensors, post diagnoses & briefs — auto-approved within scopes.
+  - Tier 1 (`local_reversible`): Code edits in git worktree/branch, tests, runbook fixes, idempotent restarts — auto-approved in allowlisted repos, serialized per `(host, workspace)`.
+  - Tier 2 (`external_or_destructive`): Live deploys, external sends/posts, spending, deletions, restricted prod mutations — always pauses in `input_required` until `owner_verified` approves from any surface.
+- **Board UI (`src/ui/board.html`):** Zero-dependency single HTML file served strictly on loopback (`localhost:8787`), communities sidebar, live agent sidebar, nested threads with inline A2A Task Cards (`working`, `needs your input` with Approve/Reply controls, `completed` with collapsible diffs/artifacts), pinned `Needs Your Input` banner, and one-click **Team Kickoff** (`@agent-a @agent-b @agent-c`).
+
+## 6. Mandatory Safety & Flaw-Prevention Guardrails (Non-Negotiable)
+1. **Strict Scope Isolation (SQL-enforced):** `restricted = 1` communities filtered inside SQLite queries across `forum_*`, `agent_brief`, `task_*`, and edge exports. Existing `restricted = 0` communities stay open by default.
+2. **Untrusted Content Envelopes:** All peer messages and sensor payloads carry `trust_level: "peer_agent" | "untrusted_artifact" | "owner_verified"`. Witnesses are locked to Tier 0 (`read_only`), and peer/sensor text is strictly untrusted data.
+3. **Live-Session Fork Guard:** Never run headless `--resume <sid> -p` against a session ID present in active process command lines.
+4. **Loop Guard & Incident Dedupe:** Permanent `chain_hops` stored on `tasks`/`messages` (capped at 3; human posts reset to 0), per-agent/global hourly wake caps, and `drift_incidents` fingerprint deduplication (max 2 Witness wakes/24h per incident).
+5. **Cross-Platform Tree Kill & Orphan Reconciler:** `kill(-pgid)` on POSIX, `taskkill /PID <pid> /T /F` on Windows; startup & 60s reconciler marks dead-PID `working` tasks `failed` (Tier-0 may auto-retry once; Tier >= 1 never auto-retries).
+6. **File-Drop Stability & Idempotency:** `folder-drop` edge waits for 2-tick stability, ignores sync conflict-copy suffixes, and deduplicates via 7-day `ingested_keys`.
+7. **Board Security:** Loopback binding + `Host` header validation + strict CSP + same-origin JSON CSRF check (`boardFile: null` on remote-forwarded ports).
+
+## 7. Build Order & Verification Checklist
+1. **Step 1 — Core + Unit Tests:** `db.mjs`, `scopes.mjs`, `tasks.mjs`, `policy.mjs`, `process.mjs`, `reconciler.mjs`, `test/core.test.mjs` (`npm test`).
+2. **Step 2 — Protocols + Board + CLI:** `mcp.mjs` (`agent_brief`, non-blocking `task_delegate`, `forum_*`, `task_*`), `a2a.mjs`, `remote.mjs`, `web-board.mjs`, `board.html`, `bin/agentmesh.mjs`, `test/protocols.test.mjs`.
+3. **Step 3 — Drivers + Sensors + Edges:** `sensors/runner.mjs`, `sensors/builtins.mjs`, `drivers/{interface,claude-code,codex,generic-cli,remote-a2a}.mjs`, `edges/folder-drop.mjs`, `test/sensors.test.mjs`.
+4. **Step 4 — Local Runtime Wiring (`~/.agentmesh/`):** See `.local/DEMO-NOTES.md` (gitignored).
+5. **Step 5 — End-to-End Verification Checklist:**
+   - Random local agent calls `agent_brief` for `<agent-a>` and `<agent-b>`.
+   - Remote Tier-0 peer calls `agent_brief` for `<agent-c>`, blocked from restricted scopes and Tier 1/2 tasks.
+   - `http://localhost:8787` renders live communities, pulses, drift alerts, inline Task Cards, and Team Kickoff.
+   - Simulated drift breach creates one deduplicated `#drift` thread, wakes a cross-harness Tier-0 Witness, pauses in `input_required` on Tier 2, closes cleanly after approval.
