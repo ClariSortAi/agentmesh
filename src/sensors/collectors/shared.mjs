@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { open } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { homedir, hostname } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
@@ -112,23 +112,37 @@ export const sessionOptions = {
 export const oneDefault = check => !(check.default_community && check.ignore_unmatched);
 export const ONE_DEFAULT = { path: ['ignore_unmatched'], message: 'cannot be used together with default_community' };
 
+const ANY_CASE = ['win32', 'darwin'].includes(process.platform); // Where "Shop" and "shop" are one folder.
+const VERB = { Read: 'Reading', read_file: 'Reading', Edit: 'Editing', NotebookEdit: 'Editing', edit_file: 'Editing', Write: 'Writing', write_file: 'Writing' };
+const PHRASE = { Grep: 'Searching the files', Glob: 'Searching the files', WebSearch: 'Searching the web', search_web: 'Searching the web', WebFetch: 'Reading a web page', AskUserQuestion: 'Asking you a question', ask_question: 'Asking you a question', ExitPlanMode: 'Showing you a plan', exit_plan_mode: 'Showing you a plan' };
+const plainText = value => typeof value !== 'string' ? '' : (/^".*"$/s.test(value.trim()) ? String(parseJson(value) ?? '') : value).trim(); // Antigravity keeps each argument as JSON.
+/** What a tool call was for: the agent's own few words about it, or else the kind of tool. What was sent to the tool is never shown, except a file's name. */
+export function stepOf(name, input = {}) {
+  const said = ['description', 'toolSummary', 'toolAction'].map(key => plainText(input?.[key])).find(Boolean), file = ['file_path', 'notebook_path', 'Path', 'path', 'TargetFile'].map(key => plainText(input?.[key])).find(Boolean);
+  const [, server, tool] = /^mcp__(.+?)__(.+)$/.exec(name) ?? [];
+  return said ?? (VERB[name] ? `${VERB[name]} ${file ? basename(file.replaceAll('\\', '/')) : 'a file'}` : PHRASE[name] ?? (tool ? `Using ${tool.replaceAll('_', ' ')} (${server})` : `Using ${name.replaceAll('_', ' ')}`));
+}
+
 /** The communities a check can post to besides its sensor's own. */
 export const routesOf = check => [...new Set([...(check.scope_rules ?? []).map(rule => rule.community), check.default_community].filter(Boolean))];
 
 /**
- * Turns sessions into one report per community. A session: { id, at, active, folders, project, branch, repository, title }.
+ * Turns sessions into one report per community. A session: { id, at, active, folders, project, branch, repository, title, names, step, goal, checkout }.
+ * checkout is the folder of its repository, and leaves here only as a code. A goal is { text, at }, or a function that gets a redactor and a test for private
+ * text and returns one. A function may ask a model, so it is only called in open communities.
  * Only the project's name, the branch, times and, when asked for, the title are ever shown. A session no rule places is left out or goes to the default.
  */
-export function reportSessions(label, sessions, check, { community: own = 'activity', now = Date.now() } = {}) {
+export function reportSessions(label, sessions, check, { community: own = 'activity', now = Date.now(), isOpen = () => false } = {}) {
   const clean = redactor(check.redact_patterns), rules = check.scope_rules.map(rule => ({ ...rule, match: new RegExp(rule.match, 'i') })), groups = new Map([[own, []]]);
   for (const session of [...sessions].sort((a, b) => b.at - a.at)) {
-    const facts = [...session.folders, session.place, session.project, session.branch, session.repository, session.title].filter(Boolean);
+    const facts = [...session.folders, session.place, session.project, session.branch, session.repository, session.title, ...session.names ?? []].filter(Boolean);
     // One hint is enough to send a session away. A rule that opens something up can ask for more: every folder has to match, and a title or branch does not count.
     const fits = rule => rule.every_folder ? session.folders.length > 0 && session.folders.every(folder => rule.match.test(folder)) : facts.some(fact => rule.match.test(fact));
     const room = rules.find(fits)?.community ?? (check.ignore_unmatched ? null : check.default_community ?? own);
     if (room) groups.set(room, [...groups.get(room) ?? [], session]);
   }
-  const results = [...groups].filter(([room, list]) => room === own || list.length).map(([room, list]) => ({ community: room, ...describe(label, list, check, clean, now) }));
+  const isPrivate = text => rules.some(rule => rule.match.test(text) && !isOpen(rule.community)); // Whatever the folder says.
+  const results = [...groups].filter(([room, list]) => room === own || list.length).map(([room, list]) => ({ community: room, ...describe(label, list.map(s => typeof s.goal === 'function' ? { ...s, goal: isOpen(room) ? s.goal(clean, isPrivate) : null } : s), check, clean, now) }));
   const { community: _, ...mine } = results.find(result => result.community === own);
   return { ...mine, routes: results.filter(result => result.community !== own) };
 }
@@ -143,6 +157,7 @@ function describe(label, all, { within, summary: titles, limit }, clean, now) {
   }
   const active = sessions.filter(s => s.active).length, shown = [...projects].slice(0, limit), today = iso(now).slice(0, 10);
   const line = ([name, p]) => `${name}${p.branch ? ` on ${clean(p.branch, 60)}` : ''} (${[p.sessions > 1 && `${p.sessions} sessions`, p.active ? 'active now' : `last ${ago(now - p.at)} ago`].filter(Boolean).join(', ')})`;
+  const told = (key, value) => value?.text && Number.isFinite(Date.parse(value.at)) ? { [key]: { text: clean(value.text, 140), at: iso(Date.parse(value.at)) } } : {};
   const latest = titles && sessions.find(s => s.title)?.title;
   return {
     ok: true,
@@ -152,7 +167,7 @@ function describe(label, all, { within, summary: titles, limit }, clean, now) {
     },
     // The hub keeps these one by one. A title that was not shared with the agents is for the owner's own board.
     sessions: [...all].sort((a, b) => IMPORTANCE[a.state] - IMPORTANCE[b.state] || b.at - a.at).slice(0, MAX_SESSIONS)
-      .map(s => ({ id: digest(s.id).slice(0, 12), project: clean(s.project, 60) || 'unnamed', ...(s.branch && { branch: clean(s.branch, 60) }), ...(s.title && { [titles ? 'title' : 'private_title']: clean(s.title, 160) }), state: s.state, at: iso(s.at) })),
+      .map(s => ({ id: digest(s.id).slice(0, 12), project: clean(s.project, 60) || 'unnamed', ...(s.branch && { branch: clean(s.branch, 60) }), ...(s.checkout && { checkout: digest(`${hostname()}\n${ANY_CASE ? s.checkout.toLowerCase() : s.checkout}`).slice(0, 12) }), ...(s.title && { [titles ? 'title' : 'private_title']: clean(s.title, 160) }), ...told('private_step', s.step), ...told('private_goal', s.goal), state: s.state, at: iso(s.at) })),
     key: digest(sessions.filter(s => iso(s.at).slice(0, 10) === today).map(s => s.id).sort().join()), // News is a session that was not there earlier today, not one that grew old.
   };
 }

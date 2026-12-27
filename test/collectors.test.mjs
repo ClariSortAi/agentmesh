@@ -1,10 +1,10 @@
-// The collectors for Codex, Claude Code, Hermes and Grok Bot, and what each community gets to see of them.
+// The collectors for Codex, Claude Code, Antigravity, Hermes and Grok Bot, and what each community gets to see of them.
 import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -16,7 +16,9 @@ import { OWNER, defineCommunity, grantTier } from '../src/core/scopes.mjs';
 import { listSessions } from '../src/core/sessions.mjs';
 import { startFolderDrop } from '../src/edges/folder-drop.mjs';
 import { runCheck } from '../src/sensors/builtins.mjs';
-import { projectName, redactor, repositoryOf, samePath } from '../src/sensors/collectors/shared.mjs';
+import { projectName, redactor, reportSessions, repositoryOf, samePath, stepOf } from '../src/sensors/collectors/shared.mjs';
+import { goalOf } from '../src/sensors/goals.mjs';
+import { reportsOf } from '../src/sensors/push.mjs';
 import { alertsOf, observe, parseSensor, record, startSensors } from '../src/sensors/runner.mjs';
 
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
@@ -25,7 +27,7 @@ const put = (file, data, age = 0) => { mkdirSync(dirname(file), { recursive: tru
 const lines = (...entries) => `${entries.map(e => JSON.stringify(e)).join('\n')}\n`;
 const run = (check, community = 'activity') => runCheck(parseSensor('x', JSON.stringify({ check })).check, undefined, { community });
 const routed = (result, community) => result.routes.find(r => r.community === community);
-const shared = result => JSON.stringify(result, (key, value) => key === 'private_title' ? undefined : value); // Without what only the owner sees.
+const shared = result => JSON.stringify(result, (key, value) => key.startsWith('private_') ? undefined : value); // Without what only the owner sees.
 const until = async done => { for (let i = 0; i < 200; i++) { if (done()) return; await new Promise(r => setTimeout(r, 25)); } assert.fail('it did not happen in time'); };
 
 const codex = (home, id, cwd, { age = MIN, day = '2026/01/05', git, later = [], roots, zst = false } = {}) => {
@@ -34,7 +36,7 @@ const codex = (home, id, cwd, { age = MIN, day = '2026/01/05', git, later = [], 
   return put(join(home, 'sessions', day, `rollout-${id}.jsonl${zst ? '.zst' : ''}`), zst ? zlib.zstdCompressSync(Buffer.from(text)) : text, age);
 };
 const claude = (home, id, folders, { age = MIN, project = 'work', branch = 'main', extra = [], padding = 0 } = {}) => put(join(home, 'projects', project, `${id}.jsonl`),
-  lines({ type: 'mode', sessionId: id }, ...folders.map(cwd => ({ type: 'user', cwd, gitBranch: branch, message: { content: 'SPOKEN words' } })), ...extra, ...(padding ? [{ type: 'file-history-snapshot', filler: 'x'.repeat(padding) }] : [])), age);
+  lines({ type: 'mode', sessionId: id }, ...folders.map(cwd => ({ type: 'user', cwd, gitBranch: branch, message: { content: 'SPOKEN words' } })), ...extra, ...(padding ? [{ type: 'file-history-snapshot', filler: 'x'.repeat(padding) }, { type: 'ai-title', aiTitle: 'Some name' }, { type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'z', name: 'Bash' }] } }] : [])), age);
 
 describe('collectors', { concurrency: 5 }, () => {
 
@@ -147,6 +149,96 @@ test('every open Claude Code window shows up by itself, in the right room, and l
   assert.equal(seen(OWNER).length, 0, 'a list that nobody renews runs out');
 });
 
+test('the owner sees the latest step and the goal of a session, and nobody else does', async t => {
+  const ends = [], home = tempDir(t, ends), db = openDb(join(home, 'mesh.db')), asked = join(home, 'asked.txt'), fake = put(join(home, 'fake.mjs'), `import { appendFileSync } from 'node:fs'; let text = ''; for await (const part of process.stdin) text += part;
+    appendFileSync(${JSON.stringify(asked)}, text + '\\n==\\n'); if (text.includes('break it')) { console.log('Broken'); process.exitCode = 3; } else console.log('\\nFixing the cart ' + text.split('==').length + '\\nmore');`);
+  ends.push(() => db.close());
+  defineCommunity(db, { name: 'work-private', restricted: true, members: ['alpha'] }); defineCommunity(db, { name: 'activity', restricted: false }); grantTier(db, 'alpha', 0); grantTier(db, 'guest', 0);
+  const at = new Date(Date.now() - 5 * MIN).toISOString(), call = (id, name, input) => ({ type: 'tool_use', id, name, input }), said = (...content) => ({ type: 'assistant', timestamp: at, message: { role: 'assistant', content } });
+  const ask = text => ({ type: 'last-prompt', lastPrompt: text }), shop = (...extra) => claude(home, 'shop', ['/work/shop'], { extra: [ask('Fix the cart'), said({ type: 'text', text: 'SPOKEN' }, call('1', 'Bash', { command: 'SECRET', description: 'Run the shop tests' })), ...extra] });
+  const live = (pid, id) => put(join(home, 'sessions', `${pid}.json`), JSON.stringify({ pid, sessionId: id, status: 'busy' }));
+  shop(); claude(home, 'closed-room', ['/work/acme'], { extra: [ask('Send the bill'), said(call('2', 'Edit', { file_path: 'D:\\\\work\\\\acme\\\\bill.txt', new_string: 'SECRET' }))] }); live(process.pid, 'shop'); live(process.ppid, 'closed-room');
+  const sensor = parseSensor('claude', JSON.stringify({ agent: 'claude-code', every: '10s', check: { type: 'claude_sessions', home, goals: true, goal_command: [process.execPath, fake], redact_patterns: ['coupon'], scope_rules: [{ match: 'acme', community: 'work-private' }] } }));
+  assert.equal(parseSensor('x', JSON.stringify({ check: { type: 'claude_sessions' } })).check.goals, false, 'off unless asked for');
+  const cycle = async () => record(db, sensor, await observe(sensor, undefined, db)), seen = (project, me = OWNER) => listSessions(db, me, { agent: 'claude-code' }).find(s => s.project === project), inputs = () => existsSync(asked) ? readFileSync(asked, 'utf8').split('\n==\n').slice(0, -1) : [];
+  await cycle();
+  assert.deepEqual([seen('shop').step, seen('shop').step_at, seen('shop').goal, seen('acme').step], ['Run the shop tests', at, undefined, 'Editing bill.txt'], 'a check does not wait for the model');
+  await until(() => inputs().length === 1); for (let i = 0; i < 80 && !seen('shop').goal; i++) { await cycle(); await new Promise(r => setTimeout(r, 25)); }
+  assert.equal(seen('shop').goal, 'Fixing the cart 1');
+  assert.deepEqual(inputs(), ['Requests, newest first:\n- Fix the cart\nSteps, newest first:\n- Run the shop tests'], 'asked once, and never about private work');
+  for (const me of ['guest', 'alpha']) assert.doesNotMatch(JSON.stringify([listSessions(db, me, {}), agentBrief(db, me), agentBrief(db, me, { agent: 'claude-code' })]), /Run the|bill|Fixing|SECRET|SPOKEN/);
+  assert.doesNotMatch(JSON.stringify(reportsOf(sensor, await observe(sensor, undefined, db))), /Run the|bill|Fixing|SECRET|SPOKEN/, 'nor does another machine\'s hub get it');
+  assert.equal(routed(await observe(sensor), 'work-private').sessions.length, 1);
+
+  shop(ask('Try the coupon'), { type: 'api-request-blob', message: { role: 'assistant', content: [call('1', 'Bash', { description: 'Run the shop tests' }), call('3', 'mcp__room__read_mail', {})] } }, { type: 'call-started', timestamp: at.replace(/\d{3}Z/, '777Z') });
+  await cycle();
+  assert.deepEqual([seen('shop').goal, seen('shop').step, seen('shop').step_at], [undefined, 'Using read mail (room)', at.replace(/\d{3}Z/, '777Z')], 'a new request ends the old goal, and a step without a time gets that of the next line');
+  await until(() => inputs().length === 2);
+  assert.equal(inputs()[1], 'Requests, newest first:\n- Try the (redacted)\n- Fix the cart\nSteps, newest first:\n- Using read mail (room)\n- Run the shop tests');
+  shop(ask('Now break it')); await cycle(); await until(() => inputs().length === 3); await new Promise(r => setTimeout(r, 200)); await cycle();
+  assert.deepEqual([seen('shop').goal, inputs().length], [undefined, 3], 'a failure is not shown and not tried again at once');
+  for (const extra of [[ask('Send it to ACME')], [said(call('9', 'Bash', { description: 'Bill acme' })), ask('Go on')]]) { shop(...extra); await cycle(); }
+  assert.equal(seen('shop', 'guest').state, 'working'); await new Promise(r => setTimeout(r, 200));
+  assert.equal(inputs().length, 3, 'a private name in a request or a step keeps the rest from the model too');
+  claude(home, 'shop', ['/work/shop'], { extra: [{ type: 'custom-title', customTitle: 'Bill acme' }, { type: 'filler', text: 'x'.repeat(200_000) }, { type: 'user', cwd: '/work/shop' }, ...['One', 'Two', 'Three', 'Four'].map(ask), said(call('5', 'Bash', { description: 'Run it' }))] }); await cycle();
+  assert.equal(seen('shop', 'guest'), undefined, 'a title further back still decides who may see the session'); await new Promise(r => setTimeout(r, 200));
+  assert.equal(inputs().length, 3);
+  shop(ask('Later')); rmSync(join(home, 'sessions', `${process.pid}.json`)); await cycle();
+  live(process.pid, 'shop'); shop(ask('Last')); await cycle(); await until(() => inputs().some(text => text.includes('- Last')));
+  assert.equal(inputs().length, 4, 'only a session at work is worth asking about');
+  assert.doesNotMatch(inputs().join('\n'), /bill|acme/i);
+  const input = { requests: ['Now break it'], steps: ['Run it'], live: true }, options = { model: 'haiku', command: [process.execPath, fake] }, start = Date.now();
+  for (const [i, minutes] of [0, 5, 11].entries()) { assert.equal(goalOf('retried', input, { ...options, now: start + minutes * MIN }), null); await until(() => inputs().length === [5, 5, 6][i]); await new Promise(r => setTimeout(r, 150)); }
+});
+
+test('a step says what a tool was for without what was sent to it', () => {
+  for (const [name, input, text] of [['Bash', { command: 'SECRET' }, 'Using Bash'], ['Read', { file_path: '/work/a/notes.md' }, 'Reading notes.md'], ['Read', undefined, 'Reading a file'], ['Grep', { pattern: 'SECRET' }, 'Searching the files'], ['run_command', { CommandLine: 'SECRET', toolSummary: '"Run the build"' }, 'Run the build'], ['read_file', { Path: '"D:\\\\work\\\\a.txt"' }, 'Reading a.txt'], ['AskUserQuestion', {}, 'Asking you a question'], ['mcp__my_mail__send_it', { body: 'SECRET' }, 'Using send it (my_mail)']]) assert.equal(stepOf(name, input), text);
+});
+
+test('Codex steps come from the kind of work it recorded', async t => {
+  const item = value => ({ type: 'event_msg', timestamp: '2026-01-05T10:00:00.000Z', payload: { type: 'item_completed', item: value } }), home = tempDir(t);
+  for (const [i, [value, text]] of [[{ type: 'McpToolCall', server: 'room', tool: 'read_mail', arguments: 'SECRET' }, 'Using read mail (room)'], [{ type: 'CommandExecution', command: ['SECRET'], parsed_cmd: [{ type: 'read' }] }, 'Reading files'], [{ type: 'CommandExecution', command: ['SECRET'], parsed_cmd: [{ type: 'unknown' }] }, 'Running a command'],
+    [{ type: 'FileChange', changes: { 'D:\\work\\a.mjs': {} } }, 'Editing a.mjs'], [{ type: 'FileChange', changes: { a: {}, b: {} } }, 'Editing 2 files'], [{ type: 'Reasoning', summary_text: ['**Checking the cart**\n\nSPOKEN'] }, 'Checking the cart']].entries()) {
+    const file = codex(home, `s${i}`, '/work/shop'); writeFileSync(file, readFileSync(file, 'utf8') + lines(item(value), item({ type: 'AgentMessage', content: [{ text: 'SPOKEN' }] }), item({ type: 'Reasoning', summary_text: [] })));
+    const { sessions: [latest] } = await run({ type: 'codex_sessions', home });
+    assert.deepEqual(latest.private_step, { text, at: '2026-01-05T10:00:00.000Z' }); rmSync(file);
+  }
+});
+
+test('Codex says itself when a turn starts and ends', async t => {
+  const home = tempDir(t), mark = type => ({ type: 'event_msg', payload: { type } });
+  for (const [marks, age, state] of [[['task_started'], 10 * MIN, 'working'], [['task_started', 'task_complete'], 5000, 'open'], [['task_started', 'turn_aborted'], 5000, 'open'], [['task_complete', 'task_started'], 5000, 'working'], [['task_started'], HOUR, 'recent'], [[], 5000, 'working'], [[], 5 * MIN, 'open']]) {
+    const file = codex(home, 'one', '/work/shop'); put(file, readFileSync(file, 'utf8') + lines(...marks.map(mark), { type: 'response_item', payload: { type: 'message', content: [{ text: '"type":"task_complete"' }] } }), age);
+    assert.equal((await run({ type: 'codex_sessions', home })).sessions[0].state, state, `${marks} ${age}`);
+  }
+});
+
+test('Antigravity conversations are listed from its index, busy ones first, and nothing said is read', async t => {
+  const home = tempDir(t), db = new DatabaseSync(join(home, 'conversation_summaries.db'));
+  db.exec('CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT, preview TEXT, last_modified_time TEXT, workspace_uris TEXT, status TEXT, nesting_depth INT, parent_conversation_id TEXT, killed INT)');
+  const add = (id, folder, age, { status = 'IDLE', title = 'Client plan', depth = 0, parent = '', killed = 0, log } = {}) => {
+    db.prepare('INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(id, title, 'SPOKEN', age === null ? '0001-01-01 00:00:00+00:00' : new Date(Date.now() - age).toISOString().replace('T', ' ').replace('Z', '4567+00:00'), folder && JSON.stringify([folder]), `CASCADE_RUN_STATUS_${status}`, depth, parent, killed);
+    if (log !== undefined) { const file = put(join(home, 'brain', id, '.system_generated/logs/transcript.jsonl'), 'SPOKEN'), at = (Date.now() - log) / 1000; utimesSync(file, at, at); }
+  };
+  add('busy', 'file:///d%3A/work/shop', 4 * MIN, { status: 'RUNNING' }); add('writing', 'file:///D:/work/api', 20 * MIN, { log: 5000 }); add('done', 'file:///D:/work/docs', 3 * MIN, { log: 3 * MIN }); add('chat', '', 5 * HOUR);
+  add('crashed', 'file:///D:/work/old', 6 * HOUR, { status: 'BUSY' }); add('secret', 'file:///D:/work/acme', MIN, { status: 'RUNNING' });
+  add('helper', 'file:///D:/work/helper', MIN, { status: 'RUNNING', depth: 1, parent: 'busy' }); add('stopped', 'file:///D:/work/stopped', MIN, { killed: 1 }); add('never', 'file:///D:/work/never', null); add('ancient', 'file:///D:/work/ancient', 3 * DAY);
+  const say = (id, age, ...calls) => { const file = put(join(home, 'brain', id, '.system_generated/logs/transcript.jsonl'), lines(...calls.map(([name, args]) => ({ type: 'PLANNER_RESPONSE', created_at: '2026-01-05T10:00:00Z', content: 'SPOKEN', tool_calls: [{ name, args }] })))), at = (Date.now() - age) / 1000; utimesSync(file, at, at); };
+  add('asks', 'file:///D:/work/shop-2', 2 * MIN); say('asks', 2 * MIN, ['update_focus', { focus: '"Checking the cart"' }], ['run_command', { toolSummary: '"Run the build"' }], ['ask_question', { questions: '"SPOKEN"' }]);
+  db.close();
+  const result = await run({ type: 'antigravity', home, scope_rules: [{ match: 'acme', community: 'work-private' }] });
+  assert.deepEqual(result.sessions.map(s => [s.project, s.state]), [['shop-2', 'waiting'], ['api', 'working'], ['shop', 'working'], ['docs', 'open'], ['chat without a project', 'recent'], ['old', 'recent']]);
+  assert.deepEqual([result.sessions[0].private_goal, result.sessions[0].private_step], [{ text: 'Checking the cart', at: '2026-01-05T10:00:00.000Z' }, { text: 'Asking you a question', at: '2026-01-05T10:00:00.000Z' }]);
+  assert.deepEqual(routed(result, 'work-private').sessions.map(s => [s.project, s.state]), [['acme', 'working']]);
+  assert.doesNotMatch(shared(result), /SPOKEN|Client plan|helper|stopped|never|ancient/);
+  assert.doesNotMatch(shared({ ...result, routes: [] }), /acme/);
+  const again = new DatabaseSync(join(home, 'conversation_summaries.db'));
+  for (const [id, value] of [['done', '{}'], ['busy', '"text"'], ['writing', 'not json'], ['crashed', '[5, null]']]) again.prepare('UPDATE conversation_summaries SET workspace_uris = ? WHERE conversation_id = ?').run(value, id);
+  again.close(); say('asks', 2 * MIN, ['run_command', { toolSummary: '"Run the build"' }]); writeFileSync(join(home, 'brain/asks/.system_generated/logs/transcript.jsonl'), '5\n{"tool_calls":[null]}\n{"tool_calls":{}}\n');
+  assert.deepEqual((await run({ type: 'antigravity', home })).sessions.map(s => s.project).sort(), ['acme', 'chat without a project', 'shop-2'], 'one whose folders cannot be read stays out, and does not hide the others');
+  await assert.rejects(run({ type: 'antigravity', home: join(home, 'none') }), /no Antigravity conversation index/);
+});
+
 test('names that belong to a person or come from a prompt are not used as project names', () => {
   assert.equal(projectName(samePath(homedir())), 'home folder');
   for (const folder of ['/home/alice', 'D:/Users/alice', '/Users/alice', '/root']) assert.equal(projectName(folder), 'home folder');
@@ -162,6 +254,9 @@ test('a linked worktree or subfolder counts as its repository, and the branch is
   const dir = tempDir(t), shop = join(dir, 'shop'), tree = join(dir, 'trees', 'ab12');
   put(join(shop, '.git/HEAD'), 'ref: refs/heads/feature/cart\n'); put(join(shop, '.git/worktrees/ab12/HEAD'), 'ref: refs/heads/fix\n');
   put(join(tree, '.git'), `gitdir: ${join(shop, '.git/worktrees/ab12')}\n`); mkdirSync(join(shop, 'src/deep'), { recursive: true });
+  const { check } = parseSensor('x', JSON.stringify({ check: { type: 'claude_sessions' } })), code = folder => reportSessions('X', [{ id: 'a', at: Date.now(), state: 'working', folders: [folder], project: 'shop', checkout: repositoryOf(folder)?.folder }], check).sessions[0].checkout;
+  assert.match(code(shop), /^[0-9a-f]{12}$/); assert.equal(code(join(shop, 'src/deep')), code(shop)); assert.equal(code('/work/loose'), undefined);
+  put(join(dir, 'other/shop/.git/HEAD'), 'ref: refs/heads/feature/cart\n'); assert.notEqual(code(join(dir, 'other/shop')), code(shop), 'two repositories with one name are told apart');
   assert.deepEqual(repositoryOf(join(shop, 'src/deep')), { folder: samePath(shop), branch: 'feature/cart' });
   assert.deepEqual(repositoryOf(tree), { folder: samePath(shop), branch: 'fix' });
   assert.equal(repositoryOf('relative/folder'), null);
@@ -195,13 +290,14 @@ const hermesHome = (dir, { gateway = {}, jobs = [], runs = [], incidents = [], a
 };
 
 test('Hermes jobs are found by themselves, and only real problems count', async t => {
-  const home = hermesHome(tempDir(t), { jobs: [{ id: 'a1', name: 'daily report', enabled: true }, { id: 'b2', name: 'paused job', enabled: false }, { id: 'c3', name: 'new job', enabled: true }],
+  const home = hermesHome(tempDir(t), { jobs: [{ id: 'a1', name: 'daily report', enabled: true }, { id: 'b2', name: 'paused job', enabled: false, paused_at: new Date(Date.now() - 3 * HOUR).toISOString() }, { id: 'c3', name: 'new job', enabled: true }],
     runs: [['a1', 'failed', 5 * HOUR], ['a1', 'completed', HOUR], ['b2', 'failed', HOUR]], incidents: [['a1', 'closed'], ['b2']], answers: { a1: 'All good for bob@example.com', b2: '[CRON_FAILURE]' } });
   hermesHome(home, { profile: 'social', jobs: [{ id: 'd4', name: 'daily report', enabled: true }], runs: [['d4', 'completed', 2 * HOUR]] });
   const digest = () => createHash('sha256').update(readFileSync(join(home, 'cron/executions.db'))).digest('hex'), before = digest(), files = readdirSync(join(home, 'cron')).join();
   const result = await run({ type: 'hermes', home, fail_patterns: ['not logged in'] });
   assert.equal(result.ok, true, result.summary);
-  assert.equal(result.summary, 'Gateway running. 3 jobs on, 1 switched off: daily report completed 1.0 h ago; new job never ran; social/daily report completed 2.0 h ago; paused job switched off; last run failed 1.0 h ago');
+  assert.equal(result.summary, 'Gateway running. 3 jobs on: daily report completed 1.0 h ago; new job never ran; social/daily report completed 2.0 h ago. 1 switched off: paused job 3.0 h ago');
+  assert.deepEqual([result.meta.now.state, result.meta.now.doing, Math.round((Date.now() - Date.parse(result.meta.now.at)) / MIN)], ['idle', 'Last ran daily report (completed)', 60]);
   assert.deepEqual([result.meta.jobs_on, result.meta.jobs_off, result.meta.jobs_with_problems, result.meta.jobs['paused job'].on], [3, 1, 0, false]);
   assert.doesNotMatch(JSON.stringify(result), /All good/, 'answers are left out unless asked for');
   assert.deepEqual([digest(), readdirSync(join(home, 'cron')).join()], [before, files], 'its files are only read');

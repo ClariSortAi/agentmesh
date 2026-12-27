@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { describeRun, failuresIn, hermesHome, hermesJobs } from './hermes.mjs';
-import { DAY, HOUR, ago, digest, duration, hoursSince, iso, parseJson, path, pattern, patterns, plural, readPart, redactor } from './shared.mjs';
+import { DAY, HOUR, MINUTE, ago, digest, duration, hoursSince, iso, parseJson, path, pattern, patterns, plural, readPart, redactor } from './shared.mjs';
 
 const MAX_CACHE = 20 * 1024 * 1024, RETRIES = 5;
 const output = z.strictObject({ name: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,31}$/, 'use 1-32 lowercase letters, digits, hyphens or underscores'), hermes_job: z.string().min(1).optional(), path: path.optional(), match: pattern.optional(), max_age: duration.optional() })
@@ -70,15 +70,17 @@ async function exchange(folder, now) {
 }
 
 export async function grokBot(check, signal, { now = Date.now() } = {}) {
-  const log = check.log ?? join(homedir(), '.grokbot', 'local-exec-daemon.log'), cache = check.transcripts ?? join(appData(), 'Grok Bot', 'sand-client-persistence'), clean = redactor(check.redact_patterns), parts = [], meta = {}, problems = [], keys = [];
+  const log = check.log ?? join(homedir(), '.grokbot', 'local-exec-daemon.log'), cache = check.transcripts ?? join(appData(), 'Grok Bot', 'sand-client-persistence'), clean = redactor(check.redact_patterns), parts = [], meta = {}, problems = [], keys = [], traces = [];
   const add = (part, name) => { parts.push(part.summary); problems.push(...part.problems ?? [part.problem].filter(Boolean)); if (name) meta[name] = part.meta; else Object.assign(meta, part.meta); };
   if (existsSync(log)) { const part = await daemon(log, check.log_max_age, now); add(part); keys.push(part.state === 'not connected'); } else if (check.log) problems.push('the daemon log is missing');
   signal?.throwIfAborted();
   const jobs = check.outputs.some(o => o.hermes_job) ? await hermesJobs(hermesHome(check.hermes_home), check.fail_patterns) : [];
-  for (const wanted of check.outputs) { const part = await linked(wanted, jobs, check, clean, now); parts.push(part.summary); problems.push(...part.problems); (meta.outputs ??= {})[wanted.name] = part.meta; keys.push(part.key); }
-  if (cache && existsSync(cache)) { const part = await transcripts(cache, now, clean, check.summary); add(part); keys.push(part.newest && Math.floor(part.newest / HOUR)); } else if (check.transcripts) problems.push('the transcript cache is missing');
+  for (const wanted of check.outputs) { const part = await linked(wanted, jobs, check, clean, now); parts.push(part.summary); problems.push(...part.problems); (meta.outputs ??= {})[wanted.name] = part.meta; keys.push(part.key); if (part.meta.at) traces.push({ doing: `Last ran ${wanted.name}`, at: part.meta.at }); }
+  if (cache && existsSync(cache)) { const part = await transcripts(cache, now, clean, check.summary); add(part); keys.push(part.newest && Math.floor(part.newest / HOUR)); if (part.newest) traces.push({ doing: 'Last message', at: iso(part.newest) }); } else if (check.transcripts) problems.push('the transcript cache is missing');
   if (check.folder) { const part = await exchange(check.folder, now); add(part, 'folder'); keys.push(part.key); }
   if (!parts.length && !problems.length) throw new Error('Nothing of Grok Bot was found here; set "log", "transcripts", "outputs" or "folder" in the check');
+  const last = traces.sort((a, b) => a.at < b.at ? 1 : -1)[0];
+  if (last) meta.now = { state: now - Date.parse(last.at) < 2 * MINUTE ? 'working' : 'idle', ...last };
   const latest = check.summary && Object.values(meta.outputs ?? {}).find(o => o.answer)?.answer;
   return { ok: !problems.length, summary: [problems.length && `Problems: ${problems.join('; ')}`, ...parts, latest && `Latest answer: ${clean(latest, 240)}`].filter(Boolean).join('. '), meta,
     key: digest([...keys, ...problems.map(problem => problem.replace(/[\d.]+ (?:min|h|days)$/, ''))].join('\n')) };

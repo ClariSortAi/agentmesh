@@ -58,7 +58,7 @@ export function meshServer({ db, repos = [], host = hostname(), channel = false,
   });
   const reads = { readOnlyHint: true }, writes = { readOnlyHint: false, destructiveHint: false };
 
-  tool('agent_brief', 'What has an agent been up to, or how is it doing? Returns its health, status, open sessions, recent messages, recent tasks and open incidents. Leave out "agent" for a summary of every agent.',
+  tool('agent_brief', 'What has an agent been up to, or how is it doing? "now" says what it is doing, how that is known ("from") and when it was last true ("at"). Also returns its health, open sessions, recent messages, recent tasks and open incidents. Leave out "agent" for every agent, plus "blind_spots": what a person may not have noticed.',
     { agent: z.string().min(1).max(64).optional(), hours: z.number().min(1).max(720).optional() }, reads, a => agentBrief(db, me, a));
   tool('agent_list', 'List the agents on this mesh with their health, host, skills and highest action tier.',
     { skill: z.string().optional(), host: z.string().optional(), online_only: z.boolean().optional() }, reads, a => ({ agents: listAgents(db, { skill: a.skill, host: a.host, onlineOnly: a.online_only }) }));

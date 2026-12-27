@@ -75,7 +75,7 @@ export async function reconcile(db, { host = hostname(), graceMs = 2000, process
   // Locks left by a task that is over: on this machine once no process remains, elsewhere once the lease has run out.
   db.prepare(`DELETE FROM workspace_locks WHERE lease_until <= :now AND task_id IN (SELECT id FROM tasks WHERE state != 'working' AND (worker_pid IS NULL OR worker_host != :host))`).run({ now: Date.now(), host });
   db.prepare('DELETE FROM ingested_keys WHERE at <= ?').run(now - KEY_TTL_MS);
-  db.prepare("UPDATE agent_cards SET health = 'offline' WHERE last_heartbeat <= ? AND health IS NOT 'offline'").run(now - HEARTBEAT_MS);
+  db.prepare(`UPDATE agent_cards SET health = 'offline' WHERE last_heartbeat <= ? AND health IS NOT 'offline' AND COALESCE(json_extract(meta_json, '$.expected_by'), '') <= ?`).run(now - HEARTBEAT_MS, new Date(now).toISOString()); // Unless a sensor still reports on it.
   return done;
 }
 

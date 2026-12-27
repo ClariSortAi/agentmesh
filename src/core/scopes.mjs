@@ -24,6 +24,9 @@ export const visible = (alias = '') => `${alias && `${alias}.`}community IN (SEL
 
 export const canSee = (db, me, community) => Boolean(db.prepare(`SELECT 1 FROM (SELECT :community AS community) WHERE ${visible()}`).get({ me, community }));
 
+/** Whether every agent may read it. A community nobody has set up counts as closed. */
+export const isOpen = (db, community) => db.prepare('SELECT restricted FROM communities WHERE name = ?').get(community)?.restricted === 0;
+
 /** Unknown and forbidden communities get the same answer, so a refusal does not reveal that a restricted one exists. */
 export function requireCommunity(db, me, community) {
   if (!canSee(db, me, community)) throw new MeshError('not_found', `No community "${community}" that you can use`);

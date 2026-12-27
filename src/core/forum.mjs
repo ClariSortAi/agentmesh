@@ -85,8 +85,8 @@ export function history(db, me, { before = Number.MAX_SAFE_INTEGER, peer = null,
 export function status(db, me, workingOn) {
   assertCaller(me);
   touch(db, me);
-  if (workingOn !== undefined) db.prepare('UPDATE agents SET working_on = ? WHERE name = ?').run(workingOn, me);
-  return db.prepare('SELECT name, working_on AS workingOn, at FROM agents ORDER BY at DESC').all().map(a => ({ name: a.name, workingOn: a.workingOn, lastSeen: new Date(a.at).toISOString() }));
+  if (workingOn !== undefined) db.prepare('UPDATE agents SET working_on = ?, working_on_at = ? WHERE name = ?').run(workingOn, Date.now(), me);
+  return db.prepare('SELECT name, working_on AS workingOn, working_on_at AS since, at FROM agents ORDER BY at DESC').all().map(a => ({ name: a.name, workingOn: a.workingOn, ...(a.workingOn && a.since && { since: new Date(a.since).toISOString() }), lastSeen: new Date(a.at).toISOString() }));
 }
 
 /** Unread messages that may start this agent: addressed to it and still under the hop limit. */

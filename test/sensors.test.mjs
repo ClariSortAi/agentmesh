@@ -109,7 +109,7 @@ test('a pulse is posted only when something changed, in one thread a day, and ke
   assert.equal(listAgents(db).find(a => a.name === 'worker-bee').health, 'degraded');
   record(db, sensorOf('quiet', { post: false }), good);
   assert.equal(posts(db, 'activity').length, 4);
-  db.prepare("UPDATE agent_cards SET last_heartbeat = ?, health = 'ok' WHERE name = 'worker-bee'").run(Date.now());
+  db.prepare("UPDATE agent_cards SET last_heartbeat = ?, health = 'ok' WHERE name = 'worker-bee'").run(now + DAY + 3);
   record(db, sensor, bad, { now: now + DAY + 3 });
   assert.equal(listAgents(db).find(a => a.name === 'worker-bee').health, 'ok', 'a worker reports its own health');
 });

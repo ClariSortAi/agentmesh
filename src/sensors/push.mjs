@@ -24,8 +24,8 @@ function fitting(sensor, meta = {}) {
   return {};
 }
 
-/** Titles that are not meant for other agents stay on this machine. */
-const shown = sessions => sessions && { sessions: sessions.map(({ private_title: _, ...session }) => session) };
+/** Titles, steps and goals that are not meant for other agents stay on this machine. */
+const shown = sessions => sessions && { sessions: sessions.map(session => Object.fromEntries(Object.entries(session).filter(([key]) => !key.startsWith('private_')))) };
 
 /** The reports for one result: the sensor's own community first, then one for each community its rules lead to. */
 export function reportsOf(sensor, result) {

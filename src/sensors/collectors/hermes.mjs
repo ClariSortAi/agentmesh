@@ -59,7 +59,7 @@ export async function hermesJobs(home, failPatterns = []) {
         const run = known ?? (job.last_status ? { id: job.last_run_at, status: LAST_STATUS[job.last_status] ?? String(job.last_status), at: job.last_run_at ? Date.parse(job.last_run_at) : null, running: false } : null);
         const answer = /^[\w-]+$/.test(id) ? await latestAnswer(join(cron, 'output', id)) : '';
         const problems = on ? [RUN_FAILED.includes(run?.status) && run.status, ...failuresIn(answer, failPatterns), incidents.includes(id) && 'has an open incident'].filter(Boolean) : []; // Switched off on purpose, so an old result is not a problem.
-        found.push({ id, name: String(job.name || id), profile: root === home ? null : basename(root), on, run, answer, problems });
+        found.push({ id, name: String(job.name || id), profile: root === home ? null : basename(root), on, offSince: on ? null : Date.parse(job.paused_at), run, answer, problems });
       }
     } finally { runs.close(); }
   }
@@ -84,14 +84,15 @@ export async function hermes(check, signal, { now = Date.now() } = {}) {
     names.set(name, job);
     problems.push(...job.problems.map(problem => `${job.shown} ${problem}`));
   }
-  const on = jobs.filter(job => job.on), off = jobs.filter(job => !job.on), order = [...on.filter(job => job.problems.length), ...on.filter(job => !job.problems.length), ...off], shown = order.slice(0, check.limit);
-  const stateOf = job => `${job.on ? '' : 'switched off; last run '}${describeRun(job.run, now)}`;
+  const on = jobs.filter(job => job.on), off = jobs.filter(job => !job.on), shown = [...on.filter(job => job.problems.length), ...on.filter(job => !job.problems.length), ...off].slice(0, check.limit);
+  const list = (all, text) => { const some = all.filter(job => shown.includes(job)); return `${some.length ? `: ${some.map(text).join('; ')}` : ''}${all.length > some.length ? `${some.length ? '; and' : ':'} ${all.length - some.length} more` : ''}`; };
+  const running = on.find(job => job.run?.running), last = jobs.filter(job => Number.isFinite(job.run?.at)).sort((a, b) => b.run.at - a.run.at)[0];
   return {
     ok: !problems.length,
     summary: [`Gateway ${status}`, problems.length && `Problems: ${problems.slice(0, 8).join('; ')}${problems.length > 8 ? `; and ${problems.length - 8} more` : ''}`,
-      jobs.length ? `${plural(on.length, 'job')} on${off.length ? `, ${off.length} switched off` : ''}: ${shown.map(job => `${job.shown} ${stateOf(job)}`).join('; ')}${order.length > shown.length ? `; and ${order.length - shown.length} more` : ''}` : 'No scheduled jobs'].filter(Boolean).join('. '),
-    meta: { gateway: status, ...(quiet !== null && { gateway_minutes: Math.round(quiet / 60_000) }), jobs_on: on.length, jobs_off: off.length, jobs_with_problems: on.filter(job => job.problems.length).length,
-      jobs: Object.fromEntries(shown.map(job => [job.shown, { on: job.on, last_run: job.run?.status ?? null, at: Number.isFinite(job.run?.at) ? iso(job.run.at) : null, ...(Number.isFinite(job.run?.at) && { hours_ago: hoursSince(job.run.at, now) }), ...(job.problems.length && { problems: job.problems }), ...(check.summary && job.on && job.answer && { answer: clean(job.answer, 300) }) }])) },
+      jobs.length ? `${plural(on.length, 'job')} on${list(on, job => `${job.shown} ${describeRun(job.run, now)}`)}${off.length ? `. ${off.length} switched off${list(off, job => `${job.shown}${Number.isFinite(job.offSince) ? ` ${ago(now - job.offSince)} ago` : ''}`)}` : ''}` : 'No scheduled jobs'].filter(Boolean).join('. '),
+    meta: { ...(running ? { now: { state: 'working', doing: `Running ${running.shown}`, at: iso(now) } } : last && { now: { state: 'idle', doing: `Last ran ${last.shown} (${last.run.status})`, at: iso(last.run.at) } }), gateway: status, ...(quiet !== null && { gateway_minutes: Math.round(quiet / 60_000) }), jobs_on: on.length, jobs_off: off.length, jobs_with_problems: on.filter(job => job.problems.length).length,
+      jobs: Object.fromEntries(shown.map(job => [job.shown, { on: job.on, ...(Number.isFinite(job.offSince) && { off_since: iso(job.offSince) }), last_run: job.run?.status ?? null, at: Number.isFinite(job.run?.at) ? iso(job.run.at) : null, ...(Number.isFinite(job.run?.at) && { hours_ago: hoursSince(job.run.at, now) }), ...(job.problems.length && { problems: job.problems }), ...(check.summary && job.on && job.answer && { answer: clean(job.answer, 300) }) }])) },
     key: digest([status, ...jobs.map(job => `${job.id} ${job.on} ${job.run?.id} ${job.run?.status}`), ...problems.map(problem => problem.replace(/for [\d.]+ \w+$/, ''))].join('\n')),
   };
 }

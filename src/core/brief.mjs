@@ -1,6 +1,8 @@
 // Answers "what has X been up to?" in one call, from what the caller may see.
+import { blindSpots } from './blindspots.mjs';
 import { MeshError } from './db.mjs';
 import { history } from './forum.mjs';
+import { agentNow } from './now.mjs';
 import { HEARTBEAT_MS } from './reconciler.mjs';
 import { OWNER, SYSTEM, visible } from './scopes.mjs';
 import { countSessions, listSessions } from './sessions.mjs';
@@ -13,10 +15,12 @@ const clip = (text, max) => text.length > max ? `${text.slice(0, max)}...` : tex
 /** Every known agent with its status and card. Not filtered by community: names, status lines and cards are public to all agents. */
 export function listAgents(db, { skill, host, onlineOnly = false } = {}) {
   const now = Date.now();
-  return db.prepare(`SELECT n.name, a.working_on, a.at, c.host, c.harness, c.skills_json, c.health, c.last_heartbeat, c.summary, c.meta_json, COALESCE(c.max_action_tier, 0) AS tier
+  // Reports come from the agent's own worker, from a sensor, or both. It is offline when none of them arrives any more.
+  const late = r => { const due = Date.parse(json(r.meta_json)?.expected_by); return !(r.last_heartbeat > now - HEARTBEAT_MS) && !(due > now) && (due <= now || r.last_heartbeat !== null); };
+  return db.prepare(`SELECT n.name, a.working_on, a.working_on_at, a.at, c.host, c.harness, c.skills_json, c.health, c.last_heartbeat, c.summary, c.meta_json, COALESCE(c.max_action_tier, 0) AS tier
     FROM (SELECT name FROM agents UNION SELECT name FROM agent_cards) n LEFT JOIN agents a ON a.name = n.name LEFT JOIN agent_cards c ON c.name = n.name
     WHERE n.name != ? ORDER BY max(COALESCE(a.at, 0), COALESCE(c.last_heartbeat, 0)) DESC, n.name`).all(OWNER).map(r => ({
-    name: r.name, health: (r.last_heartbeat ? r.last_heartbeat <= now - HEARTBEAT_MS : Date.parse(json(r.meta_json)?.expected_by) <= now) ? 'offline' : r.health ?? 'unknown', working_on: r.working_on ?? '', last_seen: iso(r.at),
+    name: r.name, health: late(r) ? 'offline' : r.health ?? 'unknown', working_on: r.working_on ?? '', working_on_since: r.working_on ? iso(r.working_on_at) : null, last_seen: iso(r.at),
     host: r.host, harness: r.harness, skills: json(r.skills_json) ?? [], max_action_tier: r.tier, last_heartbeat: iso(r.last_heartbeat), summary: r.summary, meta: json(r.meta_json),
   })).filter(a => (!skill || a.skills.includes(skill)) && (!host || a.host === host) && (!onlineOnly || a.health === 'ok'));
 }
@@ -33,9 +37,9 @@ const shortTask = t => ({ task_id: t.task_id, state: t.state, requester: t.reque
 export function agentBrief(db, me, { agent, hours = 24 } = {}) {
   const agents = listAgents(db), since = iso(Date.now() - hours * 3_600_000);
   if (!agent) {
-    return { hours, agents: agents.map(a => {
+    return { hours, blind_spots: blindSpots(db, me), agents: agents.map(a => {
       const tasks = listTasks(db, me, { agent: a.name, limit: 100 }), sessions = listSessions(db, me, { agent: a.name });
-      return { name: a.name, health: a.health, working_on: a.working_on, last_seen: a.last_seen, summary: a.summary,
+      return { name: a.name, now: agentNow(db, me, a), health: a.health, working_on: a.working_on, last_seen: a.last_seen, summary: a.summary,
         tasks: { recent: tasks.filter(t => t.updated_at >= since).length, working: tasks.filter(t => t.state === 'working').length, waiting_for_input: tasks.filter(t => t.state === 'input_required').length },
         ...(sessions.length && { sessions: countSessions(sessions) }), open_incidents: openIncidents(db, me, a.name).length };
     }) };
@@ -46,7 +50,7 @@ export function agentBrief(db, me, { agent, hours = 24 } = {}) {
   const mentions = new RegExp(`(?<![\\w@./-])@${name}(?![a-z0-9-])`, 'i');
   const messages = history(db, me, { limit: 500 }).filter(m => m.at >= since && (m.from === name || m.to === name || mentions.test(m.body)));
   const sessions = listSessions(db, me, { agent: name });
-  return { hours, agent: card, ...(sessions.length && { session_counts: countSessions(sessions), sessions: sessions.slice(0, 20).map(({ agent: _, restricted: __, ...s }) => s) }), recent_messages: messages.slice(-15).map(m => ({ ...m, body: clip(m.body, 500) })),
+  return { hours, now: agentNow(db, me, card), agent: card, ...(sessions.length && { session_counts: countSessions(sessions), sessions: sessions.slice(0, 20).map(({ agent: _, restricted: __, ...s }) => s) }), recent_messages: messages.slice(-15).map(m => ({ ...m, body: clip(m.body, 500) })),
     recent_tasks: listTasks(db, me, { agent: name, limit: 20 }).filter(t => t.updated_at >= since || !['completed', 'failed', 'canceled'].includes(t.state)).map(shortTask),
     open_incidents: openIncidents(db, me, name) };
 }

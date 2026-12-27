@@ -203,10 +203,19 @@ pre{max-block-size:26rem;overflow:auto;padding:.9rem 1.1rem;border-radius:.8rem;
 .flag.working{color:var(--link)}
 .flag.bad{color:var(--bad)}
 .flag.waiting{padding:0 .55rem;border-radius:.5rem;background:var(--sun);color:var(--navy)}
+.missed{margin-block:.2rem 2.6rem}
+.missed li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.1rem 1rem;align-items:baseline;padding-block:.8rem;border-block-start:1px solid var(--line)}
+.missed li:first-child{border:0}
+.missed a{font-weight:650;line-height:1.4;text-decoration:none}
+.missed a:hover{text-decoration:underline;text-underline-offset:.2em}
+.missed p{grid-column:1;font-size:.875rem;line-height:1.5;color:var(--soft);overflow-wrap:anywhere}
 .sess{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,15.5rem),1fr));gap:.6rem;margin-block:.4rem 2.6rem}
 .sess li{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:0 .75rem;padding:.7rem .9rem;border-radius:1rem;background:var(--tint)}
-.sess .av{grid-row:1/3;inline-size:2rem;block-size:2rem}
+.sess .step{display:flex;justify-content:space-between;gap:.75rem}
+.sess .step span{overflow:hidden;text-overflow:ellipsis}
+.sess .av{grid-row:1/4;inline-size:2rem;block-size:2rem}
 .sess b{font-weight:650;line-height:1.4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sess .about{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;color:var(--ink)}
 .sess :is(.flag,time){font-size:.8125rem;white-space:nowrap}
 .sess .idle{font-weight:400;color:var(--soft)}
 .sess p{grid-column:2/4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.8125rem;line-height:1.5;color:var(--soft)}
@@ -244,6 +253,7 @@ pre{max-block-size:26rem;overflow:auto;padding:.9rem 1.1rem;border-radius:.8rem;
 .face .meta{margin-block:.35rem 0}
 .agent-say{margin-block:1.6rem 1.4rem;font-size:1.1875rem;line-height:1.6}
 .agent-say>*+*{margin-block-start:.8rem}
+.agent-say>.source{margin-block-start:.1rem;font-size:.8125rem}
 h3.part{margin-block:2.75rem .4rem;font-size:1.0625rem;font-weight:650}
 .log li{display:grid;grid-template-columns:6rem minmax(0,1fr);gap:1rem;padding-block:.75rem;border-block-start:1px solid var(--line)}
 .log time{font-size:.875rem;line-height:1.7;color:var(--soft)}
@@ -329,6 +339,7 @@ body:not([data-view=home]) .sheet{border-radius:0;margin:0;min-block-size:100dvh
   <div class="scroll" id="scroll">
     <section class="view" id="home-view" aria-labelledby="list-h">
       <div class="asks" id="needs"></div>
+      <section id="missed" aria-labelledby="missed-h" hidden><div class="list-head"><h2 id="missed-h" tabindex="-1">You may be missing</h2></div><ul class="missed" id="missed-list"></ul></section>
       <section id="sessions" aria-labelledby="sess-h" hidden><div class="list-head"><h2 id="sess-h">Open sessions</h2><button type="button" class="link" id="sess-all" aria-controls="sess-list" hidden></button></div><ul class="sess" id="sess-list"></ul></section>
       <div class="list-head"><h2 id="list-h" tabindex="-1">Conversations</h2><button type="button" class="link" id="mark-read" hidden>Mark all read</button></div>
       <nav aria-label="Rooms"><ul class="rooms" id="rooms"></ul></nav>
@@ -438,7 +449,7 @@ const S = {
   route: null, room: null, token: 0, timer: 0, busy: false, again: false, online: true, failures: 0, ready: false,
   at: null, // The moment being replayed; null means now.
   seen: storedSeen || {}, firstVisit: !storedSeen, drafts: load('board.drafts', {}), mine: new Set(), baseTitle: 'AgentMesh', missed: 0, homeScroll: 0, focusAfter: null,
-  hours: RANGES.some(([n]) => n === storedView.hours) ? storedView.hours : 24, communities: [], agents: [], attention: [], timeline: null,
+  hours: RANGES.some(([n]) => n === storedView.hours) ? storedView.hours : 24, communities: [], agents: [], attention: [], timeline: null, spots: [], known: load('board.known', []),
   list: { room: undefined, items: new Map(), last: new Map(), days: new Map(), loaded: false, threads: [] },
   thread: { id: null, built: false, nodes: new Map(), room: null, rootBox: null, prevSeen: undefined, focusOnLoad: false, data: null, about: null },
 };
@@ -588,7 +599,7 @@ async function refresh() {
   const [c, a, n, t, l, d] = results;
   try {
     if (c.status === 'fulfilled') applyRooms(c.value.communities);
-    if (n.status === 'fulfilled') S.attention = (Array.isArray(n.value.tasks) ? n.value.tasks : []).filter(x => x && x.waiting_for);
+    if (n.status === 'fulfilled') { S.attention = (Array.isArray(n.value.tasks) ? n.value.tasks : []).filter(x => x && x.waiting_for); S.spots = (Array.isArray(n.value.missed) ? n.value.missed : []).filter(x => x && typeof x.id === 'string' && typeof x.text === 'string'); }
     if (t.status === 'fulfilled' && hours === S.hours) S.timeline = cleanTimeline(t.value);
     if (a.status === 'fulfilled') S.agents = (Array.isArray(a.value.agents) ? a.value.agents : []).filter(x => x && typeof x.name === 'string' && SLUG.test(x.name) && x.name !== HUMAN && x.name !== HUB).sort((x, y) => x.name < y.name ? -1 : 1);
     if (a.status === 'fulfilled') S.ready = true;
@@ -626,17 +637,20 @@ function threadError(route, error) {
 
 // What each agent is doing, in one word and one lamp.
 function presence(a) {
-  const jobs = S.timeline ? S.timeline.tasks.filter(t => t.target === a.name) : [], minutes = (Date.now() - Date.parse(a.lastSeen)) / MIN;
+  const jobs = S.timeline ? S.timeline.tasks.filter(t => t.target === a.name) : [];
   // The server decides whether a wake is still live (held, or active since the agent's last read or post); see lastWake in forum.mjs.
   if (S.attention.some(t => t.target === a.name)) return { lamp: 'waiting', word: 'Waiting on you' };
   if (S.timeline && S.timeline.incidents.some(i => i.target === a.name && i.state !== 'resolved') || a.health === 'degraded' || a.health === 'error') return { lamp: 'bad', word: 'Has a problem' };
   const live = liveOf(a), busy = jobs.some(t => t.state === 'working') || (a.wake && a.wake.active === true);
   if (live.length) return { lamp: busy || live.some(s => s.state === 'working') ? 'working' : 'on', word: [['working', 'working'], ['waiting', 'waiting'], ['open', 'open']].map(([state, word]) => [live.filter(s => s.state === state).length, word]).filter(([n]) => n).map(([n, word]) => `${n}\u00a0${word}`).join(', ') };
   if (busy) return { lamp: 'working', word: 'Working' };
-  if (a.health === 'offline') return { lamp: 'bad', word: 'Offline' };
-  if (minutes < 15) return { lamp: 'on', word: 'Here now' };
-  if (a.health === 'ok') return { lamp: 'on', word: 'Healthy' };
-  return a.lastSeen ? { lamp: '', word: `Seen ${ago(a.lastSeen)}` } : { lamp: '', word: 'Not heard from yet' };
+  const { state, at, from } = a.known, when = at ? ago(at) : 'earlier';
+  if (state === 'working') return { lamp: 'working', word: 'Working' };
+  if (state === 'silent') return { lamp: 'bad', word: 'Not reporting' };
+  if (state === 'idle') return { lamp: '', word: `Active ${when}` };
+  if (state === 'said') return { lamp: Date.now() - Date.parse(at) < 60 * MIN ? 'on' : '', word: `Said ${when}` };
+  if (state === 'seen') return { lamp: '', word: from === 'check' ? `Checked ${when}` : `Last contact ${when}` };
+  return { lamp: '', word: 'Not heard from yet' };
 }
 const sessionsOf = a => Array.isArray(a.sessions) ? a.sessions.filter(s => s && typeof s.project === 'string') : [], liveOf = a => sessionsOf(a).filter(s => s.state !== 'recent');
 function projectsOf(list) { // "shop, api (3)"
@@ -646,8 +660,9 @@ function projectsOf(list) { // "shop, api (3)"
 }
 function sessionTile(s) {
   const label = s.state === 'working' ? h('span', { class: 'flag working' }, 'Working') : s.state === 'waiting' ? h('span', { class: 'flag waiting' }, 'Waiting on you') : s.state === 'open' ? h('span', { class: 'flag idle' }, 'Open') : timeEl(s.at);
-  const more = [s.title, s.branch && `on ${s.branch}`, s.restricted && s.community].filter(Boolean).join(', ');
-  return h('li', { title: [s.project, more].filter(Boolean).join(': ') }, face(s.agent), h('b', null, s.project), label, h('p', null, h('span', { class: 'sr-only' }, `${s.agent}. `), more, s.state === 'open' ? timeEl(s.at, more ? ', ' : '') : ''));
+  const more = [s.goal ?? s.title, s.branch && `on ${s.branch}`, s.restricted && s.community].filter(Boolean).join(', ');
+  const step = s.step && h('p', { class: 'step' }, h('span', null, s.state === 'working' ? s.step : `Last: ${s.step}`), timeEl(s.step_at));
+  return h('li', { title: [s.project, s.title, s.goal && `Goal: ${s.goal}`, s.step && `Step: ${s.step}`].filter(Boolean).join('\n') }, face(s.agent), h('b', null, s.project), label, h('p', { class: 'about' }, h('span', { class: 'sr-only' }, `${s.agent}. `), more, s.state === 'open' && !step ? timeEl(s.at, more ? ', ' : '') : ''), step);
 }
 function fillSessions(list, sessions) {
   const key = JSON.stringify(sessions);
@@ -661,6 +676,18 @@ function drawSessions() {
   $('sess-all').hidden = live.length <= FEW; $('sess-all').setAttribute('aria-expanded', String(allSessions));
   setText($('sess-all'), allSessions ? 'Show fewer' : `Show all ${live.length}`);
   fillSessions($('sess-list'), allSessions ? live : live.slice(0, FEW));
+}
+const spotsNow = () => S.spots.filter(s => !S.known.includes(s.id));
+function drawMissed() {
+  const spots = spotsNow(), key = JSON.stringify(spots), list = $('missed-list');
+  $('missed').hidden = !spots.length;
+  if (list.dataset.key === key) return;
+  list.dataset.key = key;
+  list.replaceChildren(...spots.map(s => {
+    const done = h('button', { type: 'button', class: 'link', 'aria-label': `Got it: ${s.text}` }, 'Got it');
+    done.addEventListener('click', () => { S.known = [...S.known, s.id].slice(-200); save('board.known', S.known); drawMissed(); drawSay(); ($('missed').hidden ? $('list-h') : $('missed-h')).focus(); });
+    return h('li', null, h('a', { href: s.thread ? `#/t/${s.thread}` : `#/a/${s.agent}` }, s.text), done, h('p', null, s.detail, timeEl(s.at, ', ')));
+  }));
 }
 const said = a => (typeof a.workingOn === 'string' && a.workingOn.trim()) || (typeof a.summary === 'string' ? a.summary.trim() : '');
 
@@ -737,11 +764,11 @@ function stateAt(name, t) {
 }
 
 function applyAgents() {
-  for (const a of S.agents) a.now = presence(a);
+  for (const a of S.agents) { a.known ??= a.now && typeof a.now.state === 'string' ? a.now : { state: 'unknown' }; a.now = presence(a); } // The hub's "now" is the evidence; the board's is a word and a lamp.
   if (S.timeline) R.moments = momentsOf(S.timeline);
   if (S.at != null && S.timeline && S.at < S.timeline.from) S.at = null;
   $('kickoff-open').hidden = S.agents.length < 2;
-  applyAsks(); drawSessions(); drawAgent(); syncWho(); drawStage();
+  applyAsks(); drawMissed(); drawSessions(); drawAgent(); syncWho(); drawStage();
 }
 function drawStage() { drawNodes(); place(); drawSay(); drawStrip(); }
 function drawNodes() {
@@ -765,7 +792,7 @@ function drawNodes() {
     const live = composing || S.at != null ? [] : liveOf(a), dots = live.slice(0, 15).map(s => s.state), step = Math.min(26, 260 / Math.max(1, dots.length - 1));
     if (it.sats.dataset.key !== dots.join()) { it.sats.dataset.key = dots.join(); it.sats.replaceChildren(...dots.map((state, i) => { const dot = h('i', { class: state }); dot.style.setProperty('--turn', `${(i - (dots.length - 1) / 2) * step}deg`); return dot; })); } // Over the top, clear of the name below.
     setText(it.word, composing ? (chosen.has(a.name) ? 'Will be asked' : '') : now.word);
-    setText(it.snip, composing || S.at != null ? '' : lineOf(ask ? (ask.waiting_for.kind === 'approval' ? ask.prompt : ask.waiting_for.prompt) : job ? job.prompt : live.length ? projectsOf(live) : said(a), 160));
+    setText(it.snip, composing || S.at != null ? '' : lineOf(ask ? (ask.waiting_for.kind === 'approval' ? ask.prompt : ask.waiting_for.prompt) : job ? job.prompt : live.length ? projectsOf(live) : a.known.doing || said(a), 160));
     if (composing) { it.a.setAttribute('role', 'checkbox'); it.a.setAttribute('aria-checked', String(chosen.has(a.name))); } else { it.a.removeAttribute('role'); it.a.removeAttribute('aria-checked'); }
     if (S.route?.view === 'agent' && S.route.name === a.name) it.a.setAttribute('aria-current', 'page'); else it.a.removeAttribute('aria-current');
     return it.li;
@@ -855,7 +882,7 @@ function drawSay() {
   } else if (open.length) {
     title = open.length === 1 ? `${open[0].target ?? open[0].sensor} has a problem.` : `${inWords(open.length)} problems are open.`;
     aside = open.length === 1 ? `${open[0].invariant}, since ${ago(open[0].first_seen)}` : `On ${listOf([...new Set(open.map(i => i.target ?? i.sensor))])}`;
-  } else if (S.agents.length) { title = 'Nothing needs you.'; aside = busy.length ? `${listOf(busy)} ${busy.length === 1 ? 'is' : 'are'} working.` : 'All quiet.'; }
+  } else if (S.agents.length) { title = 'Nothing needs you.'; const spots = spotsNow().length; aside = `${busy.length ? `${listOf(busy)} ${busy.length === 1 ? 'is' : 'are'} working.` : 'All quiet.'}${spots ? `\n${spots === 1 ? 'One thing' : `${inWords(spots)} things`} you may be missing.` : ''}`; }
   else if (S.ready) { title = 'No agents yet.'; aside = 'Run "agentmesh connect <agent>" to bring in the first one.'; }
   setText($('verdict'), title);
   const m = S.at == null ? null : momentAt(S.at), other = S.at != null ? new Date(S.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : S.route?.view === 'new' ? 'Who should answer?' : '';
@@ -957,6 +984,7 @@ function applyAsks() {
 }
 
 let agentKey = '';
+const SOURCE = { sessions: 'From its session files', task: 'From the task it is running', check: 'From a check on its machine', agent: 'In its own words', contact: 'From its last contact' };
 function drawAgent() {
   if (!S.route || S.route.view !== 'agent') return;
   const name = S.route.name, a = S.agents.find(x => x.name === name), d = S.timeline, box = $('agent-face');
@@ -964,9 +992,10 @@ function drawAgent() {
   setClass(box, `av ${a ? a.now.lamp : ''}`);
   setText($('agent-h'), name); setText($('agent-write'), `Write to ${name}`);
   if (!a) { setText($('agent-meta'), S.agents.length ? 'No agent has used this name yet.' : ''); $('agent-say').replaceChildren(); $('agent-sess-h').hidden = $('agent-sess').hidden = true; return; }
-  $('agent-meta').replaceChildren(h('span', { class: `flag ${a.now.lamp}` }, a.now.word), a.lastSeen && !a.now.word.startsWith('Seen') ? timeEl(String(a.lastSeen), 'seen ') : '', a.harness ? h('span', null, `runs in ${a.harness}`) : '');
-  const words = [...new Set([a.workingOn, a.summary].filter(x => typeof x === 'string' && x.trim()).map(x => x.trim()))], sayKey = words.join('\n');
-  if ($('agent-say').dataset.key !== sayKey) { $('agent-say').dataset.key = sayKey; $('agent-say').replaceChildren(...(words.length ? words.map(renderBody) : [h('p', { class: 'soft' }, 'No status shared yet.')])); }
+  $('agent-meta').replaceChildren(h('span', { class: `flag ${a.now.lamp}` }, a.now.word), a.lastSeen && a.known.from !== 'contact' ? timeEl(String(a.lastSeen), 'last contact ') : '', a.harness ? h('span', null, `runs in ${a.harness}`) : '');
+  const known = a.known, parts = [known.doing && [known.doing, SOURCE[known.from], known.at], a.workingOn && known.from !== 'agent' && [a.workingOn, SOURCE.agent, a.workingOnSince],
+    a.summary && known.from !== 'sessions' && a.summary !== known.doing && [a.summary, 'From its last report', a.checkedAt]].filter(Boolean), sayKey = JSON.stringify(parts);
+  if ($('agent-say').dataset.key !== sayKey) { $('agent-say').dataset.key = sayKey; $('agent-say').replaceChildren(...(parts.length ? parts.flatMap(([text, source, at]) => [renderBody(String(text)), h('p', { class: 'soft source' }, source, at ? timeEl(at, ', ') : '')]) : [h('p', { class: 'soft' }, 'No status shared yet.')])); }
   const sessions = sessionsOf(a);
   $('agent-sess-h').hidden = $('agent-sess').hidden = !sessions.length;
   fillSessions($('agent-sess'), sessions.slice(0, 40));

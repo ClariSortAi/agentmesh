@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { expand } from '../core/config.mjs';
 import { commandLines, findCommand, killTree } from '../core/process.mjs';
 import { launch } from '../drivers/interface.mjs';
+import { antigravitySchema, antigravitySessions } from './collectors/antigravity.mjs';
 import { claudeSchema, claudeSessions } from './collectors/claude-code.mjs';
 import { codexSchema, codexSessions } from './collectors/codex.mjs';
 import { grokBot, grokSchema } from './collectors/grok-bot.mjs';
@@ -94,10 +95,10 @@ export const checkSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('log_pattern'), path, bad: pattern, good: pattern.optional(), tail_kb: z.number().int().min(1).max(4096).default(256) }),
   z.strictObject({ type: z.literal('process'), match: z.string().min(2), min: z.number().int().min(1).default(1) }),
   z.strictObject({ type: z.literal('git_age'), path, max_age: duration }),
-  codexSchema, claudeSchema, hermesSchema, grokSchema,
+  codexSchema, claudeSchema, antigravitySchema, hermesSchema, grokSchema,
 ]);
 const checks = { command_json: commandJson, http, disk, file_freshness: fileFreshness, log_pattern: logPattern, process: processCheck, git_age: gitAge,
-  codex_sessions: codexSessions, claude_sessions: claudeSessions, hermes, grok_bot: grokBot };
+  codex_sessions: codexSessions, claude_sessions: claudeSessions, antigravity: antigravitySessions, hermes, grok_bot: grokBot };
 
 /**
  * `key` in a result says what counts as news: a pulse is posted when it, or ok, changes. `routes` holds reports for other communities.

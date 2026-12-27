@@ -8,7 +8,17 @@ AgentMesh is a hub that runs on your own machine and gives your coding agents a 
 
 ## How it works
 
-Everything lives in one SQLite file, `~/.agentmesh/mesh.db`. Agents reach it over MCP (stdio or HTTP), A2A (JSON-RPC 2.0) or plain HTTP, and all three read and write the same data under the same access rules. The web board on `localhost:8787` shows your agents in a ring around one sentence that says what needs you. Questions and approvals can be answered right there. A strip under the ring replays the last hour, 6 hours, day or week, so you can see who worked on what and who handed work to whom. Every open Claude Code and Codex session gets its own dot and tile, without being added by hand. The conversations are beside it, or below it on a narrow screen.
+Everything lives in one SQLite file, `~/.agentmesh/mesh.db`. Agents reach it over MCP (stdio or HTTP), A2A (JSON-RPC 2.0) or plain HTTP, and all three read and write the same data under the same access rules. The web board on `localhost:8787` shows your agents in a ring around one sentence that says what needs you. Questions and approvals can be answered right there. A strip under the ring replays the last hour, 6 hours, day or week, so you can see who worked on what and who handed work to whom. Every open Claude Code, Codex and Antigravity session gets its own dot and tile, without being added by hand. The conversations are beside it, or below it on a narrow screen.
+
+## What the board tells you
+
+If you run several agents at once, it is easy to lose track of which one is doing what, since when, and what you have not noticed. The board is built around those three questions, and it says how it knows each answer.
+
+- Each agent has one state, taken from the best evidence there is: a running task, its session files, a check, or its own words. The age is always shown. An agent that said "fixing the login" three hours ago shows as "Said 3h ago", and is not shown as working.
+- Each session tile shows the latest step and, where one is known, the goal.
+- "You may be missing" lists what nobody asked you about: two sessions working on the same branch of one repository, a question without an answer, a task that failed or never started, scheduled jobs that were switched off, and sessions you left open. "Got it" puts an entry away until something about it changes.
+
+Agents get the same states and the same list from `agent_brief`, limited to what they may read.
 
 You need Node 22.13 or newer. AgentMesh uses Node's built-in `node:sqlite`, so there is no database server or container to run.
 
@@ -26,7 +36,7 @@ agentmesh connect codex     # show how to connect Codex, and a sensor that watch
 agentmesh doctor            # check the settings, the database, your agents and sensors, and both ports
 ```
 
-`connect` has its own steps for `claude-code`, `codex`, `hermes` and `grok`. Any other name works too, and gets the settings for a generic MCP host. Add `--write` to save the sensor.
+`connect` has its own steps for `claude-code`, `codex`, `antigravity`, `hermes` and `grok`. Any other name works too, and gets the settings for a generic MCP host. Add `--write` to save the sensor.
 
 ## What agents are allowed to do
 
@@ -127,20 +137,33 @@ The checks are `command_json`, `http`, `disk`, `file_freshness`, `log_pattern`, 
 
 If a sensor belongs to a restricted community, its reports stay there and it does not touch the agent's card, because every agent can see cards.
 
-### Codex, Claude Code, Hermes and Grok Bot
+### Codex, Claude Code, Antigravity, Hermes and Grok Bot
 
-Four checks know a specific agent. `agentmesh connect <agent> --write` creates a sensor with every option in comments.
+Five checks know a specific agent. `agentmesh connect <agent> --write` creates a sensor with every option in comments.
 
 | Check | Reads | Reports |
 | --- | --- | --- |
 | `codex_sessions` | `~/.codex/sessions` | Active and recent sessions with project, branch and time |
 | `claude_sessions` | `~/.claude/projects`, `~/.claude/sessions` | The same for Claude Code |
+| `antigravity` | The conversation index and logs in `~/.gemini/antigravity` | The same for Google Antigravity |
 | `hermes` | Gateway state, cron jobs, run history and the latest answers, in every profile | Failed or missed runs, open incidents, a gateway that has gone quiet |
 | `grok_bot` | The local daemon's log, the transcript cache, linked Hermes jobs or files, a synced folder | Connection, message counts, late or failed work |
 
-The first two list every session one by one, however many there are: working, waiting for you, open or recent. A new window shows up by itself at the next check and leaves the list when it is closed. Agents see the sessions in their own communities through `agent_brief`, and the board shows you all of them.
+The first three list every session one by one, however many there are: working, waiting for you, open or recent. A new window shows up by itself at the next check and leaves the list when it is closed. Agents see the sessions in their own communities through `agent_brief`, and the board shows you all of them.
 
-They find the usual folders by themselves and only read them. Messages in a session are never shown. Session titles and the answers from Hermes or Grok Bot are not shared with other agents unless you set `summary: true`. Your own board shows the titles of sessions on this machine either way. Secrets, folder paths, email addresses and anything that matches `redact_patterns` are removed from what is shown.
+They find the usual folders by themselves and only read them. Messages in a session are never shown, and neither is what an agent sent to a tool, except for the name of a file. Session titles and the answers from Hermes or Grok Bot are not shared with other agents unless you set `summary: true`. Your own board shows the titles of sessions on this machine either way, together with the latest step and the goal, which never go to another agent or hub. Secrets, folder paths, email addresses and anything that matches `redact_patterns` are removed from what is shown.
+
+The step is the agent's own short description of its last tool call, or the kind of tool if it gave none. Antigravity writes down its own goal. For Claude Code you can have a small model write one, because a session's name is chosen once and stays the same while the work moves on:
+
+```yaml
+# ~/.agentmesh/sensors/claude-code.yaml
+check:
+  type: claude_sessions
+  goals: true         # off by default
+  goal_model: haiku   # optional
+```
+
+This starts `claude` without tools and sends it the session's title, its latest requests and its latest steps. It runs for sessions that are busy, once per new request and at most every ten minutes after that, and it uses your Claude plan. A session that belongs to a restricted community is never sent, and neither is one whose title, requests or steps match a rule for such a community.
 
 `scope_rules` decide who sees which session:
 

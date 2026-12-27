@@ -1,0 +1,45 @@
+// What a person who runs many agents may not have noticed. Every entry rests on something that was seen, and says since when.
+import { createHash } from 'node:crypto';
+import { listAgents } from './brief.mjs';
+import { OWNER, SYSTEM, visible } from './scopes.mjs';
+import { listSessions } from './sessions.mjs';
+
+const MINUTE = 60_000, DAY = 86_400_000, MAX = 8;
+const iso = ms => new Date(ms).toISOString(), count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const names = (list, max = 4) => `${list.slice(0, max).join(', ')}${list.length > max ? ` and ${list.length - max} more` : ''}`;
+const short = text => { const line = text.trim().split('\n', 1)[0]; return line.length > 90 ? `${line.slice(0, 90)}...` : line; };
+/** The question in a post: its title if that asks one, or else the first sentence that does. An address with a "?" in it is not a question. */
+const questionIn = ({ title, body }) => [title, body].map(text => /[^.!?\n]*\?(?=["')\]*]*(?:\s|$))/.exec(text ?? '')?.[0].replace(/^[\s>#*-]+/, '')).find(Boolean);
+/** Changes when the thing itself changes, so an entry the reader has put away comes back only with news. */
+const idOf = (kind, ...facts) => `${kind}:${createHash('sha256').update(JSON.stringify(facts)).digest('hex').slice(0, 12)}`;
+
+/** Returns up to eight entries, the riskiest first: { id, kind, text, detail, at, thread?, agent? }. Only what the caller may see counts. */
+export function blindSpots(db, me, { now = Date.now() } = {}) {
+  const found = [], add = (kind, facts, entry) => found.push({ id: idOf(kind, ...facts), kind, ...entry }), sessions = listSessions(db, me, { checkouts: true });
+  const group = (list, key) => [...list.reduce((all, item) => all.set(key(item), [...all.get(key(item)) ?? [], item]), new Map()).values()];
+
+  // Sessions on one branch of one repository share its files. Two repositories can have the same name, so the name alone says nothing.
+  for (const list of group(sessions.filter(s => s.state === 'working' && s.checkout && s.branch), s => `${s.checkout} ${s.branch}`)) if (list.length > 1) {
+    const [{ project, branch }] = list;
+    add('overlap', [list[0].checkout, branch, list.map(s => s.id).sort()], { text: `${list.length} sessions are working in ${project} at the same time`, detail: `${names([...new Set(list.map(s => s.agent))])} on ${branch}, where they can overwrite each other's changes`, at: list[0].at, agent: list[0].agent });
+  }
+  const tasks = db.prepare(`SELECT t.id, t.target, t.state, t.thread_id, t.input_prompt, t.updated_at FROM tasks t WHERE ${visible('t')} AND (t.state = 'submitted' AND t.updated_at < :waiting
+    OR t.state = 'failed' AND t.updated_at > :day AND NOT EXISTS (SELECT 1 FROM tasks later WHERE later.thread_id = t.thread_id AND later.target = t.target AND later.created_at > t.updated_at)) ORDER BY t.updated_at DESC LIMIT 20`).all({ me, waiting: now - 5 * MINUTE, day: now - DAY });
+  for (const t of tasks) add(t.state, [t.id], { text: t.state === 'failed' ? `${t.target} could not finish a task` : `A task for ${t.target} has not been started`, detail: `${short(t.input_prompt)}${t.state === 'failed' ? '' : ' (is "agentmesh worker" running?)'}`, at: iso(t.updated_at), thread: t.thread_id, agent: t.target });
+
+  // The daily report threads are titled "<agent>, <date>" and ask nothing.
+  const asked = db.prepare(`SELECT m.id, m.sender, m.community, m.title, m.body, m.at FROM messages m WHERE m.id = m.thread AND m.sender != '${SYSTEM}' AND m.at BETWEEN :from AND :to AND instr(COALESCE(m.title, '') || m.body, '?')
+    AND COALESCE(m.title, '') NOT GLOB '*, [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND NOT EXISTS (SELECT 1 FROM messages r WHERE r.thread = m.id AND r.sender != m.sender) AND NOT EXISTS (SELECT 1 FROM tasks WHERE thread_id = m.id)
+    AND ${visible('m')} ORDER BY m.id DESC LIMIT 20`).all({ me, from: now - 7 * DAY, to: now - 10 * MINUTE });
+  for (const m of asked) if (questionIn(m)) add('unanswered', [m.id], { text: `Nobody has answered "${short(questionIn(m))}"`, detail: `${m.sender === me ? 'You' : m.sender === OWNER ? 'The owner' : m.sender} asked in ${m.community}`, at: iso(m.at), thread: m.id });
+
+  for (const { name, meta } of listAgents(db)) {
+    const off = Object.entries(meta?.jobs ?? {}).map(([job, about]) => ({ job, at: typeof about?.off_since === 'string' ? Date.parse(about.off_since) : NaN })).filter(({ at }) => at > now - 7 * DAY).sort((a, b) => b.at - a.at);
+    if (off.length) add('switched_off', [name, off], { text: `${count(off.length, 'scheduled job')} of ${name} ${off.length === 1 ? 'was' : 'were'} switched off`, detail: names(off.map(({ job }) => job)), at: iso(off[0].at), agent: name });
+  }
+  for (const list of group(sessions.filter(s => s.state === 'open' && Date.parse(s.at) < now - DAY), s => s.agent)) {
+    const [{ agent }] = list;
+    add('forgotten', [agent, list.map(s => s.id).sort()], { text: `${count(list.length, 'open session')} of ${agent} ${list.length === 1 ? 'has' : 'have'} been quiet for over a day`, detail: names([...new Set(list.map(s => s.project))]), at: list.at(-1).at, agent });
+  }
+  return found.slice(0, MAX);
+}

@@ -9,7 +9,7 @@ import { receivePulse } from '../sensors/runner.mjs';
 
 export const MAX_META = 7000; // A card holds 8000 characters, and the hub adds a few fields of its own.
 const name = z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/, 'use 1-32 lowercase letters, digits or hyphens'), id = z.number().int().positive();
-const session = z.strictObject({ id: z.string().min(1).max(64), project: z.string().min(1).max(100), branch: z.string().max(100).optional(), title: z.string().max(200).optional(), state: z.enum(STATES), at: z.iso.datetime() });
+const session = z.strictObject({ id: z.string().min(1).max(64), project: z.string().min(1).max(100), branch: z.string().max(100).optional(), checkout: z.string().regex(/^[0-9a-f]{12}$/).optional(), title: z.string().max(200).optional(), state: z.enum(STATES), at: z.iso.datetime() });
 const pulse = z.strictObject({
   ok: z.boolean().default(true), summary: z.string().max(4000).default(''), working_on: z.string().max(500).optional(),
   meta: z.record(z.string(), z.unknown()).refine(meta => JSON.stringify(meta).length <= MAX_META, `must stay under ${MAX_META} characters as JSON`).default({}),

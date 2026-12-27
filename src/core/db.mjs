@@ -62,6 +62,13 @@ const MIGRATIONS = [`
   CREATE TABLE sessions (source TEXT NOT NULL, id TEXT NOT NULL, agent TEXT NOT NULL, community TEXT NOT NULL REFERENCES communities(name) ON DELETE CASCADE, project TEXT NOT NULL, branch TEXT,
     title TEXT, private_title TEXT, state TEXT NOT NULL CHECK (state IN ('waiting', 'working', 'open', 'recent')), at INTEGER NOT NULL, until INTEGER NOT NULL, PRIMARY KEY (source, id));
   CREATE INDEX sessions_agent ON sessions(agent, until);
+`, `
+  ALTER TABLE agents ADD COLUMN working_on_at INTEGER;
+`, `
+  ALTER TABLE sessions ADD COLUMN private_step TEXT; ALTER TABLE sessions ADD COLUMN step_at INTEGER;
+  ALTER TABLE sessions ADD COLUMN private_goal TEXT; ALTER TABLE sessions ADD COLUMN goal_at INTEGER;
+`, `
+  ALTER TABLE sessions ADD COLUMN checkout TEXT;
 `];
 
 const open = new WeakSet(); // Connections with a transaction in progress, so helpers can be called inside one.

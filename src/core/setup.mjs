@@ -75,7 +75,7 @@ export function peerSetup({ name, token, url, ask = 'codex' }) {
   curl -s ${auth} ${body} -d '{"title":"Hello","body":"${name} is here"}' ${url}/v1/messages`;
 }
 
-export const HARNESS = { 'claude-code': 'claude-code', claude: 'claude-code', codex: 'codex', hermes: 'hermes', grok: 'grok', 'grok-bot': 'grok' };
+export const HARNESS = { 'claude-code': 'claude-code', claude: 'claude-code', codex: 'codex', antigravity: 'antigravity', hermes: 'hermes', grok: 'grok', 'grok-bot': 'grok' };
 
 const RULES = `  # Decide who may see which project. The first rule that matches wins, so list private work first.
   # scope_rules:
@@ -87,6 +87,7 @@ const RULES = `  # Decide who may see which project. The first rule that matches
 const SENSORS = {
   'claude-code': agent => `agent: ${agent}\nevery: 1m\ncheck:\n  type: claude_sessions\n${RULES}\n`,
   codex: agent => `agent: ${agent}\nevery: 1m\ncheck:\n  type: codex_sessions\n${RULES}\n`,
+  antigravity: agent => `agent: ${agent}\nevery: 1m\ncheck:\n  type: antigravity\n${RULES}\n`,
   hermes: agent => `agent: ${agent}\nevery: 5m\nmessage: Hermes needs attention\ncheck:\n  type: hermes
   # home: ~/.hermes                 # found by itself in the usual places
   # fail_patterns: ["not logged in"] # words in a job's latest answer that mean it failed
@@ -110,6 +111,8 @@ const CONNECT = {
   claude --dangerously-load-development-channels server:agentmesh`,
   codex: (agent, self) => `Codex:
   codex mcp add agentmesh --env AGENTMESH_AGENT=${agent} -- node "${self}" mcp`,
+  antigravity: (agent, self) => `Google Antigravity, in its raw MCP config (mcp_config.json, opened from its list of MCP servers):
+${json(stdio(self, 'mcp', { AGENTMESH_AGENT: agent }))}`,
   hermes: (agent, self) => `Hermes, in its config.yaml:
   mcp_servers:
     agentmesh:

@@ -87,7 +87,7 @@ function connect(args) {
   try { touch(db, agent); } finally { db.close(); }
   print(connectText(agent, self));
   const harness = Object.hasOwn(HARNESS, agent) && HARNESS[agent];
-  if (!harness) return values.write && console.error('agentmesh: there is no ready-made sensor for this name; use claude-code, codex, hermes or grok');
+  if (!harness) return values.write && console.error('agentmesh: there is no ready-made sensor for this name; use claude-code, codex, antigravity, hermes or grok');
   const file = join(home, 'sensors', `${agent}.yaml`), text = sensorFor(harness, agent);
   if (!values.write) return print(`\nTo keep its card current, save this as ${file} (or add --write), then restart the hub:\n\n${text}`);
   mkdirSync(join(home, 'sensors'), { recursive: true });

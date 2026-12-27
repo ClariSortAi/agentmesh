@@ -7,7 +7,8 @@ import { z } from 'zod';
 import { expand } from '../core/config.mjs';
 import { MeshError, tx } from '../core/db.mjs';
 import { insertMessage, status, touch } from '../core/forum.mjs';
-import { SYSTEM, assertAgent, canSee, requireCommunity } from '../core/scopes.mjs';
+import { HEARTBEAT_MS } from '../core/reconciler.mjs';
+import { SYSTEM, assertAgent, canSee, isOpen, requireCommunity } from '../core/scopes.mjs';
 import { saveSessions } from '../core/sessions.mjs';
 import { cancel, delegate } from '../core/tasks.mjs';
 import { checkSchema, runCheck } from './builtins.mjs';
@@ -60,11 +61,11 @@ const say = (db, community, body, { re = null, title = null, from = SYSTEM } = {
 /** Cards are public to every agent, so a sensor for private work leaves them alone. */
 function updateCard(db, sensor, result, now) {
   if (!sensor.agent || isRestricted(db, sensor.community)) return;
-  const meta = JSON.stringify({ ...result.meta, checked_at: new Date(now).toISOString() });
+  const times = { checked_at: iso(now), ...(!sensor.from && { expected_by: iso(now + 3 * (sensor.every ?? 5 * MINUTE)) }) }, meta = JSON.stringify({ ...result.meta, ...times });
   if (meta.length > MAX_META) console.error(`agentmesh: the details from sensor ${sensor.name} are too long for a card, so they were left out`);
   db.prepare(`INSERT INTO agent_cards (name, health, summary, meta_json) VALUES (:agent, :health, :summary, :meta) ON CONFLICT(name) DO UPDATE SET
-    summary = excluded.summary, meta_json = excluded.meta_json, health = CASE WHEN last_heartbeat IS NULL THEN excluded.health ELSE health END`) // An agent with a worker reports its own health.
-    .run({ agent: sensor.agent, health: result.error ? 'unknown' : result.ok ? 'ok' : 'degraded', summary: result.summary.slice(0, 1000), meta: meta.length > MAX_META ? null : meta });
+    summary = excluded.summary, meta_json = excluded.meta_json, health = CASE WHEN last_heartbeat > :fresh THEN health ELSE excluded.health END`) // An agent with a running worker reports its own health.
+    .run({ agent: sensor.agent, health: result.error ? 'unknown' : result.ok ? 'ok' : 'degraded', summary: result.summary.slice(0, 1000), meta: meta.length > MAX_META ? JSON.stringify({ now: result.meta.now, ...times }) : meta, fresh: now - HEARTBEAT_MS });
 }
 
 /** Posts only when something changed, in one thread per sensor, community and day. True when it posted. */
@@ -202,18 +203,19 @@ export function retire(db, sensors, keep = []) {
   });
 }
 
-export async function observe(sensor, signal) {
-  try { return await runCheck(sensor.check, signal, { community: sensor.community }); } catch (error) {
+/** With a database, a check can also ask which communities are open to every agent. Without one, none counts as open. */
+export async function observe(sensor, signal, db = null) {
+  try { return await runCheck(sensor.check, signal, { community: sensor.community, isOpen: community => db !== null && isOpen(db, community) }); } catch (error) {
     console.error(`agentmesh: the check of sensor ${sensor.name} failed:`, error.message);
     return { error: 'The check could not run; the hub\'s log has the details' };
   }
 }
 
 /** Runs each sensor now and then again after its interval, and hands every result to `handle`. A slow check delays only itself. */
-export function repeat(sensors, handle) {
+export function repeat(sensors, handle, db) {
   const timers = new Map(), active = new Set(), ending = new AbortController();
   const cycle = async sensor => {
-    const result = await observe(sensor, ending.signal);
+    const result = await observe(sensor, ending.signal, db);
     if (ending.signal.aborted) return;
     try { await handle(sensor, result, ending.signal); } catch (error) { console.error(`agentmesh: could not store the result of sensor ${sensor.name}:`, error); }
     if (!ending.signal.aborted) timers.set(sensor.name, setTimeout(run, sensor.every, sensor));
@@ -226,5 +228,5 @@ export function repeat(sensors, handle) {
 export function startSensors(db, sensors, { repos = [], broken = [] } = {}) {
   const usable = sensors.filter(sensor => { try { alertsOf(db, sensor); return true; } catch (error) { console.error(`agentmesh: sensor ${sensor.name} is off: ${error.message}`); return false; } });
   retire(db, usable, [...broken, ...sensors.filter(s => !usable.includes(s)).map(s => s.name)]);
-  return repeat(usable, (sensor, result) => record(db, sensor, result, { repos }));
+  return repeat(usable, (sensor, result) => record(db, sensor, result, { repos }), db);
 }
