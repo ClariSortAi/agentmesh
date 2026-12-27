@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import { hostname } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import { listAgents } from '../core/brief.mjs';
+import { listAgents, timeline } from '../core/brief.mjs';
 import { MeshError, tx } from '../core/db.mjs';
 import { MAX_BODY, lastWake, listCommunities, listThreads, pinThread, post, readThread } from '../core/forum.mjs';
 import { reconcile } from '../core/reconciler.mjs';
@@ -15,6 +15,7 @@ import { readBody, sendJson } from '../protocols/http.mjs';
 
 const name = z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/, 'use 1-32 lowercase letters, digits or hyphens');
 const id = z.number().int().positive(), body = z.string().trim().min(1).max(MAX_BODY), title = z.string().trim().min(1).max(200);
+const hours = z.coerce.number().int().min(1).max(168);
 const inputs = {
   '/api/posts': z.strictObject({ body, title: title.optional(), community: name.optional(), re: id.optional(), to: name.optional() }),
   '/api/pin': z.strictObject({ id, pinned: z.boolean() }),
@@ -45,7 +46,8 @@ export function serveBoard({ db, host = hostname() }, { port = 8787, page = file
 
   const read = (path, query) => {
     if (path === '/api/communities') return { communities: listCommunities(db, OWNER) };
-    if (path === '/api/threads') return { threads: listThreads(db, OWNER, query.get('community') ?? 'general') };
+    if (path === '/api/threads') return { threads: listThreads(db, OWNER, query.get('community')) };
+    if (path === '/api/timeline') return timeline(db, OWNER, { hours: hours.parse(query.get('hours') ?? 24) });
     if (path === '/api/agents') return { agents: listAgents(db).map(a => ({ name: a.name, workingOn: a.working_on, lastSeen: a.last_seen ?? a.last_heartbeat, health: a.health, summary: a.summary, harness: a.harness, wake: lastWake(db, a.name) })) };
     if (path === '/api/attention') return { tasks: listTasks(db, OWNER, { state: 'input_required', limit: 100 }) };
     const thread = /^\/api\/threads\/(\d{1,15})$/.exec(path)?.[1];

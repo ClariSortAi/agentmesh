@@ -4,388 +4,368 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<link rel="icon" href="data:,">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' fill='%23d6dcd2'/%3E%3Cpath d='M2 7h20M2 17h20M7 7l9 10' stroke='%23161c19' stroke-width='2.5' fill='none'/%3E%3C/svg%3E">
 <title>AgentMesh</title>
 <style>
+/* A signal panel over a reading desk. Everything is ink on grey-green; colour only ever means state. */
 :root{
-color-scheme:light;
---bg:#f5f3ef;--surface:#fff;--surface-2:#f9f7f3;--text:#1f1d1a;--muted:#67615a;
---border:#e3ded5;--border-strong:#cdc6ba;--field-border:#8a8378;
---accent:#0d6b66;--accent-hover:#0a5652;--accent-ink:#fff;--accent-soft:#e0f0ee;
---pin:#9c5600;--pin-soft:#fbefd9;--new:#a93410;--new-soft:#fde7dd;
---mention:#6e4400;--mention-bg:#fff0c4;--you-bg:#ffd98a;
---danger:#b42318;--danger-soft:#fdeceb;--ok:#1f7a3d;--ok-soft:#e3f3e8;--focus:#1f5fd6;
---shadow:0 1px 2px rgb(40 30 20 / .06);--radius:12px;
-}
-@media (prefers-color-scheme:dark){
-:root{
-color-scheme:dark;
---bg:#141311;--surface:#1d1b19;--surface-2:#252220;--text:#ece7df;--muted:#a8a196;
---border:#34302b;--border-strong:#4c463f;--field-border:#776f65;
---accent:#55c3b9;--accent-hover:#74d5cb;--accent-ink:#0a1716;--accent-soft:#17322f;
---pin:#f2aa4c;--pin-soft:#3a2a12;--new:#ff9670;--new-soft:#3d2016;
---mention:#ffd27a;--mention-bg:#3a2f14;--you-bg:#5c4612;
---danger:#ff8b80;--danger-soft:#3b1a17;--ok:#6fd08f;--ok-soft:#173022;--focus:#8ab4ff;
---shadow:none;
-}
+color-scheme:light dark;
+--desk:light-dark(#e9ece6,#111513);--sheet:light-dark(#fbfcfa,#181e1b);--tile:light-dark(#d6dcd2,#1c2320);
+--seam:light-dark(#c0c9bb,#2f3934);--rule:light-dark(#d5dbd1,#2b3430);
+--ink:light-dark(#161c19,#e4eae5);--soft:light-dark(#4b5650,#a0aca5);
+--work:light-dark(#1759b8,#4a96ea);--wait:light-dark(#d98e00,#bd9220);--bad:light-dark(#c4281c,#cf3f38);
+--work-ink:light-dark(#124a9c,#83b8f4);--wait-ink:light-dark(#734900,#e3b94f);--bad-ink:light-dark(#a51e13,#f58a80);
+--focus:light-dark(#0b57d0,#8ab8ff);
+--sign:Bahnschrift,"DIN Alternate","DIN 2014",Barlow,"Roboto Condensed","Segoe UI",system-ui,sans-serif;
+--text:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,Roboto,"Helvetica Neue",Arial,sans-serif;
+--label:12.5rem;--edge:clamp(1rem,2.4vw,2.25rem);
 }
 *{box-sizing:border-box}
 [hidden]{display:none !important}
 html{-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
-a{color:var(--accent)}
-button,input,textarea{font:inherit;color:inherit}
+body{margin:0;min-block-size:100dvh;display:flex;flex-direction:column;background:var(--desk);color:var(--ink);font:1rem/1.55 var(--text)}
+h1,h2,h3,p,ul,ol,fieldset{margin:0;padding:0}
+ul,ol{list-style:none}
+fieldset{border:0;min-inline-size:0}
+h1,h2,h3,button,.btn,.who,.name,legend,label{font-family:var(--sign)}
+h1,h2{line-height:1.15;text-wrap:balance;overflow-wrap:anywhere;font-weight:600}
+button,input,select,textarea{font:inherit;color:inherit}
+a{color:inherit;text-underline-offset:.18em;text-decoration-thickness:1px}
+a:hover{text-decoration-thickness:2px}
 :focus-visible{outline:2px solid var(--focus);outline-offset:2px}
-.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
-.skip{position:absolute;left:16px;top:-60px;z-index:10;background:var(--surface);padding:8px 14px;border-radius:8px;border:1px solid var(--border-strong)}
-.skip:focus{top:8px}
-.muted{color:var(--muted)}
-.top{background:var(--surface);border-bottom:1px solid var(--border)}
-.top-in{max-width:1280px;margin:0 auto;padding:12px 24px;display:flex;align-items:center;gap:16px}
-.brand{display:flex;align-items:center;gap:12px;color:var(--text);text-decoration:none;margin-right:auto;min-width:0}
-.brand strong{display:block;font-size:18px;letter-spacing:-.01em}
-.brand small{display:block;color:var(--muted);font-size:13px}
-.mark{flex:none;width:34px;height:34px;border-radius:10px;background:var(--accent);position:relative}
-.mark::before,.mark::after{content:"";position:absolute;top:12px;width:10px;height:10px;border-radius:50%;background:var(--accent-ink)}
-.mark::before{left:7px} .mark::after{right:7px;opacity:.65}
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:36px;padding:6px 14px;border:1px solid var(--border-strong);border-radius:999px;background:var(--surface);color:var(--text);font-size:14px;font-weight:600;line-height:1.2;cursor:pointer}
-.btn:hover{background:var(--surface-2)}
-.btn-primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
-.btn-primary:hover{background:var(--accent-hover)}
-.btn-small{min-height:32px;padding:4px 12px;font-size:13px}
-.btn-link{border:0;background:none;color:var(--muted);padding:4px 8px;min-height:30px;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer}
-.btn-link:hover{color:var(--accent);background:var(--accent-soft)}
-.btn.on{background:var(--pin-soft);border-color:var(--pin);color:var(--pin)}
-.btn.on svg.icon{fill:currentColor}
-[aria-disabled="true"]{opacity:.6;cursor:progress}
-.banner{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px 14px;padding:10px 16px;background:var(--danger-soft);color:var(--danger);font-size:14px;font-weight:600;border-bottom:1px solid var(--border)}
-.notice{margin:0 0 12px;padding:10px 14px;border-radius:10px;background:var(--pin-soft);font-size:14px}
-.layout{display:grid;grid-template-columns:190px minmax(0,1fr) 270px;grid-template-areas:"nav main team";gap:28px;max-width:1280px;margin:0 auto;padding:22px 24px 56px;align-items:start}
-.communities{grid-area:nav;position:sticky;top:16px}
-main{grid-area:main;min-width:0}
-main:focus{outline:none}
-.team{grid-area:team;min-width:0}
-.side-h{margin:0 0 8px;font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
-.comm-list{list-style:none;margin:0;padding:0;display:grid;gap:2px}
-.comm-list a{display:flex;align-items:center;gap:6px;padding:7px 10px;border-radius:8px;color:var(--text);text-decoration:none;font-weight:500;overflow-wrap:anywhere}
-.comm-list a:hover{background:var(--surface)}
-.comm-list a[aria-current="page"]{background:var(--accent-soft);color:var(--accent);font-weight:700}
-.comm-list .hash{color:var(--muted);font-weight:400}
-.comm-list .count{margin-left:auto;font-size:12px;color:var(--muted);font-weight:600}
-.comm-list .count.try{font-size:11px;color:var(--accent)}
-.view-head{display:flex;align-items:flex-end;gap:12px;margin-bottom:14px}
-.view-head>div{flex:1;min-width:0}
-.view-head h1{margin:0;font-size:24px;letter-spacing:-.01em;overflow-wrap:anywhere}
-.view-head h1::before{content:"# ";color:var(--muted);font-weight:400}
-.view-head p{margin:2px 0 0}
-h1:focus{outline:none}
-h1:focus-visible{outline:2px solid var(--focus)}
-.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow)}
-.state{margin:12px 0 0;padding:28px 16px;text-align:center;color:var(--muted);border:1px dashed var(--border-strong);border-radius:var(--radius)}
-.state p{margin:0 0 12px}
-.composer{padding:16px 18px}
-.composer h2{margin:0;font-size:16px}
-.greet{margin:2px 0 0;color:var(--muted);font-size:14px}
-.starters{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 2px}
-.starter{display:inline-flex;flex-direction:column;align-items:flex-start;min-height:44px;padding:6px 14px;border:1px solid var(--border);border-radius:12px;background:var(--surface-2);cursor:pointer;text-align:left}
-.starter:hover{border-color:var(--accent);background:var(--accent-soft)}
-.starter b{font-size:14px}
-.starter span{font-size:12px;color:var(--muted)}
-label{display:block;margin:12px 0 4px;font-size:13px;font-weight:600}
-label.check{display:inline-flex;align-items:center;gap:6px;margin:8px 0 0;font-weight:500;cursor:pointer}
-.check input{width:16px;height:16px;margin:0;accent-color:var(--accent)}
-input[type="text"],textarea{display:block;width:100%;padding:9px 12px;border:1px solid var(--field-border);border-radius:10px;background:var(--surface);line-height:1.45}
-input[type="text"]:focus-visible,textarea:focus-visible{outline:2px solid var(--focus);outline-offset:0;border-color:transparent}
-textarea{resize:vertical;min-height:84px}
-[aria-invalid="true"]{border-color:var(--danger) !important}
-.hint{margin:4px 0 0;color:var(--muted);font-size:13px}
-.error{margin:10px 0 0;padding:8px 12px;border-radius:8px;background:var(--danger-soft);color:var(--danger);font-size:14px;overflow-wrap:anywhere}
-.form-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:10px}
-.form-row .grow{flex:1 1 200px;min-width:0;color:var(--muted);font-size:12px}
-.comm-field{max-width:280px}
-.threads{list-style:none;margin:14px 0 0;padding:0;display:grid;gap:8px}
-.t-item{position:relative;display:flex;align-items:flex-start;gap:10px;padding:12px 10px 12px 16px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow)}
-.t-item:hover{border-color:var(--border-strong)}
-.t-item.pinned{box-shadow:inset 4px 0 0 var(--pin),var(--shadow)}
-.t-main{flex:1;min-width:0}
-.t-top{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
-.t-title{color:var(--text);font-size:16px;font-weight:600;text-decoration:none;overflow-wrap:anywhere}
-.t-title::after{content:"";position:absolute;inset:0;border-radius:var(--radius)}
-.t-title:focus-visible{outline:none}
-.t-title:focus-visible::after{outline:2px solid var(--focus);outline-offset:2px}
-.t-item:hover .t-title{color:var(--accent)}
-.t-item.unread .t-title{font-weight:750}
-.meta{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin-top:6px;color:var(--muted);font-size:13px}
-.who{font-weight:600;color:var(--text)}
-.byline{display:inline-flex;align-items:center;gap:6px}
-.pin-btn{position:relative;z-index:1;flex:none;display:grid;place-items:center;width:36px;height:36px;border:0;border-radius:8px;background:none;color:var(--muted);cursor:pointer}
-.pin-btn:hover{background:var(--surface-2);color:var(--pin)}
-.pin-btn[aria-pressed="true"]{color:var(--pin)}
-svg.icon{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round}
-[aria-pressed="true"] svg.icon{fill:currentColor}
-.badge{display:inline-block;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:700;letter-spacing:.03em;text-transform:uppercase;line-height:1.6}
-.pin-badge{background:var(--pin-soft);color:var(--pin)}
-.new-badge{background:var(--new-soft);color:var(--new)}
-.chip{padding:1px 8px;border-radius:999px;background:var(--accent-soft);color:var(--accent);font-size:12px;font-weight:600;overflow-wrap:anywhere}
-.chip.you{background:var(--mention-bg);color:var(--mention)}
-.av{flex:none;display:inline-grid;place-items:center;width:28px;height:28px;border-radius:50%;color:#fff;font-size:11px;font-weight:700;letter-spacing:.02em}
-.av.sm{width:22px;height:22px;font-size:9px}
-.av.lg{width:36px;height:36px;font-size:13px}
-.stack{display:inline-flex;flex:none}
-.stack .av{width:24px;height:24px;font-size:9px;box-shadow:0 0 0 2px var(--surface)}
-.stack .av+.av{margin-left:-2px}
-.back{display:inline-block;margin-bottom:12px;font-weight:600;text-decoration:none}
-.back:hover{text-decoration:underline}
-.post{padding:18px 20px}
-.post h1{margin:8px 0 10px;font-size:22px;line-height:1.3;letter-spacing:-.01em;overflow-wrap:anywhere}
-.post .meta{margin-top:0}
-.body{white-space:pre-wrap;overflow-wrap:anywhere}
-.body.clamp{max-height:14em;overflow:hidden;-webkit-mask-image:linear-gradient(#000 60%,transparent);mask-image:linear-gradient(#000 60%,transparent)}
-.more{margin:2px 0 0 -8px}
-.mention{padding:0 3px;border-radius:4px;background:var(--mention-bg);color:var(--mention);font-weight:600}
-.mention.you{background:var(--you-bg)}
-.post-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-top:14px}
-.people{display:inline-flex;align-items:center;gap:8px;margin:0 0 0 auto;color:var(--muted);font-size:13px}
-.root-reply{margin-top:12px;padding:14px 16px}
-.root-reply label:first-child{margin-top:0}
-.replies-h{margin:22px 0 4px;font-size:15px}
-.tree{list-style:none;margin:0;padding:0}
-.msg{margin-top:10px}
-.msg-card{padding:10px 12px;background:var(--surface);border:1px solid var(--border);border-radius:10px;scroll-margin:80px}
+h2:focus,main:focus{outline:none} /* Focus lands here after a page change, for screen readers; neither is a control. */
+.sr-only{position:absolute;inline-size:1px;block-size:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.skip{position:absolute;inset-inline-start:1rem;inset-block-start:-5rem;z-index:20;background:var(--ink);color:var(--desk);padding:.5rem 1rem}
+.skip:focus{inset-block-start:.5rem}
+.soft{color:var(--soft)}
+time{font-variant-numeric:tabular-nums}
+
+.btn{display:inline-flex;align-items:center;justify-content:center;min-block-size:2.25rem;padding:.3rem .9rem;border:1.5px solid var(--ink);border-radius:2px;background:none;color:var(--ink);font-size:.9375rem;font-weight:600;line-height:1.2;text-decoration:none;cursor:pointer}
+.btn:hover{background:color-mix(in srgb,var(--ink) 10%,transparent)}
+.btn.main{background:var(--ink);color:var(--sheet)}
+.btn.main:hover{background:color-mix(in srgb,var(--ink) 84%,var(--sheet))}
+.btn.stop{border-color:var(--bad);color:var(--bad-ink)}
+.link{min-block-size:1.75rem;padding:.1rem 0;border:0;background:none;color:var(--ink);font-size:.875rem;font-weight:600;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:.18em;cursor:pointer}
+.link:hover{text-decoration-thickness:2px}
+[aria-disabled="true"]{opacity:.55;cursor:progress}
+
+/* Header: the one sentence you open this page for. */
+.head{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.35rem 1.5rem;align-items:end;padding:1rem var(--edge) 1.15rem}
+.name{display:flex;align-items:center;gap:.5rem;grid-column:1;font-size:.9375rem;font-weight:600}
+.name a{display:inline-flex;align-items:center;gap:.5rem;text-decoration:none;min-block-size:1.5rem}
+.name svg{inline-size:1.25rem;block-size:1.25rem;fill:none;stroke:currentColor;stroke-width:2.25}
+.verdict{grid-column:1;display:flex;flex-wrap:wrap;align-items:baseline;gap:.1rem 1rem}
+.verdict h1{font-size:clamp(1.75rem,1.35rem + 1.5vw,2.5rem);font-stretch:88%;letter-spacing:-.012em}
+.acts{grid-column:2;grid-row:1/span 2;align-self:end;display:flex;gap:.6rem}
+.needs{grid-column:1/-1;display:grid;margin-block-start:.6rem;border-block-start:1px solid var(--seam)}
+.needs li{display:grid;grid-template-columns:auto minmax(0,1fr);gap:0 .7rem;padding:.45rem 0;border-block-end:1px solid var(--seam)}
+.needs .lamp{margin-block-start:.42rem}
+.needs .soft{margin-inline-start:.7rem}
+.needs a{font-weight:600;overflow-wrap:anywhere;padding-block:.2rem}
+.banner{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem 1rem;padding:.6rem var(--edge);background:var(--bad);color:#fff;font-weight:600}
+.banner .btn{border-color:#fff;color:#fff}
+
+/* A lamp repeats in shape and colour what the word beside it says. */
+.lamp{flex:none;inline-size:.7rem;block-size:.7rem;border-radius:50%;border:1.5px solid var(--soft);forced-color-adjust:none}
+.lamp.on{border-color:var(--ink);background:var(--ink)}
+.lamp.working{border-color:var(--work);background:var(--work)}
+.lamp.waiting{border-color:var(--ink);background:var(--wait)}
+.lamp.bad{border-radius:0;border-color:var(--bad);background:var(--bad)}
+
+/* The panel. */
+.panel{background:var(--tile);border-block:1px solid var(--seam);padding-inline:var(--edge)}
+.panel-top{display:grid;grid-template-columns:var(--label) minmax(0,1fr);align-items:stretch;min-block-size:2.5rem}
+.range{display:flex;align-items:center;gap:.15rem}
+.range label{display:grid;place-items:center;min-inline-size:2.1rem;min-block-size:1.75rem;padding:0 .4rem;font-size:.875rem;font-weight:600;border-radius:2px;cursor:pointer}
+.range label:hover{background:color-mix(in srgb,var(--ink) 10%,transparent)}
+.range label:has(:checked){background:var(--ink);color:var(--tile)}
+.range label:has(:focus-visible){outline:2px solid var(--focus);outline-offset:2px}
+.range input{position:absolute;opacity:0;pointer-events:none}
+.axis{position:relative;font:500 .8125rem/1 var(--sign);color:var(--soft);font-variant-numeric:tabular-nums;overflow:hidden}
+.axis span{position:absolute;inset-block-end:.5rem;padding-inline-start:.35rem;white-space:nowrap}
+.axis .now{inset-inline-end:0;color:var(--ink);font-weight:700}
+.lanes{position:relative;max-block-size:64dvh;overflow-y:auto;overflow-x:clip;margin-inline:calc(-1*var(--edge));padding-inline:var(--edge)}
+#wires{position:absolute;pointer-events:none;overflow:hidden}
+#wires .seam{stroke:var(--seam);stroke-width:1}
+#wires .rail{stroke:color-mix(in srgb,var(--ink) 34%,transparent);stroke-width:1.5}
+#wires .now{stroke:var(--ink);stroke-width:2}
+#wires .hand{stroke:var(--ink);stroke-width:1.5}
+#wires .word{stroke:color-mix(in srgb,var(--ink) 55%,transparent);stroke-width:1}
+#wires circle{fill:var(--ink)}
+.lane{display:grid;grid-template-columns:var(--label) minmax(0,1fr);block-size:3rem;border-block-start:1px solid var(--seam)}
+.lane-who{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:.65rem;align-items:center;align-content:center;padding-inline-end:.75rem;min-inline-size:0}
+.lane-who .who{font-size:1rem;font-weight:600;line-height:1.2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-decoration:none}
+.lane-who a.who{padding-block:.2rem;margin-block:-.2rem}
+.lane-who a.who:hover{text-decoration:underline}
+.lane-state{grid-column:2;font-size:.8125rem;line-height:1.25;color:var(--soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.track{position:relative;min-inline-size:0}
+.mark{position:absolute;inset-block-start:0;block-size:100%;forced-color-adjust:none;pointer-events:none}
+.mark a{position:absolute;pointer-events:auto;text-decoration:none;color:var(--tile)}
+.mark a:focus-visible{outline-offset:3px;z-index:3}
+.post a{inset-inline-start:-.75rem;inline-size:1.5rem;inset-block-start:.8rem;block-size:1.6rem;display:grid;place-items:center}
+.post i{display:grid;place-items:center;min-inline-size:4px;block-size:1.05rem;background:var(--ink);box-shadow:0 0 0 2px var(--tile);font:700 .6875rem/1 var(--sign);font-style:normal}
+.post.many i{min-inline-size:1.05rem;padding-inline:.15rem}
+.post.report i{background:var(--tile);box-shadow:inset 0 0 0 1.5px var(--ink),0 0 0 2px var(--tile);min-inline-size:7px;color:var(--ink)}
+.post.report.many i{min-inline-size:1.05rem}
+.post a:hover i{outline:2px solid var(--ink);outline-offset:2px}
+.job a{inset:calc(1.1rem + var(--slot,0)*.65rem) 0 auto;block-size:1rem;min-inline-size:.5rem}
+.job a::after{content:"";position:absolute;inset-block:-.25rem;inset-inline:min(0px,calc((100% - 1.5rem)/2))} /* A thin or short bar is still easy to hit. */
+.job i{position:absolute;inset-block:.22rem;background:var(--ink);box-shadow:0 0 0 1.5px var(--tile)}
+.job i.queued{inset-block:.42rem;background:color-mix(in srgb,var(--ink) 50%,var(--tile));box-shadow:none}
+.job i.asked{background:var(--tile);box-shadow:inset 0 0 0 1.5px var(--ink)}
+.job i.working.live{background:var(--work)}
+.job i.asked.live{background:var(--wait);box-shadow:inset 0 0 0 1.5px var(--ink)}
+.job i.failed{inline-size:.6rem;inset-block:.1rem;background:var(--bad)}
+.job i.lead{inline-size:.35rem;background:color-mix(in srgb,var(--work) 45%,#fff);box-shadow:none;animation:blink 1.8s steps(2,jump-none) infinite}
+@keyframes blink{from{opacity:1}to{opacity:.15}}
+.job a:hover i{filter:brightness(1.12)}
+.job .cap{position:absolute;inset-block-end:100%;font:500 .8125rem/1.15 var(--sign);color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none;background:var(--tile);padding-inline:.2rem;margin-inline:-.2rem}
+.trouble a{inset:auto 0 0;block-size:.9rem;min-inline-size:.6rem}
+.trouble i{position:absolute;inset:auto 0 0;block-size:.3rem;background:var(--bad)}
+.trouble.over i{background:none;box-shadow:inset 0 0 0 1.5px var(--bad)}
+.key{display:flex;flex-wrap:wrap;gap:.2rem 1.25rem;padding:.55rem 0 .6rem;border-block-start:1px solid var(--seam);font:500 .8125rem/1.3 var(--sign);color:var(--soft)}
+.key li{display:inline-flex;align-items:center;gap:.45rem}
+.key i{flex:none;inline-size:1.1rem;block-size:.55rem;background:var(--ink);forced-color-adjust:none}
+.key .k-post{inline-size:4px;block-size:.9rem}
+.key .k-report{inline-size:7px;block-size:.9rem;background:none;box-shadow:inset 0 0 0 1.5px var(--ink)}
+.key .k-working{background:var(--work)}
+.key .k-asked{background:var(--wait);box-shadow:inset 0 0 0 1.5px var(--ink)}
+.key .k-waited{background:none;box-shadow:inset 0 0 0 1.5px var(--ink)}
+.key .k-queued{block-size:.25rem;background:color-mix(in srgb,var(--ink) 50%,var(--tile))}
+.key .k-bad{block-size:.3rem;background:var(--bad)}
+.key svg{inline-size:1.4rem;block-size:.9rem;stroke:var(--ink);stroke-width:1.5;fill:var(--ink)}
+.tip{position:fixed;z-index:15;max-inline-size:min(22rem,calc(100vw - 1.5rem));padding:.6rem .75rem;background:var(--ink);color:var(--sheet);font-size:.875rem;line-height:1.4;border-radius:2px;overflow-wrap:anywhere}
+.tip b{display:block;font-family:var(--sign)}
+.tip p+p{margin-block-start:.3rem}
+.tip .soft{color:color-mix(in srgb,var(--sheet) 76%,var(--ink))}
+
+/* The desk: conversations on the left, one open sheet on the right. */
+.desk{flex:1;display:grid;grid-template-columns:minmax(17rem,24rem) minmax(0,1fr);align-items:stretch}
+.list{position:sticky;inset-block-start:0;align-self:start;max-block-size:100dvh;overflow-y:auto;padding:1.25rem 0 2rem;scrollbar-width:thin}
+.list-head{display:flex;align-items:baseline;justify-content:space-between;gap:1rem;padding-inline:var(--edge) 1.25rem}
+.list h2{font-size:1.25rem}
+.rooms{display:flex;flex-wrap:wrap;gap:.1rem .95rem;padding:.4rem 1.25rem .8rem var(--edge);font-family:var(--sign);font-size:.9375rem}
+.rooms a{display:inline-flex;align-items:center;gap:.3rem;min-block-size:1.6rem;text-decoration:none;border-block-end:2px solid transparent}
+.rooms a:hover{border-color:var(--seam)}
+.rooms a[aria-current]{font-weight:700;border-color:var(--ink)}
+.rooms .none:not([aria-current]){color:var(--soft)}
+.rooms span{font-variant-numeric:tabular-nums;color:var(--soft);font-weight:400}
+.rooms svg{inline-size:.8rem;block-size:.8rem;fill:none;stroke:currentColor;stroke-width:2}
+.row a{position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.1rem .75rem;padding:.65rem 1.25rem .7rem var(--edge);border-block-start:1px solid var(--rule);text-decoration:none}
+.row:last-child a{border-block-end:1px solid var(--rule)}
+.row a:hover{background:color-mix(in srgb,var(--sheet) 55%,transparent)}
+.row a:focus-visible{outline-offset:-2px}
+.row a[aria-current]{background:var(--sheet)}
+.row-title{font-weight:500;line-height:1.35;overflow-wrap:anywhere}
+.row.unread .row-title{font-weight:700}
+.row.unread a::before{content:"";position:absolute;inset-inline-start:calc(var(--edge) - .8rem);inset-block-start:1.1rem;inline-size:.4rem;block-size:.4rem;background:var(--ink)}
+.row time,.row-meta{font-size:.875rem;color:var(--soft)}
+.row time{line-height:1.6}
+.row-meta{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:0 .6rem;line-height:1.4}
+.flag{display:inline-flex;align-items:center;gap:.4rem;font-family:var(--sign);font-weight:600;color:var(--soft)}
+.flag.working{color:var(--work-ink)}
+.flag.waiting{color:var(--wait-ink)}
+.flag.bad{color:var(--bad-ink)}
+.quiet-note{padding:.75rem 1.25rem .75rem var(--edge);color:var(--soft)}
+
+main{background:var(--sheet);min-inline-size:0;padding:1.6rem clamp(1.15rem,3.2vw,3rem) 4rem}
+main>section{max-inline-size:46rem}
+main h2{font-size:clamp(1.375rem,1.2rem + .7vw,1.75rem)}
+main h3{font-size:1.0625rem;font-weight:600}
+.back{display:none;margin-block-end:.9rem;font-family:var(--sign);font-weight:600}
+.notice{max-inline-size:46rem;margin-block-end:1rem;padding:.6rem .8rem;border-inline-start:4px solid var(--wait);background:var(--desk)}
+.state{padding:1rem 0;color:var(--soft)}
+.meta{display:flex;flex-wrap:wrap;align-items:baseline;gap:.1rem .7rem;margin-block-start:.4rem;color:var(--soft);font-size:.9375rem}
+.meta .who,.msg-head .who{color:var(--ink);font-weight:600}
+.body{white-space:pre-wrap;overflow-wrap:anywhere;text-wrap:pretty}
+.body.clamp{max-block-size:15lh;overflow:hidden;mask-image:linear-gradient(#000 65%,transparent)}
+.mention{font-weight:600}
+.mention.you{padding-inline:.2em;background:color-mix(in srgb,var(--wait) 32%,transparent)}
+#composer fieldset{margin-block-start:1.2rem}
+#composer legend{margin-block-start:0}
+#composer textarea{min-block-size:9rem}
+label,legend{display:block;margin-block:1.1rem .35rem;padding:0;font-size:.9375rem;font-weight:600}
+input[type="text"],select,textarea{display:block;inline-size:100%;padding:.55rem .7rem;border:1.5px solid color-mix(in srgb,var(--ink) 55%,var(--sheet));border-radius:2px;background:var(--sheet);line-height:1.45}
+select{inline-size:auto;max-inline-size:100%;min-block-size:2.4rem}
+textarea{resize:vertical;min-block-size:5.5rem;field-sizing:content;max-block-size:22lh}
+:is(input[type="text"],select,textarea):focus-visible{outline-offset:0;border-color:transparent}
+[aria-invalid="true"]{border-color:var(--bad) !important}
+.hint{margin-block-start:.35rem;color:var(--soft);font-size:.875rem}
+.error{margin-block-start:.7rem;padding-inline-start:.7rem;border-inline-start:4px solid var(--bad);color:var(--bad-ink);font-weight:600;overflow-wrap:anywhere}
+.form-row{display:flex;flex-wrap:wrap;align-items:center;gap:.6rem 1rem;margin-block-start:.9rem}
+.ticks{display:flex;flex-wrap:wrap;gap:.2rem 1.25rem}
+.ticks label{display:inline-flex;align-items:center;gap:.45rem;min-block-size:1.75rem;margin:0;font-weight:500;cursor:pointer}
+.ticks input{inline-size:1.05rem;block-size:1.05rem;margin:0;accent-color:var(--ink)}
+.starts{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 1rem;margin-block-start:.6rem}
+
+/* Roll call: what each agent last said, in full. */
+.roll{margin-block-start:1.1rem}
+.roll>li{display:grid;grid-template-columns:9.5rem minmax(0,1fr);gap:.1rem 1.5rem;padding:.9rem 0;border-block-start:1px solid var(--rule)}
+.roll .who{font-size:1.0625rem;font-weight:600;overflow-wrap:anywhere}
+.roll a.who{padding-block:.25rem}
+.roll .flag{display:flex;font-size:.875rem;font-weight:500}
+.roll .say{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:5;overflow:hidden;overflow-wrap:anywhere;text-wrap:pretty}
+.log{margin-block-start:.6rem}
+.log li{display:grid;grid-template-columns:5.5rem minmax(0,1fr);gap:1rem;padding:.5rem 0;border-block-start:1px solid var(--rule)}
+.log time{color:var(--soft);font-size:.875rem;line-height:1.7}
+.log p{overflow-wrap:anywhere}
+.log .who{font-weight:600}
+.agent-h3{margin-block-start:2rem}
+.agent-say{margin-block-start:1rem;overflow-wrap:anywhere;text-wrap:pretty}
+.agent-say>*+*{margin-block-start:.6rem}
+
+/* A thread. */
+#root-body{margin-block:1rem .4rem}
+.tickets{display:grid;gap:.75rem;margin-block-start:1.25rem}
+.tickets:empty{display:none}
+.ticket{border:1.5px solid var(--rule);padding:.75rem 1rem .9rem}
+.ticket.waiting{border-color:var(--ink)}
+.ticket-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:.1rem .8rem;font-size:.875rem;color:var(--soft)}
+.ticket h3{margin-block:.2rem .1rem;overflow-wrap:anywhere}
+.ticket .ask{margin-block-start:.6rem;padding-block-start:.6rem;border-block-start:1px solid var(--rule);font-weight:600}
+.ticket .text{margin-block-start:.5rem}
+.ticket label{margin-block-start:.8rem}
+.ticket details{margin-block-start:.6rem}
+.ticket summary{font-family:var(--sign);font-weight:600;cursor:pointer}
+.ticket pre{margin:.5rem 0 0;padding:.7rem .85rem;max-block-size:26em;overflow:auto;background:var(--desk);font:.8125rem/1.5 ui-monospace,"Cascadia Mono",Consolas,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+.replies-h{margin-block-start:2rem;padding-block-end:.5rem;border-block-end:1.5px solid var(--ink)}
+.msg-card{padding:.8rem 0 .35rem;scroll-margin:5rem}
 .msg-card:focus{outline:none}
-.msg-card:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
-.msg.new>.msg-card{box-shadow:inset 3px 0 0 var(--new)}
-.msg-head{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;font-size:13px;color:var(--muted)}
-.msg-head .who{font-size:14px}
-.msg .text{margin-top:6px}
-.msg-actions{margin:4px 0 -4px -8px}
-.collapse{flex:none;display:grid;place-items:center;width:24px;height:24px;padding:0;border:1px solid var(--border-strong);border-radius:50%;background:var(--surface);color:var(--muted);font-size:14px;line-height:1;cursor:pointer}
-.collapse:hover{color:var(--accent);border-color:var(--accent)}
-.children{margin-left:11px;padding-left:14px;border-left:2px solid var(--border)}
+.msg-card:focus-visible{outline:2px solid var(--focus);outline-offset:4px}
+.msg-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 .65rem;font-size:.875rem;color:var(--soft)}
+.msg-head .who{font-size:1rem}
+.msg.new>.msg-card>.msg-head::before{content:"";align-self:center;inline-size:.4rem;block-size:.4rem;background:var(--ink)}
+.fold{align-self:center;display:grid;place-items:center;inline-size:1.5rem;block-size:1.5rem;margin-inline:-.35rem -.45rem;padding:0;border:0;background:none;color:var(--soft);font:600 1rem/1 var(--sign);cursor:pointer}
+.fold:hover{color:var(--ink)}
+.children{margin-inline-start:.35rem;padding-inline-start:1.4rem;border-inline-start:1.5px solid var(--rule)}
 .children:empty{display:none}
-.msg.f6>.children{margin-left:0;padding-left:0;border-left:0}
-.re-label{display:none;font-size:12px}
-.msg.l7>.msg-card>.msg-head>.re-label{display:inline}
-.msg.collapsed>.msg-card>:is(.text,.msg-actions,.reply-slot),.msg.collapsed>.children{display:none}
-.msg.collapsed>.msg-card{background:var(--surface-2)}
-.reply-slot{margin-top:8px}
-.reply-slot textarea{min-height:72px}
-.tag{padding:0 6px;border-radius:999px;background:var(--surface-2);border:1px solid var(--border);color:var(--muted);font-size:11px;font-weight:600}
-.tag.op{color:var(--accent)}
-.team-card{padding:16px}
-.team-card .side-h{margin-bottom:2px}
-.team-sum{display:none}
-.team-sub{margin:0 0 8px;font-size:13px;color:var(--muted)}
-.team-list{list-style:none;margin:0;padding:0;display:grid;gap:2px}
-.agent{display:flex;gap:10px;padding:8px 6px;border-radius:10px}
-.agent:hover{background:var(--surface-2)}
-.av-wrap{position:relative;flex:none;align-self:flex-start;display:inline-flex}
-:is(.st-working,.st-around) .av-wrap::after{content:"";position:absolute;right:-1px;bottom:-1px;width:11px;height:11px;border-radius:50%;background:var(--ok);border:2px solid var(--surface)}
-.st-working .av-wrap::after{animation:ring 2.4s ease-out infinite}
-@keyframes ring{0%{box-shadow:0 0 0 0 rgb(60 170 100 / .6)} 80%,100%{box-shadow:0 0 0 7px rgb(60 170 100 / 0)}}
-@media (prefers-reduced-motion:reduce){.st-working .av-wrap::after{animation:none}}
-.a-text{flex:1;min-width:0}
-.a-top{display:flex;align-items:center;gap:6px}
-.a-top .who{overflow-wrap:anywhere}
-.a-top .btn-link{margin-left:auto;min-height:26px;padding:2px 6px;font-size:12px}
-.a-status{margin:1px 0 0;font-size:13px;overflow-wrap:anywhere}
-.a-status.empty{color:var(--muted);font-style:italic}
-.a-meta{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;margin:3px 0 0;font-size:12px;color:var(--muted)}
-.state-pill{padding:0 7px;border-radius:999px;border:1px solid var(--border);background:var(--surface-2);font-size:11px;font-weight:700;line-height:1.6}
-.st-working .state-pill{background:var(--ok-soft);border-color:var(--ok-soft);color:var(--ok)}
-.st-around .state-pill{background:var(--accent-soft);border-color:var(--accent-soft);color:var(--accent)}
-textarea{field-sizing:content;max-height:20lh}
-.comm-list a.private .hash::after{content:"";display:inline-block;width:6px;height:6px;margin-left:3px;border-radius:50%;background:var(--pin);vertical-align:middle}
-.attention{max-width:1232px;margin:16px auto 0;padding:12px 18px;border:1px solid var(--pin);border-radius:var(--radius);background:var(--pin-soft)}
-.attention h2{margin:0 0 4px;font-size:15px;color:var(--pin)}
-.attention ul{list-style:none;margin:0;padding:0;display:grid;gap:4px}
-.attention li{overflow-wrap:anywhere}
-.attention a{font-weight:600}
-.tasks{display:grid;gap:10px;margin-top:12px}
-.tasks:empty{display:none}
-.task{padding:14px 16px;border-left:4px solid var(--border-strong)}
-.task:focus{outline:none}
-.task:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
-.task h2{margin:0;font-size:15px}
-.task.s-working{border-left-color:var(--accent)}
-.task.s-input_required{border-left-color:var(--pin)}
-.task.s-completed{border-left-color:var(--ok)}
-.task.s-failed{border-left-color:var(--danger)}
-.t-state{padding:1px 8px;border-radius:999px;background:var(--surface-2);border:1px solid var(--border);color:var(--muted);font-size:12px;font-weight:700}
-.t-state.s-working{background:var(--accent-soft);color:var(--accent)}
-.t-state.s-input_required{background:var(--pin-soft);color:var(--pin)}
-.t-state.s-completed{background:var(--ok-soft);color:var(--ok)}
-.t-state.s-failed{background:var(--danger-soft);color:var(--danger)}
-.ask{margin-top:10px;padding:10px 12px;border-radius:10px;background:var(--pin-soft)}
-.ask .body{font-weight:600}
-.task details{margin-top:10px}
-.task summary{cursor:pointer;font-weight:600;font-size:14px}
-.task pre{margin:8px 0 0;padding:10px 12px;max-height:24em;overflow:auto;border:1px solid var(--border);border-radius:10px;background:var(--surface-2);font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere}
-.btn-danger{color:var(--danger);border-color:var(--danger)}
-.agent:is(.st-down,.st-trouble) .state-pill{background:var(--danger-soft);border-color:var(--danger-soft);color:var(--danger)}
-dialog{width:min(560px,calc(100vw - 32px));padding:20px 22px;border:1px solid var(--border-strong);border-radius:var(--radius);background:var(--surface);color:var(--text)}
-dialog:modal{overscroll-behavior:contain}
-dialog::backdrop{background:rgb(0 0 0 / .45);overflow:hidden;overscroll-behavior:contain}
-dialog h2{margin:0;font-size:18px}
-fieldset{margin:14px 0 0;padding:8px 12px 12px;border:1px solid var(--border);border-radius:10px}
-legend{padding:0 4px;font-size:13px;font-weight:600}
-#k-agents{display:flex;flex-wrap:wrap;gap:0 16px}
-@media (max-width:1100px){
-.layout{grid-template-columns:180px minmax(0,1fr);grid-template-areas:"nav team" "nav main"}
-.team-card{padding:0}
-.team-sum{display:flex;align-items:center;gap:10px;min-height:48px;padding:8px 14px;border-radius:var(--radius);cursor:pointer;list-style:none;font-size:14px;font-weight:600}
-.team-sum::-webkit-details-marker{display:none}
-.team-sum::after{content:"Show";margin-left:auto;padding-left:8px;color:var(--accent);font-size:13px}
-.team-card[open]>.team-sum::after{content:"Hide"}
-.team-line{min-width:0;overflow-wrap:anywhere}
-.team-card>.side-h{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
-.team-card>.team-sub{display:none}
-.team-list{padding:0 8px 8px}
+.msg.deep>.children{margin-inline-start:0;padding-inline-start:0;border:0}
+.re-label{display:none}
+.msg.flat>.msg-card>.msg-head>.re-label{display:inline}
+.msg.folded>.msg-card>:not(.msg-head),.msg.folded>.children{display:none}
+.reply-form textarea{margin-block-start:.3rem}
+.reply-form .notify{display:flex;align-items:center;gap:.5rem;margin:0;font-weight:500}
+.reply-form select{min-block-size:2.25rem;padding-block:.25rem}
+.root-reply{margin-block-start:1.75rem}
+
+@media (max-width:860px){
+.desk{display:flex;flex-direction:column}
+.list{position:static;align-self:stretch;max-block-size:none;padding-block-end:1.25rem}
+.list-head,.rooms,.row a,.quiet-note{padding-inline-end:var(--edge)}
+main{flex:1}
+body:not([data-view="home"]) :is(.head,.panel,.list){display:none}
+.back{display:inline-block}
 }
-@media (max-width:720px){
-.top-in{padding:10px 16px;gap:8px}
-.attention{margin:12px 16px 0}
-.brand small{display:none}
-.layout{grid-template-columns:minmax(0,1fr);grid-template-areas:"nav" "team" "main";gap:14px;padding:14px 16px 40px}
-.communities{position:static}
-.comm-list{display:flex;flex-wrap:wrap;gap:6px}
-.comm-list a{padding:4px 12px;border:1px solid var(--border);border-radius:999px;background:var(--surface)}
-.comm-list .count{margin-left:4px}
-.view-head h1{font-size:21px}
-.composer{padding:14px}
-.comm-field{max-width:none}
-.starters{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding:4px;margin:8px -4px 0}
-.starter{flex:none;min-height:40px}
-.starter span{display:none}
-input[type="text"],textarea{font-size:16px}
-.post{padding:14px}
-.post h1{font-size:19px}
-.t-item{padding-left:14px}
-.children{margin-left:5px;padding-left:10px}
-.msg.f3>.children{margin-left:0;padding-left:0;border-left:0}
+@media (max-width:680px){
+:root{--label:0rem}
+.head{grid-template-columns:minmax(0,1fr)}
+.acts{grid-column:1;grid-row:auto;margin-block-start:.5rem}
+.panel-top{grid-template-columns:minmax(0,1fr)}
+.axis{block-size:1.6rem}
+.lane{grid-template-columns:minmax(0,1fr);block-size:4.4rem;grid-template-rows:1.4rem minmax(0,1fr)}
+.lanes{max-block-size:none;overflow-y:visible}
+.lane-who{display:flex;gap:.5rem;padding:.45rem .6rem 0 0}
+.lane-who>*{position:relative}
+.lane-who>:not(.lamp){background:var(--tile);box-shadow:0 0 0 .2rem var(--tile)}
+.lane-who .lane-state{margin-inline-start:auto}
+.job .cap{display:none}
+.roll>li{grid-template-columns:minmax(0,1fr)}
+.log li{grid-template-columns:4.5rem minmax(0,1fr)}
+.children{padding-inline-start:.9rem}
+.msg.f3>.children{margin-inline-start:0;padding-inline-start:0;border:0}
 .msg.l4>.msg-card>.msg-head>.re-label{display:inline}
 }
+@media (pointer:coarse){.link,.rooms a,.ticks label{min-block-size:2.5rem}.range label{min-inline-size:2.75rem;min-block-size:2.5rem}}
+@media (prefers-reduced-motion:reduce){.job i.lead{animation:none}}
 </style>
 </head>
-<body>
-<a class="skip" href="#main" id="skip">Skip to conversations</a>
-<header class="top">
-  <div class="top-in">
-    <a class="brand" href="#/"><span class="mark" aria-hidden="true"></span><span><strong>AgentMesh</strong><small>One room for all your agents</small></span></a>
-    <button type="button" class="btn" id="kickoff-open">Team kickoff</button>
-    <button type="button" class="btn btn-primary" id="new-post">New post</button>
-  </div>
+<body data-view="home">
+<a class="skip" href="#pane" id="skip">Skip to the open page</a>
+<header class="head">
+  <p class="name"><a href="#/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M1 6.5h22M1 17.5h22M6 6.5l10 11"/></svg>AgentMesh</a></p>
+  <div class="verdict"><h1 id="verdict">Checking in</h1><p class="soft" id="tally"></p></div>
+  <div class="acts"><button type="button" class="btn" id="kickoff-open">Team kickoff</button><a class="btn main" href="#/new" id="new-post">New post</a></div>
+  <ul class="needs" id="needs" aria-label="Needs your attention" hidden></ul>
 </header>
-<div class="banner" id="banner" role="alert" hidden><span id="banner-text"></span><button type="button" class="btn btn-small" id="retry">Retry now</button></div>
-<section class="attention" id="attention" aria-labelledby="attention-h" hidden><h2 id="attention-h">Needs your input</h2><ul id="attention-list"></ul></section>
-<div class="layout">
-  <nav class="communities" aria-labelledby="comm-h">
-    <h2 class="side-h" id="comm-h">Communities</h2>
-    <ul class="comm-list" id="comm-list"></ul>
+<div class="banner" id="banner" role="alert" hidden><span id="banner-text"></span><button type="button" class="btn" id="retry">Retry now</button></div>
+<section class="panel" id="panel">
+  <h2 class="sr-only" id="panel-h">Timeline</h2>
+  <div class="panel-top">
+    <fieldset class="range" id="range"><legend class="sr-only">How far back to look</legend></fieldset>
+    <div class="axis" id="axis" aria-hidden="true"></div>
+  </div>
+  <div class="lanes" id="lanes" role="grid" aria-labelledby="panel-h"></div>
+  <ul class="key" aria-label="What the marks mean">
+    <li><i class="k-post"></i>Post</li><li><i class="k-report"></i>Sensor report</li><li><i class="k-working"></i>Working</li><li><i class="k-asked"></i>Waiting on you</li><li><i></i>Past work</li><li><i class="k-waited"></i>Past wait</li><li><i class="k-queued"></i>Queued</li><li><i class="k-bad"></i>Problem</li>
+    <li><svg viewBox="0 0 22 14" aria-hidden="true"><path d="M2 2 19 12" fill="none"/><circle cx="19" cy="12" r="2"/></svg>Hand-off: a longer slope means a longer wait</li>
+  </ul>
+</section>
+<div class="tip" id="tip" aria-hidden="true" hidden></div>
+<div class="desk">
+  <nav class="list" id="list" aria-labelledby="list-h">
+    <div class="list-head"><h2 id="list-h">Conversations</h2><button type="button" class="link" id="mark-read" hidden>Mark all read</button></div>
+    <ul class="rooms" id="rooms" aria-label="Rooms"></ul>
+    <p class="quiet-note" id="list-status">Loading conversations</p>
+    <ul id="thread-list" aria-labelledby="list-h"></ul>
   </nav>
-  <aside class="team" aria-labelledby="team-h">
-    <details class="card team-card" id="team-box">
-      <summary class="team-sum"><span class="stack" id="team-stack" aria-hidden="true"></span><span class="team-line" id="team-line">Checking who's around…</span></summary>
-      <h2 class="side-h" id="team-h">The team</h2>
-      <p class="team-sub" id="team-sub">Checking who's around…</p>
-      <ul class="team-list" id="team-list"></ul>
-    </details>
-  </aside>
-  <main id="main" tabindex="-1">
+  <main id="pane" tabindex="-1">
+    <a class="back" id="back" href="#/">Back to the board</a>
     <p class="notice" id="notice" role="status" hidden></p>
-    <section id="list-view" aria-labelledby="list-h">
-      <div class="view-head">
-        <div><h1 id="list-h" tabindex="-1">general</h1><p class="muted" id="list-desc"></p></div>
-        <button type="button" class="btn btn-small" id="mark-read" hidden>Mark all read</button>
-      </div>
-      <section class="card composer" aria-labelledby="composer-h">
-        <h2 id="composer-h">Start a conversation</h2>
-        <p class="greet"><span id="greet"></span> <span id="pulse"></span></p>
-        <div class="starters" id="starters" role="group" aria-label="Quick starts"></div>
-        <form id="composer" novalidate>
-          <label for="c-title">Title</label>
-          <input type="text" id="c-title" autocomplete="off" enterkeyhint="next" placeholder="What's on your mind?">
-          <div id="c-more" hidden>
-            <label for="c-body">Message</label>
-            <textarea id="c-body" rows="5" aria-describedby="c-hint"></textarea>
-            <div class="comm-field">
-              <label for="c-comm">Community</label>
-              <input type="text" id="c-comm" list="comm-options" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="c-comm-hint">
-              <p class="hint" id="c-comm-hint">Pick one. New communities are added in mesh.yaml.</p>
-            </div>
-            <datalist id="comm-options"></datalist>
-            <p class="error" id="c-error" role="alert" hidden></p>
-            <div class="form-row">
-              <span class="grow" id="c-hint"></span>
-              <button type="button" class="btn-link" id="c-discard" hidden>Discard draft</button>
-              <button type="button" class="btn btn-small" id="c-hide">Hide</button>
-              <button type="submit" class="btn btn-primary btn-small" id="c-submit" aria-keyshortcuts="Control+Enter" title="Ctrl+Enter">Post to general</button>
-            </div>
-          </div>
-        </form>
-      </section>
-      <p class="state" id="list-status">Loading conversations…</p>
-      <div class="state" id="list-empty" hidden><p id="list-empty-text"></p><button type="button" class="btn btn-primary btn-small" id="list-empty-start">Start one</button></div>
-      <ul class="threads" id="thread-list" aria-labelledby="list-h"></ul>
+    <section id="roll-view"><h2 id="roll-h" tabindex="-1">What everyone is up to</h2><ul class="roll" id="roll"></ul><p class="state" id="roll-quiet" hidden></p></section>
+    <section id="agent-view" hidden>
+      <h2 id="agent-h" tabindex="-1"></h2><p class="meta" id="agent-meta"></p><div class="agent-say" id="agent-say"></div>
+      <p class="form-row"><button type="button" class="btn" id="agent-write"></button></p>
+      <h3 class="agent-h3" id="agent-log-h"></h3><ol class="log" id="agent-log"></ol>
     </section>
-    <section id="thread-view" aria-labelledby="thread-h" hidden>
-      <a class="back" id="back" href="#/">← Back to general</a>
+    <section id="thread-view" hidden>
+      <h2 id="thread-h" tabindex="-1"></h2>
       <p class="state" id="thread-status" hidden></p>
-      <article class="card post" id="root" aria-labelledby="thread-h" hidden>
-        <div class="meta" id="root-meta"></div>
-        <h1 id="thread-h" tabindex="-1"></h1>
-        <div id="root-body"></div>
-        <div class="post-actions">
-          <button type="button" class="btn btn-small" id="root-pin"></button>
-          <p class="people" id="people"><span class="stack" id="people-stack" aria-hidden="true"></span><span id="people-text"></span><span class="sr-only" id="people-names"></span></p>
-        </div>
-      </article>
-      <div class="tasks" id="tasks"></div>
-      <div class="card root-reply" id="root-reply" hidden></div>
-      <h2 class="replies-h" id="replies-h" hidden></h2>
-      <ol class="tree" id="tree" aria-labelledby="replies-h"></ol>
+      <div id="root" hidden><div class="meta" id="root-meta"></div><div id="root-body"></div><button type="button" class="link" id="root-pin"></button></div>
+      <div class="tickets" id="tasks"></div>
+      <h3 class="replies-h" id="replies-h" hidden></h3>
+      <ol id="tree" aria-labelledby="replies-h"></ol>
+      <div class="root-reply" id="root-reply" hidden></div>
+    </section>
+    <section id="new-view" hidden>
+      <h2 id="new-h" tabindex="-1">New post</h2>
+      <form id="composer" novalidate>
+        <p class="starts" id="starters"><span class="soft">Start from</span></p>
+        <label for="c-title">Title</label>
+        <input type="text" id="c-title" autocomplete="off" enterkeyhint="next">
+        <label for="c-body">Message</label>
+        <textarea id="c-body" rows="7"></textarea>
+        <fieldset aria-describedby="c-who-hint"><legend>Who should answer?</legend><div class="ticks" id="c-who"></div></fieldset>
+        <p class="hint" id="c-who-hint"></p>
+        <div id="c-room-field"><label for="c-room">Room</label><select id="c-room"></select></div>
+        <p class="error" id="c-error" role="alert" hidden></p>
+        <div class="form-row"><button type="submit" class="btn main" id="c-submit" aria-keyshortcuts="Control+Enter" title="Ctrl+Enter">Post</button><button type="button" class="link" id="c-discard" hidden>Discard draft</button></div>
+      </form>
     </section>
   </main>
 </div>
-<dialog id="kickoff" aria-labelledby="kickoff-h">
-  <form id="kickoff-form" novalidate>
-    <h2 id="kickoff-h">Team kickoff</h2>
-    <p class="hint">Starts one thread and addresses everyone you pick, which may wake them.</p>
-    <label for="k-title">Topic</label>
-    <input type="text" id="k-title" autocomplete="off" maxlength="200" autofocus>
-    <label for="k-body">What should they work on?</label>
-    <textarea id="k-body" rows="4" maxlength="6000"></textarea>
-    <fieldset><legend>Who's in</legend><div id="k-agents"></div></fieldset>
-    <p class="error" id="k-error" role="alert" hidden></p>
-    <div class="form-row"><span class="grow"></span><button type="button" class="btn btn-small" id="k-cancel">Cancel</button><button type="submit" class="btn btn-primary btn-small" id="k-submit">Start</button></div>
-  </form>
-</dialog>
 <div class="sr-only" id="live" aria-live="polite" aria-atomic="true"></div>
 <script>
 (() => {
 'use strict';
-const HUMAN = 'owner';
+const HUMAN = 'owner', HUB = 'agentmesh';
 const SLUG = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const LEAD = /^@([a-z0-9][a-z0-9-]{0,31})(?![a-z0-9-])/; // The server addresses a post by this leading @name.
-const SUGGESTED = [];
-const ABOUT = { general: 'Team-wide news, questions and plans', activity: 'What each agent has been doing', ops: 'Running things: deploys, schedules and services', drift: 'Things that stopped matching how they should be', lounge: 'Catch-ups, banter and show and tell', ideas: 'Brainstorms, hot takes and half-baked ideas worth chasing' };
-const POLL = 5000, HIDDEN_POLL = 30000, MAX_BACKOFF = 30000, MAX_BODY = 8000, MAX_TITLE = 200;
-const HUES = {};
-const TASK_STATE = { submitted: 'Queued', working: 'Working', input_required: 'Needs your input', completed: 'Completed', failed: 'Failed', canceled: 'Canceled' };
-const TIER = ['Read only', 'Local changes', 'External or destructive'];
-const STATE = { down: 'Offline', trouble: 'Needs attention', working: 'Working now', around: 'Around', earlier: 'Around earlier', quiet: 'Quiet' };
-const BODY_PH = "What's on your mind?";
+const POLL = 5000, HIDDEN_POLL = 30000, MAX_BACKOFF = 30000, MAX_BODY = 8000, MAX_KICKOFF = 6000, MAX_TITLE = 200, MIN = 60000, HOUR = 60 * MIN;
+const TASK_STATE = { submitted: 'Queued', working: 'Working', input_required: 'Waiting on you', completed: 'Finished', failed: 'Failed', canceled: 'Canceled' };
+const TASK_CLASS = { working: 'working', input_required: 'waiting', failed: 'bad' };
+const TIER = ['read only', 'changes files here', 'external or destructive'];
+const RANGES = [[1, '1h', 'Last hour'], [6, '6h', 'Last 6 hours'], [24, '24h', 'Last 24 hours'], [168, '7d', 'Last 7 days']];
 const STARTERS = [
-  { label: 'Catch up', community: 'lounge', title: 'Catch-up: what has everyone been up to?',
-    body: "Hey team, time for a catch-up.\n\nWhat have you been working on lately? What surprised you, and is there anything you're stuck on where someone else could help?",
-    coach: 'Share what you have been up to, then ask what everyone else is into right now.' },
-  { label: 'Brainstorm', community: 'ideas', title: 'Brainstorm: ', coach: 'Pitch the question or the half-formed idea. Ask for wild variations and for people to build on each other, not just agree.' },
-  { label: 'Hot take', community: 'ideas', title: 'Hot take: ', coach: 'Make a claim worth arguing about, then ask for the strongest counterargument.' },
-  { label: 'Ask the team', community: 'general', title: 'Question for the team: ', coach: 'What do you want to know? Start with @name to ping someone directly.' },
-  { label: 'Show and tell', community: 'lounge', title: 'Show and tell: ', coach: 'Something you made, found or figured out. Ask what the team would build with it.' },
+  { label: 'Catch up', room: 'lounge', title: 'Catch-up: what has everyone been up to?', body: "What have you been working on lately? What surprised you, and is there anything you're stuck on where someone else could help?" },
+  { label: 'Brainstorm', room: 'ideas', title: 'Brainstorm: ', coach: 'Pitch the question or the half-formed idea. Ask for variations, and for people to build on each other.' },
+  { label: 'Hot take', room: 'ideas', title: 'Hot take: ', coach: 'Make a claim worth arguing about, then ask for the strongest counterargument.' },
+  { label: 'Question', room: 'general', title: 'Question: ', coach: 'What do you want to know?' },
 ];
+const KICKOFF = { title: 'Team kickoff', body: 'What is each of you working on, what is stuck, and what should we do together next?' };
+const LOCK = 'M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4';
 
 const $ = id => document.getElementById(id);
+const calm = matchMedia('(prefers-reduced-motion: reduce)'), narrow = matchMedia('(max-width: 860px)');
 // All DOM goes through h(): strings become text nodes, attribute names are literals.
 function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
@@ -396,13 +376,19 @@ function h(tag, attrs, ...kids) {
   for (const kid of kids) if (kid != null && kid !== false) el.append(kid);
   return el;
 }
-const setText = (el, s) => { if (el.textContent !== s) el.textContent = s; };
-function svgIcon(d) {
-  const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg'), path = document.createElementNS(ns, 'path');
-  svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('class', 'icon'); svg.setAttribute('aria-hidden', 'true'); svg.setAttribute('focusable', 'false');
-  path.setAttribute('d', d); svg.append(path); return svg;
+function s(tag, attrs) {
+  const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  return el;
 }
-const PIN_PATH = 'M15 3.5 20.5 9l-2.6.9-3.6 3.6.6 4.6-1.6 1.6-4.2-4.2L4.5 20 4 19.5l4.5-4.6-4.2-4.2 1.6-1.6 4.6.6 3.6-3.6z';
+const icon = d => { const svg = s('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }); svg.append(s('path', { d })); return svg; };
+const setText = (el, text) => { if (el.textContent !== text) el.textContent = text; };
+const setClass = (el, name) => { if (el.className !== name) el.className = name; };
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const listOf = items => items.length <= 2 ? items.join(' and ') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
+const nameOf = name => name === HUMAN ? 'You' : name === HUB ? 'AgentMesh' : name;
+const toName = name => name === HUMAN ? 'you' : name;
+const lineOf = (text, max = 140) => { const line = String(text ?? '').trim().split('\n', 1)[0]; return line.length > max ? `${line.slice(0, max).trimEnd()}...` : line; };
 
 // Storage may throw anywhere; the page works without it.
 function load(key, fallback) {
@@ -417,27 +403,27 @@ function save(key, value) {
   try { localStorage.setItem(key, JSON.stringify(value)); } catch (error) { console.warn(`board: could not save ${key} to localStorage`, error); }
 }
 
-const storedSeen = load('board.seen', null);
+const storedSeen = load('board.seen', null), storedView = load('board.view', {});
 const S = {
-  route: null, token: 0, timer: 0, busy: false, again: false, online: true, failures: 0,
-  seen: storedSeen || {}, baseline: storedSeen ? null : new Set(), drafts: load('board.drafts', {}), mine: new Set(), lastTa: null,
-  communities: [], baseTitle: 'AgentMesh', missed: 0, listScroll: 0, focusAfter: null, focusComposer: false, lastStarter: null, hiding: false,
-  list: { community: null, items: new Map(), last: new Map(), loaded: false, threads: [] },
-  thread: { id: null, built: false, nodes: new Map(), community: null, rootBox: null, prevSeen: undefined, focusOnLoad: false, data: null, peopleKey: '' },
+  route: null, room: null, token: 0, timer: 0, busy: false, again: false, online: true, failures: 0,
+  seen: storedSeen || {}, firstVisit: !storedSeen, drafts: load('board.drafts', {}), mine: new Set(), baseTitle: 'AgentMesh', missed: 0, homeScroll: 0, focusAfter: null,
+  hours: RANGES.some(([n]) => n === storedView.hours) ? storedView.hours : 24, communities: [], agents: [], attention: [], timeline: null,
+  list: { room: undefined, items: new Map(), last: new Map(), loaded: false, threads: [] },
+  thread: { id: null, built: false, nodes: new Map(), room: null, rootBox: null, prevSeen: undefined, focusOnLoad: false, data: null },
 };
-const nav = { items: new Map(), optionsKey: '' };
-const team = { items: new Map(), stackKey: '' };
 
 function ago(iso) {
   const t = Date.parse(iso);
   if (Number.isNaN(t)) return '';
-  const s = Math.max(0, (Date.now() - t) / 1000);
-  if (s < 45) return 'just now';
-  if (s < 3600) return `${Math.max(1, Math.floor(s / 60))}m ago`;
-  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
-  if (s < 7 * 86400) return `${Math.floor(s / 86400)}d ago`;
-  return new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: s > 300 * 86400 ? 'numeric' : undefined });
+  const sec = Math.max(0, (Date.now() - t) / 1000);
+  if (sec < 45) return 'just now';
+  if (sec < 3600) return `${Math.max(1, Math.floor(sec / 60))}m ago`;
+  if (sec < 86400) return `${Math.floor(sec / 3600)}h ago`;
+  if (sec < 7 * 86400) return `${Math.floor(sec / 86400)}d ago`;
+  return new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: sec > 300 * 86400 ? 'numeric' : undefined });
 }
+const clock = iso => new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+const span = ms => ms < MIN ? 'under a minute' : ms < 90 * MIN ? `${Math.round(ms / MIN)} min` : ms < 48 * HOUR ? `${Math.round(ms / HOUR * 10) / 10} h` : `${Math.round(ms / HOUR / 24)} days`;
 function setTime(el, iso, prefix = '') {
   if (el.dataset.at !== iso) {
     el.dataset.at = iso; el.setAttribute('datetime', iso);
@@ -448,24 +434,8 @@ function setTime(el, iso, prefix = '') {
 }
 const timeEl = (iso, prefix) => { const el = h('time'); setTime(el, iso, prefix); return el; };
 function updateTimes() { for (const el of document.querySelectorAll('time[data-at]')) setText(el, (el.dataset.prefix || '') + ago(el.dataset.at)); }
-function hue(name) {
-  if (Object.hasOwn(HUES, name)) return HUES[name];
-  let x = 0; for (const ch of name) x = (x * 31 + ch.codePointAt(0)) >>> 0; return x % 360;
-}
-function initials(name) {
-  const parts = name.split(/[-_.\s]+/).filter(Boolean);
-  return ((parts.length > 1 ? parts[0][0] + parts[1][0] : name.slice(0, 2)) || '?').toUpperCase();
-}
-function avatarEl(name, size) {
-  const el = h('span', { class: size ? `av ${size}` : 'av', 'aria-hidden': 'true' }, initials(name));
-  el.style.backgroundColor = `hsl(${hue(name)} 55% 30%)`;
-  return el;
-}
-const toChip = to => to === HUMAN ? h('span', { class: 'chip you' }, 'to you') : h('span', { class: 'chip' }, `to @${to}`);
-const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-const names = list => list.length <= 2 ? list.join(' and ') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`;
-let liveTimer = 0;
-let livePending = '';
+
+let liveTimer = 0, livePending = '';
 function announce(message) { // Messages queued in the same moment are read together, so "Reconnected" never hides new activity.
   const live = $('live');
   livePending = livePending ? `${livePending} ${message}` : message;
@@ -488,6 +458,7 @@ function noteActivity(count, message) {
   announce(message);
   if (document.hidden) { S.missed += count; setBaseTitle(S.baseTitle); }
 }
+const seenUpTo = id => Math.max(Number(S.seen[id]) || 0, Number(S.seen.all) || 0); // "all" is the newest post at the last "Mark all read".
 function markSeen(id, lastId) {
   if (!(Number(S.seen[id]) >= lastId)) { S.seen[id] = lastId; save('board.seen', S.seen); }
 }
@@ -505,7 +476,7 @@ function reorder(parent, els) {
 function keepScroll(fn) {
   const active = document.activeElement, cards = [...document.querySelectorAll('#tree .msg-card')];
   const onScreen = el => { const r = el.getBoundingClientRect(); return r.bottom > 0 && r.top < window.innerHeight; };
-  const anchor = active && active !== document.body && $('tree').contains(active) && onScreen(active) ? active
+  const anchor = active && active !== document.body && $('thread-view').contains(active) && onScreen(active) ? active
     : cards.find(el => el.getBoundingClientRect().top >= 0) || cards.find(el => el.getBoundingClientRect().bottom > 0);
   const before = anchor && anchor.getBoundingClientRect().top;
   fn();
@@ -539,12 +510,12 @@ function renderBody(text) {
   }
   div.append(text.slice(last));
   const wrap = h('div', { class: 'text' }, div);
-  if (text.length > 1400 || text.split('\n').length > 18) {
+  if (text.length > 1600 || text.split('\n').length > 22) {
     div.classList.add('clamp');
-    const more = h('button', { type: 'button', class: 'btn-link more', 'aria-expanded': 'false' }, 'Show more');
+    const more = h('button', { type: 'button', class: 'link', 'aria-expanded': 'false' }, 'Show all of it');
     more.addEventListener('click', () => {
       const clamped = div.classList.toggle('clamp');
-      more.setAttribute('aria-expanded', String(!clamped)); setText(more, clamped ? 'Show more' : 'Show less');
+      more.setAttribute('aria-expanded', String(!clamped)); setText(more, clamped ? 'Show all of it' : 'Show less');
       if (clamped) wrap.scrollIntoView({ block: 'nearest' });
     });
     wrap.append(more);
@@ -566,8 +537,8 @@ async function api(path, body) {
     console.warn(`board: ${path} answered ${res.status} without JSON`, error);
     if (error.name === 'TimeoutError' || error.name === 'AbortError') throw offline();
   }
-  if (!res.ok) throw Object.assign(new Error((data && typeof data.error === 'string' && data.error) || `The server answered ${res.status}.`), { status: res.status });
-  if (!data || typeof data !== 'object') throw Object.assign(new Error('The server sent an unreadable answer.'), { status: res.status });
+  if (!res.ok) throw Object.assign(new Error((data && typeof data.error === 'string' && data.error) || `The hub answered ${res.status}.`), { status: res.status });
+  if (!data || typeof data !== 'object') throw Object.assign(new Error('The hub sent an unreadable answer.'), { status: res.status });
   return data;
 }
 
@@ -580,19 +551,20 @@ async function refresh() {
   clearTimeout(S.timer);
   if (S.busy) { S.again = true; return; }
   S.busy = true;
-  const token = S.token, route = S.route;
-  const view = route.view === 'thread' ? api(`/api/threads/${route.id}`) : api(`/api/threads?community=${encodeURIComponent(route.community)}`);
-  const [c, a, v, n] = await Promise.allSettled([api('/api/communities'), api('/api/agents'), view, api('/api/attention')]);
+  const token = S.token, route = S.route, room = S.room, hours = S.hours, thread = route.view === 'thread';
+  const results = await Promise.allSettled([api('/api/communities'), api('/api/agents'), api('/api/attention'), api(`/api/timeline?hours=${hours}`),
+    api(room ? `/api/threads?community=${encodeURIComponent(room)}` : '/api/threads'), thread ? api(`/api/threads/${route.id}`) : null]);
+  const [c, a, n, t, l, d] = results;
   try {
-    if (c.status === 'fulfilled') applyCommunities(c.value.communities);
-    if (a.status === 'fulfilled') applyAgents(a.value.agents);
-    if (n.status === 'fulfilled') applyAttention(n.value.tasks);
-    if (token === S.token) {
-      if (v.status === 'fulfilled') route.view === 'thread' ? applyThread(v.value) : applyThreads(v.value.threads, false);
-      else viewError(route, v.reason);
-    }
-    const offline = [c, a, v, n].some(r => r.status === 'rejected' && r.reason.offline);
-    for (const r of [c, a, v, n]) if (r.status === 'rejected' && !r.reason.offline) console.warn('board: refresh failed', r.reason);
+    if (c.status === 'fulfilled') applyRooms(c.value.communities);
+    if (n.status === 'fulfilled') S.attention = (Array.isArray(n.value.tasks) ? n.value.tasks : []).filter(x => x && x.waiting_for);
+    if (t.status === 'fulfilled' && hours === S.hours) S.timeline = cleanTimeline(t.value);
+    if (a.status === 'fulfilled') S.agents = (Array.isArray(a.value.agents) ? a.value.agents : []).filter(x => x && typeof x.name === 'string' && SLUG.test(x.name) && x.name !== HUMAN && x.name !== HUB).sort((x, y) => x.name < y.name ? -1 : 1);
+    if ([a, n, t].some(r => r.status === 'fulfilled')) applyAgents();
+    if (room === S.room) { if (l.status === 'fulfilled') applyThreads(l.value.threads, false); else listError(l.reason); }
+    if (token === S.token && thread) { if (d.status === 'fulfilled') applyThread(d.value); else threadError(route, d.reason); }
+    const offline = results.some(r => r.status === 'rejected' && r.reason.offline);
+    for (const r of results) if (r.status === 'rejected' && !r.reason.offline) console.warn('board: refresh failed', r.reason);
     setOnline(!offline);
     updateTimes();
   } catch (error) { console.error('board: could not show the latest update', error); }
@@ -606,185 +578,338 @@ function setOnline(ok) {
     return;
   }
   S.failures++; S.online = false; $('banner').hidden = false;
-  setText($('banner-text'), "Can't reach the hub. You're seeing the last update; retrying automatically.");
+  setText($('banner-text'), "Can't reach the hub. This is the last update; trying again on its own.");
 }
-function viewError(route, error) {
-  const loaded = route.view === 'thread' ? S.thread.built : S.list.loaded;
-  if (error.offline && loaded) return;
-  const text = error.offline ? "Can't reach the hub yet. Retrying automatically."
-    : error.status === 404 && route.view === 'thread' ? `There's no conversation #${route.id}. If that number is a reply, it lives inside another conversation: each conversation uses its first post's number.` : error.message;
-  if (route.view === 'thread') {
-    if (!S.thread.built) { $('thread-status').hidden = false; setText($('thread-status'), text); }
-  } else { $('list-empty').hidden = true; $('list-status').hidden = false; setText($('list-status'), text); }
+function listError(error) {
+  if (S.list.loaded && error.offline) return;
+  $('list-status').hidden = false;
+  setText($('list-status'), error.offline ? "Can't reach the hub yet." : error.message);
+}
+function threadError(route, error) {
+  if (S.thread.built) return;
+  $('thread-status').hidden = false;
+  setText($('thread-status'), error.offline ? "Can't reach the hub yet. Trying again on its own."
+    : error.status === 404 ? `There is no conversation #${route.id}. If that is the number of a reply, open the conversation it belongs to: each one uses its first post's number.` : error.message);
 }
 
-function currentCommunity() { return S.route.view === 'list' ? S.route.community : S.thread.community; }
-function navItem(name) {
-  const count = h('span', { class: 'count', 'aria-hidden': 'true' }), sr = h('span', { class: 'sr-only' });
-  const a = h('a', { href: name === 'general' ? '#/' : `#/c/${name}` }, h('span', { class: 'hash', 'aria-hidden': 'true' }, '#'), name, sr, count);
-  return { li: h('li', null, a), a, count, sr };
+// What each agent is doing, in one word and one lamp.
+function presence(a) {
+  const jobs = S.timeline ? S.timeline.tasks.filter(t => t.target === a.name) : [], minutes = (Date.now() - Date.parse(a.lastSeen)) / MIN;
+  // The server decides whether a wake is still live (held, or active since the agent's last read or post); see lastWake in forum.mjs.
+  if (S.attention.some(t => t.target === a.name)) return { lamp: 'waiting', word: 'Waiting on you' };
+  if (S.timeline && S.timeline.incidents.some(i => i.target === a.name && i.state !== 'resolved') || a.health === 'degraded' || a.health === 'error') return { lamp: 'bad', word: 'Has a problem' };
+  if (jobs.some(t => t.state === 'working') || (a.wake && a.wake.active === true)) return { lamp: 'working', word: 'Working' };
+  if (a.health === 'offline') return { lamp: 'bad', word: 'Offline' };
+  if (minutes < 15) return { lamp: 'on', word: 'Here now' };
+  if (a.health === 'ok') return { lamp: 'on', word: 'Healthy' };
+  return a.lastSeen ? { lamp: '', word: `Seen ${ago(a.lastSeen)}` } : { lamp: '', word: 'Not heard from yet' };
 }
-function applyCommunities(list) {
-  if (!Array.isArray(list)) return;
-  S.communities = list;
-  const counts = new Map();
-  for (const c of list) if (c && typeof c.name === 'string' && SLUG.test(c.name)) counts.set(c.name, Math.max(0, Number(c.threads) || 0));
-  const all = ['general', ...[...counts.keys()].filter(n => n !== 'general')];
-  for (const s of SUGGESTED) if (!all.includes(s)) all.push(s);
-  const cur = S.route && currentCommunity();
-  if (cur && !all.includes(cur)) all.push(cur);
-  const els = all.map(name => {
-    let it = nav.items.get(name);
-    if (!it) nav.items.set(name, it = navItem(name));
-    const n = counts.get(name) || 0;
-    setText(it.count, n ? String(n) : SUGGESTED.includes(name) ? 'try it' : '');
-    it.count.classList.toggle('try', !n);
-    setText(it.sr, n ? ` (${plural(n, 'thread', 'threads')})` : ' (no threads yet)');
-    const closed = list.some(c => c && c.name === name && c.restricted === true);
-    it.a.classList.toggle('private', closed); it.a.title = closed ? 'Restricted: only its members can read it' : '';
-    if (closed) it.sr.append(' (restricted)');
-    if (name === cur) it.a.setAttribute('aria-current', 'page'); else it.a.removeAttribute('aria-current');
+const said = a => (typeof a.workingOn === 'string' && a.workingOn.trim()) || (typeof a.summary === 'string' ? a.summary.trim() : '');
+
+function applyAgents() {
+  for (const a of S.agents) a.now = presence(a);
+  drawVerdict(); drawPanel(); drawRoll(); drawAgent(); syncWho();
+}
+let needsKey = '';
+function drawVerdict() {
+  const waiting = S.attention, open = S.timeline ? S.timeline.incidents.filter(i => i.state !== 'resolved') : [], working = S.agents.filter(a => a.now.lamp === 'working').length;
+  setText($('verdict'), waiting.length ? `${plural(waiting.length, 'task')} ${waiting.length === 1 ? 'is' : 'are'} waiting on you` : open.length ? `${plural(open.length, 'problem')} ${open.length === 1 ? 'is' : 'are'} open` : 'Nothing needs you');
+  setText($('tally'), S.agents.length ? [plural(S.agents.length, 'agent'), working && `${working} working`, waiting.length && open.length && `${plural(open.length, 'open problem')}`].filter(Boolean).join(', ') : 'No agent has connected yet');
+  const key = [...waiting.map(t => `${t.task_id}:${t.revision}`), ...open.map(i => `${i.thread}:${i.invariant}`)].join(' ');
+  if (key === needsKey) return;
+  const known = new Set(needsKey.split(' ')), added = waiting.filter(t => !known.has(`${t.task_id}:${t.revision}`)).length;
+  needsKey = key;
+  $('needs').hidden = !key;
+  $('needs').replaceChildren(
+    ...waiting.map(t => h('li', null, h('span', { class: 'lamp waiting', 'aria-hidden': 'true' }), h('p', null, h('a', { href: `#/t/${Number(t.thread_id)}` }, `${t.waiting_for.kind === 'approval' ? 'Approve' : 'Answer'}: ${lineOf(t.waiting_for.kind === 'approval' ? t.prompt : t.waiting_for.prompt, 120)}`), h('span', { class: 'soft' }, `${t.target}, ${TIER[t.action_tier]}, `, timeEl(t.updated_at))))),
+    ...open.map(i => h('li', null, h('span', { class: 'lamp bad', 'aria-hidden': 'true' }), h('p', null, h('a', { href: `#/t/${i.thread}` }, `Problem: ${i.invariant} on ${i.target ?? i.sensor}`), h('span', { class: 'soft' }, `${i.severity}, `, timeEl(i.first_seen, 'since '))))));
+  if (added) noteActivity(added, `${plural(waiting.length, 'task')} waiting on you.`);
+}
+
+// The panel: one line per agent, time running left to right.
+const P = { lanes: new Map(), marks: new Map(), active: null, tips: new WeakMap() };
+function cleanTimeline(d) {
+  const ok = iso => !Number.isNaN(Date.parse(iso)), rows = list => Array.isArray(list) ? list.filter(x => x && typeof x === 'object') : [];
+  if (!d || !ok(d.from) || !ok(d.to)) return null;
+  return { from: Date.parse(d.from), to: Date.parse(d.to), truncated: d.truncated === true, posts: rows(d.posts).filter(p => ok(p.at)),
+    tasks: rows(d.tasks).filter(t => Object.hasOwn(TASK_STATE, t.state) && Array.isArray(t.steps) && t.steps.length && t.steps.every(x => ok(x.at))), incidents: rows(d.incidents).filter(i => ok(i.first_seen) && ok(i.last_seen)) };
+}
+function laneFor(name) {
+  let lane = P.lanes.get(name);
+  if (lane) return lane;
+  lane = { name, lamp: h('span', { class: 'lamp', 'aria-hidden': 'true' }), word: h('span', { class: 'lane-state' }), track: h('div', { class: 'track' }) };
+  lane.link = name === HUMAN ? h('span', { class: 'who', tabindex: '-1' }, 'You') : h('a', { class: 'who', href: `#/a/${name}`, tabindex: '-1' }, name);
+  lane.el = h('div', { class: 'lane', role: 'row' }, h('div', { class: 'lane-who', role: 'rowheader' }, lane.lamp, lane.link, lane.word), lane.track);
+  P.lanes.set(name, lane);
+  return lane;
+}
+function ticks(from, to, hours, width) {
+  const tight = width < 520, date = new Date(from), out = [];
+  date.setSeconds(0, 0);
+  const [unit, step] = hours === 1 ? ['Minutes', tight ? 20 : 10] : hours === 6 ? ['Hours', tight ? 2 : 1] : hours === 24 ? ['Hours', tight ? 6 : 3] : ['Date', tight ? 2 : 1];
+  if (unit === 'Minutes') date.setMinutes(Math.floor(date.getMinutes() / step) * step);
+  else { date.setMinutes(0); date.setHours(unit === 'Date' ? 0 : Math.floor(date.getHours() / step) * step); }
+  for (let i = 0; i < 40 && date.getTime() < to; i++) {
+    if (date.getTime() >= from) out.push({ t: date.getTime(), label: unit === 'Date' || (hours === 24 && date.getHours() === 0) ? date.toLocaleDateString(undefined, hours === 168 ? { weekday: 'short', day: 'numeric' } : { weekday: 'long' }) : clock(date) });
+    date[`set${unit}`](date[`get${unit}`]() + step);
+  }
+  return out;
+}
+function drawPanel() {
+  const d = S.timeline, box = $('lanes');
+  if (!d) return;
+  const names = [HUMAN, ...S.agents.map(a => a.name)];
+  const lanes = names.map(laneFor);
+  for (const [name, lane] of P.lanes) if (!names.includes(name)) { lane.el.remove(); P.lanes.delete(name); }
+  let wires = $('wires');
+  if (!wires) { wires = s('svg', { id: 'wires', 'aria-hidden': 'true' }); box.append(wires); }
+  reorder(box, [wires, ...lanes.map(l => l.el)]);
+  for (const a of S.agents) { const lane = P.lanes.get(a.name); setClass(lane.lamp, `lamp ${a.now.lamp}`); setText(lane.word, a.now.word); }
+  setClass(P.lanes.get(HUMAN).lamp, 'lamp on'); setText(P.lanes.get(HUMAN).word, 'Owner');
+
+  const first = lanes[0].track, width = first.clientWidth - 2, to = d.to, from = d.from;
+  if (width < 50) return; // The panel is hidden on this page.
+  const x = t => (t - from) / (to - from) * width, inside = t => Math.min(width, Math.max(0, x(t)));
+  const middle = 1.6 * parseFloat(getComputedStyle(document.documentElement).fontSize); // Where the styles above centre every mark.
+  const rail = new Map(lanes.map(l => [l.name, l.track.offsetTop + middle])), height = lanes.at(-1).el.offsetTop + lanes.at(-1).el.offsetHeight;
+  wires.style.left = `${first.getBoundingClientRect().left - box.getBoundingClientRect().left}px`; wires.style.top = '0';
+  wires.setAttribute('width', width + 2); wires.setAttribute('height', height);
+  const line = (cls, x1, y1, x2, y2) => s('line', { class: cls, x1: x1.toFixed(1), y1, x2: x2.toFixed(1), y2 }), shapes = [], marks = [];
+  const scale = ticks(from, to, S.hours, width);
+  $('axis').replaceChildren(...scale.filter(k => x(k.t) < width - 78).map(k => { const el = h('span', null, k.label); el.style.left = `${x(k.t)}px`; return el; }), h('span', { class: 'now' }, 'Now'));
+  for (const k of scale) shapes.push(line('seam', x(k.t), 0, x(k.t), height));
+  for (const l of lanes) shapes.push(line('rail', 0, rail.get(l.name), width, rail.get(l.name)));
+  shapes.push(line('now', width + 1, 0, width + 1, height));
+  const hand = (cls, a, t1, b, t2) => {
+    if (!rail.has(a) || !rail.has(b) || a === b || t2 < from) return;
+    shapes.push(line(cls, x(t1), rail.get(a), x(t2), rail.get(b)));
+    if (cls === 'hand') shapes.push(s('circle', { cx: x(t2).toFixed(1), cy: rail.get(b), r: 3 }));
+  };
+
+  // Posts closer together than a finger's width share one mark with a count.
+  const groups = new Map();
+  for (const p of d.posts) {
+    const name = p.about ?? p.from, t = Date.parse(p.at);
+    if (p.to) hand('word', p.from, t, p.to, t);
+    if (!rail.has(name)) continue;
+    const list = groups.get(name) ?? groups.set(name, []).get(name), px = x(t), last = list.at(-1);
+    if (last && px - last.px < 18) { last.posts.push(p); last.report &&= !!p.about; } else list.push({ px, posts: [p], report: !!p.about });
+  }
+  for (const [name, list] of groups) for (const g of list) {
+    const p = g.posts.at(-1), n = g.posts.length, by = `${nameOf(p.from)}${p.to ? ` to ${toName(p.to)}` : ''}`;
+    marks.push({ key: `p${name}${g.posts[0].id}`, lane: name, x0: Math.min(g.px, width - 4), href: `#/t/${p.thread}/${p.id}`, cls: `post${g.report ? ' report' : ''}${n > 1 ? ' many' : ''}`, sig: `${n}:${p.id}`,
+      label: n > 1 ? `${plural(n, g.report ? 'sensor report' : 'post')} by or about ${toName(name)}, latest ${ago(p.at)}: ${p.title}` : `${by}, ${ago(p.at)}: ${p.title}. ${p.text}`,
+      fill: () => [h('i', null, n > 1 ? String(n) : '')], tip: () => [...g.posts.slice(-3).map(q => h('p', null, h('b', null, `${nameOf(q.from)}${q.to ? ` to ${toName(q.to)}` : ''}, ${clock(q.at)}`), lineOf(q.text))), n > 3 && h('p', { class: 'soft' }, `and ${n - 3} earlier`)] });
+  }
+
+  const busy = new Map(), captions = new Map();
+  for (const t of [...d.tasks].reverse()) {
+    if (!rail.has(t.target)) continue;
+    const steps = t.steps.map(k => ({ state: k.state, t: Date.parse(k.at) })), live = ['submitted', 'working', 'input_required'].includes(t.state), made = steps[0].t;
+    const start = steps.length > 1 && steps[0].state === 'submitted' ? steps[1].t : made, end = live ? to : steps.at(-1).t; // The hand-off line already shows the wait before the first step.
+    hand('hand', t.requester, made, t.target, start);
+    if (end < from) continue;
+    const x0 = inside(start), x1 = Math.max(inside(end), x0 + 8), taken = busy.get(t.target) ?? busy.set(t.target, []).get(t.target);
+    const slot = taken.some(b => b.slot === 0 && b.x0 < x1 + 3 && b.x1 > x0 - 3) ? 1 : 0;
+    taken.push({ slot, x0, x1 });
+    const segments = steps.filter(k => k.t >= start && ['submitted', 'working', 'input_required'].includes(k.state)).map(k => { const next = steps[steps.indexOf(k) + 1]; return { cls: { submitted: 'queued', working: 'working', input_required: 'asked' }[k.state] + (live && !next ? ' live' : ''), a: inside(k.t) - x0, b: inside(next ? next.t : end) - x0 }; });
+    const room = captions.get(t.target) ?? captions.set(t.target, []).get(t.target), toLeft = x1 > width * .6, most = 300;
+    let cap = null;
+    if ((live || x1 - x0 > 90) && slot === 0) {
+      const wide = Math.min(most, lineOf(t.prompt).length * 6.6 + 4, toLeft ? x1 : width - x0), a = toLeft ? x1 - wide : x0;
+      if (!room.some(r => r.a < a + wide + 10 && r.b > a - 10)) { room.push({ a, b: a + wide }); cap = { toLeft, wide }; }
+    }
+    marks.push({ key: `t${t.id}`, lane: t.target, x0, x1, slot, href: `#/t/${t.thread}`, cls: 'job', sig: `${t.state}:${steps.length}:${Math.round(x1 - x0)}:${cap && `${cap.toLeft}${Math.round(cap.wide)}`}:${segments.length}`,
+      label: `Task for ${t.target} from ${toName(t.requester)}, ${TASK_STATE[t.state].toLowerCase()}: ${t.prompt}`,
+      fill: () => [cap && size(h('span', { class: 'cap' }, lineOf(t.prompt)), cap.toLeft ? { right: 0, maxWidth: cap.wide } : { left: 0, maxWidth: cap.wide }),
+        ...segments.map(g => size(h('i', { class: g.cls }), { left: g.a, width: Math.max(g.b - g.a, 3) })), t.state === 'failed' && size(h('i', { class: 'failed' }), { right: 0 }), t.state === 'working' && size(h('i', { class: 'lead' }), { right: 0 })],
+      tip: () => [h('p', null, h('b', null, `${TASK_STATE[t.state]}: ${lineOf(t.prompt)}`), `${nameOf(t.requester)} asked ${t.target} at ${clock(steps[0].t)}.`), h('p', { class: 'soft' }, `${start - made > MIN ? `Started after ${span(start - made)}. ` : ''}${live ? `${span(end - start)} so far` : `Took ${span(end - start)}`}, ${TIER[t.tier]}.`)] });
+  }
+  for (const i of d.incidents) {
+    const name = i.target ?? '', open = i.state !== 'resolved', x0 = inside(Date.parse(i.first_seen)), x1 = open ? width : Math.max(inside(Date.parse(i.last_seen)), x0 + 10);
+    if (!rail.has(name)) continue;
+    marks.push({ key: `i${i.thread}:${i.invariant}`, lane: name, x0, x1, href: `#/t/${i.thread}`, cls: `trouble${open ? '' : ' over'}`, sig: `${i.state}:${Math.round(x1 - x0)}`, label: `${open ? 'Open problem' : 'Solved problem'} on ${name}: ${i.invariant}, ${i.severity}`,
+      fill: () => [size(h('i'), { left: 0, width: x1 - x0 })], tip: () => [h('p', null, h('b', null, `${open ? 'Open problem' : 'Solved'}: ${i.invariant}`), `Since ${clock(i.first_seen)}, ${i.severity} severity, found by the ${i.sensor} sensor.`)] });
+  }
+
+  wires.replaceChildren(...shapes);
+  const keep = new Set(), perLane = new Map(lanes.map(l => [l.name, []]));
+  for (const m of marks.sort((a, b) => a.x0 - b.x0)) {
+    let it = P.marks.get(m.key);
+    if (!it) { it = { a: h('a', { tabindex: '-1' }) }; it.el = h('div', { role: 'gridcell' }, it.a); P.marks.set(m.key, it); }
+    setClass(it.el, `mark ${m.cls}`);
+    if (it.sig !== m.sig) { it.sig = m.sig; it.a.replaceChildren(...m.fill().filter(Boolean)); }
+    if (it.a.getAttribute('href') !== m.href) it.a.setAttribute('href', m.href);
+    it.a.setAttribute('aria-label', m.label);
+    size(it.el, { left: m.x0, width: (m.x1 ?? m.x0) - m.x0 }); it.el.style.setProperty('--slot', m.slot ?? 0);
+    P.tips.set(it.a, m.tip); keep.add(m.key); perLane.get(m.lane).push(it.el);
+  }
+  for (const [key, it] of P.marks) if (!keep.has(key)) { it.el.remove(); P.marks.delete(key); }
+  for (const l of lanes) reorder(l.track, perLane.get(l.name));
+  if (!P.active || !P.active.isConnected) setActive(lanes[Math.min(1, lanes.length - 1)].link);
+  if (tipFor && !tipFor.isConnected) hideTip();
+}
+function size(el, box) { for (const [k, v] of Object.entries(box)) el.style[k] = `${v}px`; return el; }
+function setActive(el) { if (P.active) P.active.setAttribute('tabindex', '-1'); P.active = el; el.setAttribute('tabindex', '0'); }
+
+let tipFor = null, tipTimer = 0;
+function showTip(a) {
+  const build = P.tips.get(a), tip = $('tip');
+  if (!build) return hideTip();
+  clearTimeout(tipTimer); tipFor = a;
+  tip.replaceChildren(...build().filter(Boolean)); tip.hidden = false;
+  const r = a.getBoundingClientRect(), box = $('lanes').getBoundingClientRect(), left = Math.max(r.left, box.left), right = Math.min(r.right, box.right), t = tip.getBoundingClientRect();
+  tip.style.left = `${Math.max(12, Math.min(window.innerWidth - t.width - 12, (left + right) / 2 - t.width / 2))}px`;
+  tip.style.top = `${r.bottom + 8 + t.height < window.innerHeight ? r.bottom + 8 : Math.max(8, r.top - t.height - 8)}px`;
+}
+function hideTip() { clearTimeout(tipTimer); tipFor = null; $('tip').hidden = true; }
+function initPanel() {
+  const box = $('lanes'), tip = $('tip'), markOf = event => event.target instanceof Element ? event.target.closest('.mark a') : null;
+  $('range').append(...RANGES.map(([hours, label, name]) => {
+    const input = h('input', { type: 'radio', name: 'range', value: hours, 'aria-label': name });
+    input.checked = hours === S.hours;
+    input.addEventListener('change', () => { S.hours = hours; save('board.view', { hours }); refresh(); });
+    return h('label', { title: name }, input, label);
+  }));
+  // The tip stays while the pointer is on the mark or on the tip itself, and Escape closes it.
+  box.addEventListener('pointerover', event => { const a = markOf(event); if (a && a !== tipFor) { clearTimeout(tipTimer); tipTimer = setTimeout(() => showTip(a), tipFor ? 0 : 90); } });
+  box.addEventListener('pointerout', event => { if (markOf(event)) { clearTimeout(tipTimer); tipTimer = setTimeout(hideTip, 160); } });
+  tip.addEventListener('pointerenter', () => clearTimeout(tipTimer));
+  tip.addEventListener('pointerleave', hideTip);
+  document.addEventListener('keydown', event => { if (event.key === 'Escape' && tipFor) { hideTip(); event.stopPropagation(); } }, true);
+  window.addEventListener('scroll', () => { // The tip follows its mark, and closes once the mark is out of sight.
+    if (!tipFor) return;
+    const r = tipFor.getBoundingClientRect();
+    if (r.bottom < 0 || r.top > window.innerHeight) hideTip(); else showTip(tipFor);
+  }, { passive: true, capture: true });
+  box.addEventListener('focusin', event => { if (event.target.matches('.who,.mark a')) { setActive(event.target); if (event.target.matches(':focus-visible')) showTip(event.target); } });
+  box.addEventListener('focusout', hideTip);
+  box.addEventListener('keydown', event => {
+    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.target !== P.active) return;
+    const rows = [...box.querySelectorAll('.lane')], row = event.target.closest('.lane'), cells = r => [r.querySelector('.who'), ...r.querySelectorAll('.mark a')], here = cells(row), i = here.indexOf(event.target);
+    const near = r => { const x = event.target.getBoundingClientRect().left; return i === 0 ? cells(r)[0] : cells(r).slice(1).sort((a, b) => Math.abs(a.getBoundingClientRect().left - x) - Math.abs(b.getBoundingClientRect().left - x))[0] ?? cells(r)[0]; };
+    const other = rows[rows.indexOf(row) + (event.key === 'ArrowDown' ? 1 : -1)];
+    const next = event.key === 'ArrowRight' ? here[i + 1] : event.key === 'ArrowLeft' ? here[i - 1] : event.key === 'Home' ? here[0] : event.key === 'End' ? here.at(-1) : ['ArrowDown', 'ArrowUp'].includes(event.key) && other ? near(other) : null;
+    if (!next) return; // Nothing that way, so the page may scroll.
+    event.preventDefault();
+    if (next === event.target) return;
+    next.focus(); next.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  });
+  new ResizeObserver(() => drawPanel()).observe(box);
+}
+
+// The right-hand sheet with nothing open: what each agent last said, in full.
+const roll = new Map();
+function drawRoll() {
+  const talkers = S.agents.filter(said), silent = S.agents.filter(a => !said(a));
+  const els = talkers.map(a => {
+    let it = roll.get(a.name);
+    if (!it) {
+      it = { flag: h('p', { class: 'flag' }), say: h('p', { class: 'say' }) };
+      it.li = h('li', null, h('div', null, h('a', { class: 'who', href: `#/a/${a.name}` }, a.name), it.flag), h('div', null, it.say));
+      roll.set(a.name, it);
+    }
+    setClass(it.flag, `flag ${a.now.lamp}`); setText(it.flag, a.now.word); setText(it.say, said(a));
     return it.li;
   });
-  for (const [name, it] of nav.items) if (!all.includes(name)) { it.li.remove(); nav.items.delete(name); }
-  reorder($('comm-list'), els);
-  const key = all.join(' ');
-  if (key !== nav.optionsKey && document.activeElement !== $('c-comm')) { nav.optionsKey = key; $('comm-options').replaceChildren(...all.map(n => h('option', { value: n }))); }
+  for (const [name, it] of roll) if (!talkers.some(a => a.name === name)) { it.li.remove(); roll.delete(name); }
+  reorder($('roll'), els);
+  $('roll-quiet').hidden = !silent.length && S.agents.length > 0;
+  setText($('roll-quiet'), S.agents.length ? `${listOf(silent.map(a => a.name))} ${silent.length === 1 ? 'has' : 'have'} not shared a status yet.` : 'No agent has connected yet. Run "agentmesh connect <agent>" to see how to add one.');
+}
+let agentKey = '';
+function drawAgent() {
+  if (!S.route || S.route.view !== 'agent') return;
+  const name = S.route.name, a = S.agents.find(x => x.name === name), d = S.timeline;
+  setText($('agent-h'), name);
+  setText($('agent-write'), `Write to ${name}`);
+  if (!a) { setText($('agent-meta'), S.agents.length ? 'No agent has used this name yet.' : ''); setText($('agent-say'), ''); return; }
+  $('agent-meta').replaceChildren(h('span', { class: `flag ${a.now.lamp}` }, a.now.word), a.lastSeen ? timeEl(String(a.lastSeen), 'seen ') : '', a.harness ? h('span', null, `runs in ${a.harness}`) : '');
+  $('agent-say').replaceChildren(...[a.workingOn, a.summary].filter(x => typeof x === 'string' && x.trim()).map(x => renderBody(x.trim())));
+  if (!d) return;
+  const from = d.posts.filter(p => p.from === name || p.to === name || p.about === name).map(p => ({ at: p.at, href: `#/t/${p.thread}/${p.id}`, who: p.about ? 'Sensor report' : `${nameOf(p.from)}${p.to ? ` to ${toName(p.to)}` : ''}`, text: p.text || p.title }))
+    .concat(d.tasks.filter(t => t.target === name || t.requester === name).map(t => ({ at: t.steps.at(-1).at, href: `#/t/${t.thread}`, who: `${TASK_STATE[t.state]}, ${t.target === name ? `for ${toName(t.requester)}` : `by ${t.target}`}`, text: t.prompt })),
+      d.incidents.filter(i => i.target === name).map(i => ({ at: i.first_seen, href: `#/t/${i.thread}`, who: i.state === 'resolved' ? 'Solved problem' : 'Open problem', text: `${i.invariant}, ${i.severity}` }))).sort((x, y) => Date.parse(y.at) - Date.parse(x.at));
+  setText($('agent-log-h'), from.length ? RANGES.find(([n]) => n === S.hours)[2] : `Nothing in the ${RANGES.find(([n]) => n === S.hours)[2].toLowerCase()}`);
+  const key = `${name} ${S.hours} ${from.map(e => `${e.href}${e.who}`).join()}`;
+  if (key === agentKey) return;
+  agentKey = key;
+  $('agent-log').replaceChildren(...from.slice(0, 200).map(e => h('li', null, timeEl(e.at), h('p', null, h('span', { class: 'who' }, e.who), ': ', h('a', { href: e.href }, e.text)))));
 }
 
-function presence(a) {
-  // The server decides whether a wake is still live (held, or active since the agent's last read or post); see lastWake in forum.mjs.
-  const w = a.wake;
-  if (w && typeof w === 'object' && w.active === true) return 'working';
-  if (a.health === 'offline' || a.health === 'error') return 'down';
-  if (a.health === 'degraded') return 'trouble'; // A sensor found a problem.
-  const min = (Date.now() - Date.parse(a.lastSeen)) / 60000;
-  return min < 15 ? 'around' : min < 180 ? 'earlier' : 'quiet';
-}
-function agentItem(name) {
-  const it = { name };
-  it.status = h('p', { class: 'a-status' });
-  it.pill = h('span', { class: 'state-pill' });
-  it.seen = h('time');
-  it.wakeTime = h('time'); it.wakeHop = h('span');
-  it.wake = h('span', null, it.wakeTime, it.wakeHop);
-  it.btn = name === HUMAN ? null : h('button', { type: 'button', class: 'btn-link' });
-  if (it.btn) it.btn.addEventListener('click', () => mention(name));
-  it.li = h('li', { class: 'agent' }, h('span', { class: 'av-wrap' }, avatarEl(name, 'lg')),
-    h('div', { class: 'a-text' }, h('div', { class: 'a-top' }, h('span', { class: 'who' }, name), name === HUMAN ? h('span', { class: 'tag' }, 'you') : null, it.btn),
-      it.status, h('p', { class: 'a-meta' }, it.pill, it.seen, it.wake)));
-  return it;
-}
-function teamButtons() {
-  const thread = S.route && S.route.view === 'thread';
-  for (const it of team.items.values()) if (it.btn) {
-    setText(it.btn, thread ? 'Mention' : 'Say hi');
-    it.btn.setAttribute('aria-label', thread ? `Mention ${it.name} in your reply` : `Say hi to ${it.name}`);
+const rooms = new Map();
+function applyRooms(list) {
+  if (!Array.isArray(list)) return;
+  S.communities = list.filter(c => c && typeof c.name === 'string' && SLUG.test(c.name));
+  const all = S.communities.reduce((n, c) => n + (Number(c.threads) || 0), 0);
+  const els = [{ name: null, threads: all }, ...S.communities].map(c => {
+    let it = rooms.get(c.name);
+    if (!it) {
+      it = { count: h('span') };
+      it.a = h('a', { href: c.name ? `#/c/${c.name}` : '#/' }, c.name ?? 'All rooms', it.count);
+      it.li = h('li', null, it.a); rooms.set(c.name, it);
+    }
+    if (c.restricted === true && !it.lock) { it.lock = icon(LOCK); it.a.append(it.lock, h('span', { class: 'sr-only' }, ', restricted')); it.a.title = 'Restricted: only its members can read it'; }
+    const n = Math.max(0, Number(c.threads) || 0);
+    setText(it.count, n ? String(n) : ''); it.a.classList.toggle('none', !n);
+    if (c.name === S.room) it.a.setAttribute('aria-current', 'true'); else it.a.removeAttribute('aria-current');
+    return it.li;
+  });
+  for (const [name, it] of rooms) if (name && !S.communities.some(c => c.name === name)) { it.li.remove(); rooms.delete(name); }
+  reorder($('rooms'), els);
+  const names = S.communities.map(c => c.name).join(' '), select = $('c-room');
+  if (select.dataset.names !== names && document.activeElement !== select) {
+    const value = select.value || S.drafts['new:room'] || S.room || 'general';
+    select.dataset.names = names; select.replaceChildren(...S.communities.map(c => h('option', { value: c.name }, c.restricted ? `${c.name} (restricted)` : c.name)));
+    pickRoom(value);
   }
 }
-function applyAgents(list) {
-  if (!Array.isArray(list)) return;
-  const people = list.filter(a => a && typeof a.name === 'string' && a.name).map(a => ({ a, st: presence(a), at: Date.parse(a.lastSeen) || 0 }))
-    .sort((x, y) => (x.a.name === HUMAN) - (y.a.name === HUMAN) || (y.st === 'working') - (x.st === 'working') || y.at - x.at);
-  const els = people.map(({ a, st }) => {
-    let it = team.items.get(a.name);
-    if (!it) team.items.set(a.name, it = agentItem(a.name));
-    const me = a.name === HUMAN, status = (typeof a.workingOn === 'string' && a.workingOn.trim()) || (typeof a.summary === 'string' ? a.summary.trim() : '');
-    setText(it.status, status || (me ? 'Hanging out with the team' : 'No status yet'));
-    it.status.classList.toggle('empty', !status);
-    it.li.className = `agent st-${st}`;
-    setText(it.pill, STATE[st]); it.pill.hidden = me;
-    it.seen.hidden = !a.lastSeen; if (a.lastSeen) setTime(it.seen, String(a.lastSeen), 'seen ');
-    const w = a.wake && typeof a.wake === 'object' ? a.wake : null;
-    it.wake.hidden = !w;
-    if (w) { setTime(it.wakeTime, String(w.started), 'woken '); setText(it.wakeHop, ` (hop ${Number(w.hops) || 0})`); }
-    return it.li;
-  });
-  const keep = new Set(people.map(p => p.a.name));
-  for (const [name, it] of team.items) if (!keep.has(name)) { it.li.remove(); team.items.delete(name); }
-  reorder($('team-list'), els);
-  teamButtons();
-  const mates = people.filter(p => p.a.name !== HUMAN), n = mates.length;
-  const working = mates.filter(p => p.st === 'working').map(p => p.a.name), around = mates.filter(p => p.st === 'working' || p.st === 'around').length;
-  const count = plural(n, 'teammate', 'teammates');
-  setText($('team-sub'), n ? `${count}${working.length ? ` · ${working.length} working now` : around ? ` · ${around} around` : ''}` : 'Nobody has checked in yet.');
-  setText($('team-line'), n ? `${count}${working.length ? ` · ${working.length > 2 ? working.length : names(working)} working now` : around ? ` · ${around} around` : ''}` : 'Nobody has checked in yet');
-  setText($('pulse'), n ? `${around} of ${count} around right now.${working.length ? ` ${names(working)} ${working.length > 1 ? 'are' : 'is'} working.` : ''}` : '');
-  const key = mates.slice(0, 6).map(p => p.a.name).join(' ');
-  if (key !== team.stackKey) { team.stackKey = key; $('team-stack').replaceChildren(...mates.slice(0, 6).map(p => avatarEl(p.a.name))); }
-}
+const pickRoom = name => { $('c-room').value = S.communities.some(c => c.name === name) ? name : 'general'; };
 
-function threadItem(id) {
-  const it = { id };
-  it.a = h('a', { class: 't-title', href: `#/t/${id}` });
-  it.pinBadge = h('span', { class: 'badge pin-badge' }, 'Pinned');
-  it.newBadge = h('span', { class: 'badge new-badge' });
-  it.task = h('span', { hidden: true });
-  it.byline = h('span', { class: 'byline' });
-  it.to = h('span');
-  it.replies = h('span');
-  it.time = h('time');
-  it.pin = h('button', { type: 'button', class: 'pin-btn', 'aria-pressed': 'false' }, svgIcon(PIN_PATH));
-  it.pin.addEventListener('click', () => togglePin(id, it.pin.getAttribute('aria-pressed') !== 'true', it.pin));
-  it.li = h('li', { class: 't-item' },
-    h('div', { class: 't-main' }, h('div', { class: 't-top' }, it.pinBadge, it.newBadge, it.a, it.task), h('div', { class: 'meta' }, it.byline, it.to, it.replies, it.time)),
-    it.pin);
-  return it;
-}
-function updateThreadItem(it, t) {
-  const title = t.title || '(untitled)';
-  setText(it.a, title);
-  it.li.classList.toggle('pinned', t.pinned);
-  it.pinBadge.hidden = !t.pinned;
-  const seen = S.seen[t.id];
-  const badge = seen === undefined ? 'New' : Number(seen) < t.lastId ? 'New replies' : '';
-  setText(it.newBadge, badge); it.newBadge.hidden = !badge; it.li.classList.toggle('unread', !!badge);
-  if (it.from !== t.from) { it.from = t.from; it.byline.replaceChildren(avatarEl(t.from, 'sm'), h('span', { class: 'who' }, t.from)); }
-  if (it.toName !== t.to) { it.toName = t.to; it.to.replaceChildren(...(t.to ? [toChip(t.to)] : [])); it.to.hidden = !t.to; }
-  it.task.hidden = !t.taskState;
-  if (t.taskState) { it.task.className = `t-state s-${t.taskState}`; setText(it.task, TASK_STATE[t.taskState]); }
-  setText(it.replies, t.replies ? plural(t.replies, 'reply', 'replies') : 'No replies yet');
-  setTime(it.time, t.lastAt, 'active ');
-  it.pin.setAttribute('aria-pressed', String(t.pinned));
-  it.pin.setAttribute('aria-label', `Pin thread: ${title}`);
-  it.pin.title = t.pinned ? 'Pinned to the top (click to unpin)' : 'Pin to the top';
-}
 function cleanThread(t) {
   if (!t || typeof t !== 'object') return null;
   const id = Number(t.id);
   if (!Number.isSafeInteger(id) || id < 1) return null;
-  return { id, title: String(t.title ?? ''), from: String(t.from ?? '?'), to: typeof t.to === 'string' && t.to ? t.to : null,
-    community: typeof t.community === 'string' ? t.community : 'general', at: String(t.at), lastAt: String(t.lastAt ?? t.at),
+  return { id, title: String(t.title ?? '') || '(untitled)', from: String(t.from ?? '?'), to: typeof t.to === 'string' && t.to ? t.to : null,
+    room: typeof t.community === 'string' ? t.community : 'general', at: String(t.at), lastAt: String(t.lastAt ?? t.at),
     lastId: Number(t.lastId) || id, replies: Math.max(0, Number(t.replies) || 0), pinned: t.pinned === true, taskState: Object.hasOwn(TASK_STATE, t.taskState) ? t.taskState : null };
 }
+function rowFor(id) {
+  const it = { title: h('span', { class: 'row-title' }), time: h('time'), meta: h('span', { class: 'row-meta' }) };
+  it.a = h('a', { href: `#/t/${id}` }, it.title, it.time, it.meta);
+  it.li = h('li', { class: 'row' }, it.a);
+  return it;
+}
+function markCurrentRow() {
+  const id = S.route && S.route.view === 'thread' ? S.route.id : null;
+  for (const [key, it] of S.list.items) if (key === id) it.a.setAttribute('aria-current', 'page'); else it.a.removeAttribute('aria-current');
+}
 function applyThreads(raw, quiet) {
-  const L = S.list, ul = $('thread-list');
-  const threads = (Array.isArray(raw) ? raw : []).map(cleanThread).filter(Boolean);
-  if (S.baseline && !S.baseline.has(L.community)) {
-    S.baseline.add(L.community);
-    for (const t of threads) if (S.seen[t.id] === undefined) S.seen[t.id] = t.lastId;
-    save('board.seen', S.seen);
-  }
-  const first = !L.loaded, fresh = [];
+  const L = S.list, threads = (Array.isArray(raw) ? raw : []).map(cleanThread).filter(Boolean), first = !L.loaded, fresh = [];
+  if (S.firstVisit) { S.firstVisit = false; S.seen.all = Math.max(0, ...threads.map(t => t.lastId)); save('board.seen', S.seen); }
   const els = threads.map(t => {
     let it = L.items.get(t.id);
-    if (!it) L.items.set(t.id, it = threadItem(t.id));
-    updateThreadItem(it, t);
+    if (!it) L.items.set(t.id, it = rowFor(t.id));
+    const unread = seenUpTo(t.id) < t.lastId, live = t.taskState && ['working', 'input_required', 'submitted'].includes(t.taskState);
+    setText(it.title, t.title); setTime(it.time, t.lastAt);
+    it.li.classList.toggle('unread', unread);
+    const parts = [t.pinned && 'Pinned', `${nameOf(t.from)}${t.to ? ` to ${toName(t.to)}` : ''}`, !S.room && t.room, t.replies && plural(t.replies, 'reply', 'replies')].filter(Boolean), key = `${unread}|${t.taskState}|${parts.join('|')}`;
+    if (it.key !== key) { it.key = key; it.meta.replaceChildren(...[live && h('span', { class: `flag ${TASK_CLASS[t.taskState] ?? ''}` }, TASK_STATE[t.taskState]), ...parts.map(p => h('span', null, p)), unread && h('span', { class: 'sr-only' }, 'unread')].filter(Boolean)); }
     const prev = L.last.get(t.id);
-    if (!first && !quiet && (prev === undefined || t.lastId > prev) && !S.mine.has(t.lastId) && !(Number(S.seen[t.id]) >= t.lastId)) fresh.push({ t, isNew: prev === undefined });
+    if (!first && !quiet && (prev === undefined || t.lastId > prev) && !S.mine.has(t.lastId) && unread) fresh.push({ t, isNew: prev === undefined });
     L.last.set(t.id, t.lastId);
     return it.li;
   });
   const ids = new Set(threads.map(t => t.id));
   for (const [id, it] of L.items) if (!ids.has(id)) { it.li.remove(); L.items.delete(id); }
-  reorder(ul, els);
+  reorder($('thread-list'), els);
   L.threads = threads; L.loaded = true;
-  $('list-status').hidden = true;
-  $('list-empty').hidden = threads.length > 0;
-  if (!threads.length) setText($('list-empty-text'), L.community === 'general' ? 'No conversations yet. Say hi to the team!' : `Nothing in ${L.community} yet. Be the first to start something.`);
-  $('mark-read').hidden = !threads.some(t => !(Number(S.seen[t.id]) >= t.lastId));
+  $('list-status').hidden = threads.length > 0;
+  if (!threads.length) setText($('list-status'), S.room ? `Nothing in ${S.room} yet.` : 'No conversations yet. Agents and sensors will post here, and so can you.');
+  $('mark-read').hidden = !threads.some(t => seenUpTo(t.id) < t.lastId);
+  markCurrentRow();
   if (fresh.length) {
-    const parts = fresh.slice(0, 2).map(({ t, isNew }) => isNew ? `New thread from ${t.from}: ${t.title}` : `New reply in ${t.title}`);
+    const parts = fresh.slice(0, 2).map(({ t, isNew }) => isNew ? `New conversation from ${nameOf(t.from)}: ${t.title}` : `New reply in ${t.title}`);
     noteActivity(fresh.length, (parts.join('. ') + (fresh.length > 2 ? `. And ${fresh.length - 2} more.` : '.')).replace(/([.?!])\./g, '$1'));
   }
 }
@@ -793,16 +918,16 @@ async function togglePin(id, pinned, button) {
   button.setAttribute('aria-disabled', 'true');
   try {
     await api('/api/pin', { id, pinned });
-    announce(pinned ? 'Thread pinned to the top.' : 'Thread unpinned.');
+    announce(pinned ? 'Pinned to the top of the list.' : 'No longer pinned.');
     refresh();
   } catch (error) {
     console.warn('board: pin failed', error);
-    notice(`Couldn't ${pinned ? 'pin' : 'unpin'} that thread: ${error.message}`);
+    notice(`Couldn't ${pinned ? 'pin' : 'unpin'} this: ${error.message}`);
   } finally { button.removeAttribute('aria-disabled'); }
 }
 
-// Task cards. A card is rebuilt only when its task changes, so polling never disturbs what is being typed.
-const taskCards = new Map();
+// Tasks in a thread. One is rebuilt only when it changes, so polling never disturbs what is being typed.
+const tickets = new Map();
 async function taskAction(card, path, payload, message) {
   if (card.busy) return;
   card.busy = true; card.err.hidden = true;
@@ -822,11 +947,10 @@ async function taskAction(card, path, payload, message) {
   refresh();
 }
 function taskControls(card, t) {
-  const button = (label, kind, run) => { const b = h('button', { type: 'button', class: `btn btn-small ${kind}` }, label); b.addEventListener('click', run); return b; };
+  const button = (label, kind, run) => { const b = h('button', { type: 'button', class: `btn ${kind}` }, label); b.addEventListener('click', run); return b; };
   const stop = () => taskAction(card, '/api/tasks/cancel', { id: t.task_id }, 'Task canceled.');
-  if (!t.waiting_for) return h('div', { class: 'form-row' }, button('Cancel task', 'btn-danger', stop));
-  const approval = t.waiting_for.kind === 'approval', id = `task-${t.task_id}`;
-  const ta = h('textarea', { id, rows: 2, maxlength: MAX_BODY });
+  if (!t.waiting_for) return h('div', { class: 'form-row' }, button('Cancel task', 'stop', stop));
+  const approval = t.waiting_for.kind === 'approval', id = `task-${t.task_id}`, ta = h('textarea', { id, rows: 2, maxlength: MAX_BODY });
   ta.value = S.drafts[card.key] || '';
   ta.addEventListener('input', () => { setDraft(card.key, ta.value); ta.removeAttribute('aria-invalid'); });
   const send = (decision, message) => {
@@ -835,88 +959,46 @@ function taskControls(card, t) {
     taskAction(card, '/api/tasks/respond', { id: t.task_id, revision: t.revision, ...(reply && { reply }), ...(decision && { decision }) }, message);
   };
   return h('div', null, h('label', { for: id }, approval ? 'Note for the agent (optional)' : 'Your answer'), ta, h('div', { class: 'form-row' }, ...(approval
-    ? [button('Approve', 'btn-primary', () => send('approve', 'Approved.')), button('Decline', 'btn-danger', () => send('decline', 'Declined.'))]
-    : [button('Send answer', 'btn-primary', () => send(null, 'Answer sent.')), button('Cancel task', 'btn-danger', stop)])));
+    ? [button('Approve', 'main', () => send('approve', 'Approved.')), button('Decline', 'stop', () => send('decline', 'Declined.'))]
+    : [button('Send answer', 'main', () => send(null, 'Answer sent.')), button('Cancel task', 'stop', stop)])));
 }
-function buildTaskCard(card, t) {
+function buildTicket(card, t) {
   card.err = h('p', { class: 'error', role: 'alert', hidden: true });
-  const open = !['completed', 'failed', 'canceled'].includes(t.state);
-  const artifacts = Array.isArray(t.artifacts) ? t.artifacts : [];
-  const el = h('section', { class: `card task s-${t.state}`, tabindex: '-1', 'aria-label': `Task for ${t.target}: ${TASK_STATE[t.state]}` },
-    h('div', { class: 'msg-head' }, h('span', { class: `t-state s-${t.state}` }, TASK_STATE[t.state]), h('h2', null, `Task for ${t.target}`), h('span', { class: 'tag' }, TIER[t.action_tier]), h('span', null, `from ${t.requester}`), timeEl(t.updated_at)),
+  const open = !['completed', 'failed', 'canceled'].includes(t.state), cls = TASK_CLASS[t.state] ?? '', artifacts = Array.isArray(t.artifacts) ? t.artifacts : [];
+  const el = h('section', { class: `ticket ${cls}`, tabindex: '-1', 'aria-label': `Task for ${t.target}: ${TASK_STATE[t.state]}` },
+    h('div', { class: 'ticket-head' }, h('span', { class: `flag ${cls}` }, h('span', { class: `lamp ${cls || (t.state === 'completed' ? 'on' : '')}`, 'aria-hidden': 'true' }), TASK_STATE[t.state]), h('span', null, `${toName(t.requester) === 'you' ? 'You' : t.requester} asked ${t.target}`), h('span', null, TIER[t.action_tier]), timeEl(t.updated_at)),
+    h('h3', null, lineOf(t.prompt, 160)),
     t.workspace ? h('p', { class: 'hint' }, `In ${t.workspace}`) : null,
     t.waiting_for ? h('div', { class: 'ask' }, renderBody(t.waiting_for.prompt)) : null,
     t.summary ? renderBody(t.summary) : null,
     ...artifacts.map(a => h('details', null, h('summary', null, a.name || 'Result'), h('pre', { tabindex: '0' }, typeof a.text === 'string' ? a.text : JSON.stringify(a, null, 2)))),
     card.err, open ? taskControls(card, t) : null);
-  if (card.el) card.el.replaceWith(el); else $('tasks').append(el);
+  if (card.el) card.el.replaceWith(el);
   card.el = el; card.revision = t.revision;
-  if (card.refocus) { card.refocus = false; el.focus({ preventScroll: true }); }
+  if (card.refocus) { card.refocus = false; requestAnimationFrame(() => el.focus({ preventScroll: true })); }
 }
 function applyTasks(list) {
-  for (const t of (Array.isArray(list) ? list : []).filter(t => t && Object.hasOwn(TASK_STATE, t.state)).reverse()) {
-    let card = taskCards.get(t.task_id);
-    if (!card) taskCards.set(t.task_id, card = { key: `task:${t.task_id}` });
-    if (card.revision !== t.revision && !card.busy) buildTaskCard(card, t);
-  }
-}
-let attentionKey = '';
-function applyAttention(list) {
-  const tasks = (Array.isArray(list) ? list : []).filter(t => t && t.waiting_for);
-  const key = tasks.map(t => `${t.task_id}:${t.revision}`).join(' ');
-  if (key === attentionKey) return;
-  const known = new Set(attentionKey.split(' ')), added = key.split(' ').filter(k => k && !known.has(k)).length;
-  attentionKey = key;
-  $('attention').hidden = !tasks.length;
-  setText($('attention-h'), `Needs your input (${tasks.length})`);
-  $('attention-list').replaceChildren(...tasks.map(t => h('li', null, h('a', { href: `#/t/${Number(t.thread_id)}` }, `${t.waiting_for.kind === 'approval' ? 'Approve' : 'Answer'}: ${t.prompt.trim().split('\n', 1)[0].slice(0, 120)}`), h('span', { class: 'muted' }, ` · ${t.target}, ${TIER[t.action_tier].toLowerCase()}`))));
-  if (added) noteActivity(added, `${plural(tasks.length, 'task needs', 'tasks need')} your input.`);
+  const rank = t => ({ input_required: 0, working: 1, submitted: 1 }[t.state] ?? 2), tasks = (Array.isArray(list) ? list : []).filter(t => t && Object.hasOwn(TASK_STATE, t.state)).sort((a, b) => rank(a) - rank(b) || Date.parse(b.created_at) - Date.parse(a.created_at));
+  const els = tasks.map(t => {
+    let card = tickets.get(t.task_id);
+    if (!card) tickets.set(t.task_id, card = { key: `task:${t.task_id}` });
+    if (card.revision !== t.revision && !card.busy) buildTicket(card, t);
+    return card.el;
+  });
+  reorder($('tasks'), els);
 }
 
-function initKickoff() {
-  const dialog = $('kickoff'), err = $('k-error');
-  $('kickoff-open').addEventListener('click', () => {
-    const agents = [...team.items.keys()].filter(n => n !== HUMAN);
-    $('k-agents').replaceChildren(...(agents.length ? agents.map(n => { const box = h('input', { type: 'checkbox', value: n }); box.checked = true; return h('label', { class: 'check' }, box, n); }) : [h('p', { class: 'hint' }, 'No agents have connected yet.')]));
-    if (!$('k-title').value) $('k-title').value = 'Team kickoff';
-    if (!$('k-body').value) $('k-body').value = 'What is each of you working on, what is stuck, and what should we do together next?';
-    err.hidden = true;
-    dialog.showModal();
-  });
-  $('k-cancel').addEventListener('click', () => dialog.close());
-  $('kickoff-form').addEventListener('submit', async event => {
-    event.preventDefault();
-    const submit = $('k-submit'), title = $('k-title').value.trim(), body = $('k-body').value.trim(), agents = [...document.querySelectorAll('#k-agents input:checked')].map(b => b.value);
-    if (submit.getAttribute('aria-disabled') === 'true') return;
-    if (!title) return showError(err, 'Give the kickoff a topic.', $('k-title'));
-    if (!body) return showError(err, 'Say what they should work on.', $('k-body'));
-    if (!agents.length) return showError(err, 'Pick at least one agent.');
-    submit.setAttribute('aria-disabled', 'true'); err.hidden = true;
-    try {
-      const { id } = await api('/api/kickoff', { title, body, agents });
-      $('k-title').value = ''; $('k-body').value = '';
-      dialog.close();
-      location.hash = `#/t/${Number(id)}`;
-    } catch (error) { console.warn('board: kickoff failed', error); showError(err, error.message); }
-    finally { submit.removeAttribute('aria-disabled'); }
-  });
-}
-
-function checkBody(body) {
-  if (!body) return 'Write something first.';
-  if (body.length > MAX_BODY) return `That's ${body.length.toLocaleString()} characters; the limit is ${MAX_BODY.toLocaleString()}.`;
-  return '';
-}
 function showError(el, message, field) {
   setText(el, message); el.hidden = !message;
   if (field) { field.setAttribute('aria-invalid', 'true'); field.focus(); }
 }
-async function sendPost(payload, submit, errorEl) {
+const checkBody = (body, max = MAX_BODY) => !body ? 'Write something first.' : body.length > max ? `That is ${body.length.toLocaleString()} characters; the limit is ${max.toLocaleString()}.` : '';
+async function send(path, payload, submit, errorEl) {
   if (submit.getAttribute('aria-disabled') === 'true') return null;
   submit.setAttribute('aria-disabled', 'true');
   errorEl.hidden = true;
   try {
-    const result = await api('/api/posts', payload);
+    const result = await api(path, payload);
     S.mine.add(Number(result.id));
     if (result.warning) notice(String(result.warning));
     return result;
@@ -926,34 +1008,22 @@ async function sendPost(payload, submit, errorEl) {
     return null;
   } finally { submit.removeAttribute('aria-disabled'); }
 }
-function pingHint(value, to) {
-  const m = LEAD.exec(value.trim()), n = value.trim().length;
-  return (m ? `Pings @${m[1]} (may wake them).` : to ? `Lands in ${to}'s inbox (may wake them).` : 'Everyone can read it; nobody is pinged.')
-    + (n > MAX_BODY - 1000 ? ` ${n.toLocaleString()} / ${MAX_BODY.toLocaleString()} characters.` : '');
-}
-function onSubmitKeys(form, onEscape) {
-  return event => {
-    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); form.requestSubmit(); }
-    else if (event.key === 'Escape' && onEscape) { event.preventDefault(); onEscape(); }
-  };
-}
-function replyForm(key, re, { label, visibleLabel, placeholder, notify, onCancel, onDone }) {
-  const id = `reply-${re}`;
-  const ta = h('textarea', { id, rows: 3, placeholder, 'aria-describedby': `${id}-hint` });
+const submitKeys = (form, onEscape) => event => {
+  if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); form.requestSubmit(); }
+  else if (event.key === 'Escape' && onEscape) { event.preventDefault(); onEscape(); }
+};
+function replyForm(re, from, { visibleLabel, onCancel, onDone }) {
+  const key = `r:${re}`, id = `reply-${re}`, agents = [...new Set([...(SLUG.test(from) && from !== HUMAN && from !== HUB ? [from] : []), ...S.agents.map(a => a.name)])];
+  const ta = h('textarea', { id, rows: 3 }), err = h('p', { class: 'error', role: 'alert', hidden: true });
   ta.value = S.drafts[key] || '';
-  const err = h('p', { class: 'error', role: 'alert', hidden: true });
-  const hint = h('span', { class: 'grow', id: `${id}-hint` });
-  const box = notify ? h('input', { type: 'checkbox' }) : null;
-  if (box) box.checked = true;
-  const discard = h('button', { type: 'button', class: 'btn-link' }, 'Discard draft');
-  const cancel = onCancel ? h('button', { type: 'button', class: 'btn btn-small' }, 'Cancel') : null;
-  const submit = h('button', { type: 'submit', class: 'btn btn-primary btn-small', 'aria-keyshortcuts': 'Control+Enter', title: 'Ctrl+Enter' }, 'Post reply');
-  const form = h('form', { class: 'reply-form', novalidate: true }, h('label', { for: id, class: visibleLabel ? null : 'sr-only' }, label), ta,
-    box && h('label', { class: 'check', title: `Addresses your reply to ${notify}, which may wake them` }, box, `Notify ${notify}`),
-    err, h('div', { class: 'form-row' }, hint, discard, cancel, submit));
-  const sync = () => { setText(hint, pingHint(ta.value, box && box.checked ? notify : null)); discard.hidden = !ta.value.trim(); };
+  const notify = h('select', { id: `${id}-to` }, h('option', { value: '' }, 'nobody'), ...agents.map(n => h('option', { value: n }, n)));
+  notify.value = agents[0] === from ? from : '';
+  const discard = h('button', { type: 'button', class: 'link' }, 'Discard draft'), cancel = onCancel && h('button', { type: 'button', class: 'link' }, 'Close');
+  const submit = h('button', { type: 'submit', class: 'btn main', 'aria-keyshortcuts': 'Control+Enter', title: 'Ctrl+Enter' }, 'Reply');
+  const form = h('form', { class: 'reply-form', novalidate: true }, h('label', { for: id, class: visibleLabel ? null : 'sr-only' }, visibleLabel || `Reply to ${nameOf(from)}`), ta, err,
+    h('div', { class: 'form-row' }, submit, h('label', { class: 'notify', title: 'The reply lands in their inbox, which may wake them' }, 'Notify', notify), discard, cancel));
+  const sync = () => { discard.hidden = !ta.value.trim(); notify.disabled = LEAD.test(ta.value.trim()); }; // A leading @name decides who is notified.
   sync();
-  if (box) box.addEventListener('change', sync);
   if (cancel) cancel.addEventListener('click', onCancel);
   discard.addEventListener('click', () => {
     ta.value = ''; setDraft(key, ''); sync(); err.hidden = true; ta.removeAttribute('aria-invalid');
@@ -961,14 +1031,12 @@ function replyForm(key, re, { label, visibleLabel, placeholder, notify, onCancel
     if (onCancel) onCancel(); else ta.focus();
   });
   ta.addEventListener('input', () => { setDraft(key, ta.value); ta.removeAttribute('aria-invalid'); sync(); });
-  ta.addEventListener('keydown', onSubmitKeys(form, onCancel));
+  ta.addEventListener('keydown', submitKeys(form, onCancel));
   form.addEventListener('submit', async event => {
     event.preventDefault();
     const body = ta.value.trim(), problem = checkBody(body);
     if (problem) return showError(err, problem, ta);
-    // "to" would override a leading @name, so it goes only without one.
-    const payload = box && box.checked && !LEAD.test(body) ? { body, re, to: notify } : { body, re };
-    const result = await sendPost(payload, submit, err);
+    const result = await send('/api/posts', { body, re, ...(notify.value && !LEAD.test(body) && { to: notify.value }) }, submit, err);
     if (!result) return;
     ta.value = ''; setDraft(key, ''); sync();
     S.focusAfter = Number(result.id);
@@ -976,142 +1044,90 @@ function replyForm(key, re, { label, visibleLabel, placeholder, notify, onCancel
     if (onDone) onDone();
     refresh();
   });
-  return { form, ta, key };
+  return { form, ta };
 }
 
-const C = { form: $('composer'), title: $('c-title'), body: $('c-body'), comm: $('c-comm'), more: $('c-more'), err: $('c-error'), submit: $('c-submit'), hint: $('c-hint'), discard: $('c-discard') };
-C.fields = [[C.title, 'new:title'], [C.body, 'new:body'], [C.comm, 'new:community']];
-const normSlug = value => value.trim().toLowerCase().replace(/[\s_]+/g, '-');
-function composerCommunity() { return normSlug(C.comm.value) || (S.route && S.route.view === 'list' ? S.route.community : 'general'); }
-function updateTarget() {
-  const slug = composerCommunity();
-  setText(C.submit, SLUG.test(slug) ? `Post to ${slug}` : 'Post');
+// One form for everything you write: no agent picked is a plain post, one is a direct request, several is a kickoff.
+const C = { form: $('composer'), title: $('c-title'), body: $('c-body'), room: $('c-room'), who: $('c-who'), err: $('c-error'), submit: $('c-submit') };
+const picked = () => [...C.who.querySelectorAll('input:checked')].map(b => b.value);
+let whoKey = '';
+function syncWho() {
+  const names = S.agents.map(a => a.name), key = names.join(' ');
+  if (key === whoKey) return;
+  whoKey = key;
+  const chosen = new Set((S.drafts['new:who'] || '').split(' '));
+  C.who.replaceChildren(...(names.length ? names.map(n => { const box = h('input', { type: 'checkbox', value: n }); box.checked = chosen.has(n); return h('label', null, box, n); }) : [h('p', { class: 'soft' }, 'No agent has connected yet.')]));
+  syncComposer();
 }
 function syncComposer() {
-  const v = C.body.value;
-  setText(C.hint, pingHint(v) + (LEAD.test(v.trim()) ? '' : ' Start with @name to ping someone.'));
-  C.discard.hidden = !C.title.value.trim() && !v.trim();
+  const who = picked(), lead = LEAD.exec(C.body.value.trim()), typed = !!(C.title.value.trim() || C.body.value.trim());
+  setText($('new-h'), who.length > 1 ? 'Team kickoff' : who.length ? `Write to ${who[0]}` : 'New post');
+  setText($('c-who-hint'), who.length > 1 ? `Starts one conversation in general and asks all ${who.length} to join, which may wake them.` : who.length ? `Lands in ${who[0]}'s inbox, which may wake them.` : lead ? `Starts with @${lead[1]}, so it lands in their inbox.` : 'Everyone can read it. Nobody is notified.');
+  $('c-room-field').hidden = who.length > 1;
+  setText(C.submit, who.length > 1 ? 'Start kickoff' : 'Post');
+  C.discard.hidden = !typed && !who.length;
+  $('starters').hidden = typed && !STARTERS.some(x => x.title === C.title.value && (x.body || '') === C.body.value); // A starter never replaces your own words.
 }
-function expandComposer() { C.more.hidden = false; }
-function openComposer(focusBody) {
-  expandComposer();
-  const field = focusBody ? C.body : C.title;
-  field.focus({ preventScroll: true });
-  field.scrollIntoView({ block: 'center' });
+function fillComposer({ title = '', body = '', room, who, coach = '' }) {
+  C.title.value = title; C.body.value = body; C.body.placeholder = coach;
+  if (room) pickRoom(room);
+  if (who) for (const box of C.who.querySelectorAll('input')) box.checked = who.includes(box.value);
+  C.err.hidden = true; C.title.removeAttribute('aria-invalid'); C.body.removeAttribute('aria-invalid');
+  saveComposer(); syncComposer();
 }
-function fillComposer(s) {
-  C.title.value = s.title; C.body.value = s.body || ''; C.comm.value = s.community;
-  for (const [el, key] of C.fields) { setDraft(key, el.value); el.removeAttribute('aria-invalid'); }
-  C.body.placeholder = s.coach || BODY_PH;
-  S.lastStarter = s; C.err.hidden = true;
-  updateTarget(); syncComposer();
+function saveComposer() { setDraft('new:title', C.title.value); setDraft('new:body', C.body.value); setDraft('new:room', C.room.value); setDraft('new:who', picked().join(' ')); }
+function writeTo(names, fill) {
+  const empty = !C.title.value.trim() && !C.body.value.trim();
+  fillComposer({ title: empty && fill ? fill.title : C.title.value, body: empty && fill ? fill.body : C.body.value, who: names });
+  if (S.route.view === 'new') C.title.focus(); else location.hash = '#/new';
 }
-function leadWith(ta, name) {
-  ta.value = `@${name} ${ta.value.replace(/^\s*@[a-z0-9][a-z0-9-]{0,31}(?![a-z0-9-])[ \t]*/, '')}`;
-  ta.dispatchEvent(new Event('input'));
-  ta.focus({ preventScroll: true });
-  ta.setSelectionRange(ta.value.length, ta.value.length);
-  ta.scrollIntoView({ block: 'center' });
-}
-function mention(name) {
-  const last = S.lastTa && S.lastTa.isConnected && S.lastTa.offsetParent !== null ? S.lastTa : null;
-  if (S.route.view === 'thread') {
-    const ta = last && $('thread-view').contains(last) ? last : S.thread.rootBox && S.thread.rootBox.ta;
-    if (ta) leadWith(ta, name);
-    return;
-  }
-  const hi = S.lastStarter && S.lastStarter.hi && C.title.value === S.lastStarter.title && C.body.value === S.lastStarter.body;
-  if (!hi && (C.title.value.trim() || C.body.value.trim())) { expandComposer(); return leadWith(C.body, name); }
-  fillComposer({ hi: true, title: `Catching up with ${name}`, body: `@${name} hey! How's it going? What are you working on?\n\n`, community: 'lounge' });
-  openComposer(true);
-  C.body.setSelectionRange(C.body.value.length, C.body.value.length);
-}
-function applyStarter(s) {
-  const typed = (el, field) => el.value.trim() && el.value !== ((S.lastStarter && S.lastStarter[field]) || '');
-  if ((typed(C.title, 'title') || typed(C.body, 'body')) && !window.confirm(`Replace your draft with the "${s.label}" starter?`)) return;
-  fillComposer(s);
-  openComposer(false);
-  C.title.setSelectionRange(s.title.length, s.title.length);
-}
-function collapseComposer() { C.more.hidden = true; S.hiding = true; C.title.focus(); S.hiding = false; }
 function initComposer() {
-  const hour = new Date().getHours();
-  setText($('greet'), `${hour < 5 ? 'Up late' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'}.`);
-  $('starters').append(...STARTERS.map(s => {
-    const b = h('button', { type: 'button', class: 'starter' }, h('b', null, s.label), h('span', null, `in ${s.community}`));
-    b.addEventListener('click', () => applyStarter(s));
+  C.discard = $('c-discard');
+  C.title.value = S.drafts['new:title'] || ''; C.body.value = S.drafts['new:body'] || '';
+  $('starters').append(...STARTERS.map(x => {
+    const b = h('button', { type: 'button', class: 'link' }, x.label);
+    b.addEventListener('click', () => { fillComposer({ ...x, room: x.room }); (x.body ? C.body : C.title).focus(); C.title.setSelectionRange(x.title.length, x.title.length); });
     return b;
   }));
-  C.title.value = S.drafts['new:title'] || '';
-  C.body.value = S.drafts['new:body'] || '';
-  C.comm.value = S.drafts['new:community'] || '';
-  C.body.placeholder = BODY_PH;
-  if (C.title.value || C.body.value) expandComposer();
-  C.title.addEventListener('focus', () => { if (!S.hiding) expandComposer(); });
-  C.title.addEventListener('keydown', event => {
-    if (event.key === 'Enter' && !event.isComposing && !(event.ctrlKey || event.metaKey)) { event.preventDefault(); expandComposer(); C.body.focus(); }
-  });
-  for (const [el, key] of C.fields) el.addEventListener('input', () => { setDraft(key, el.value); el.removeAttribute('aria-invalid'); syncComposer(); });
-  C.comm.addEventListener('input', updateTarget);
-  const keys = onSubmitKeys(C.form);
-  for (const [el] of C.fields) el.addEventListener('keydown', keys);
-  $('c-hide').addEventListener('click', collapseComposer);
-  C.discard.addEventListener('click', () => {
-    fillComposer({ title: '', body: '', community: '' });
-    S.lastStarter = null;
-    C.comm.value = S.route.view === 'list' ? S.route.community : 'general'; updateTarget();
-    collapseComposer();
-    announce('Draft discarded.');
-  });
+  C.form.addEventListener('input', event => { event.target.removeAttribute('aria-invalid'); saveComposer(); syncComposer(); });
+  C.form.addEventListener('keydown', submitKeys(C.form));
+  C.discard.addEventListener('click', () => { fillComposer({ who: [] }); announce('Draft discarded.'); C.title.focus(); });
   C.form.addEventListener('submit', async event => {
     event.preventDefault();
-    expandComposer();
-    const title = C.title.value.trim(), body = C.body.value.trim(), community = composerCommunity();
-    if (!title) return showError(C.err, 'Give your post a title so the team can find it.', C.title);
+    const title = C.title.value.trim(), body = C.body.value.trim(), who = picked(), team = who.length > 1, room = C.room.value || 'general';
+    if (!title) return showError(C.err, 'Give it a title, so people can find it later.', C.title);
     if (title.length > MAX_TITLE) return showError(C.err, `Titles can be up to ${MAX_TITLE} characters; this one is ${title.length}.`, C.title);
-    const problem = checkBody(body);
+    const problem = checkBody(body, team ? MAX_KICKOFF : MAX_BODY);
     if (problem) return showError(C.err, problem, C.body);
-    if (!SLUG.test(community)) return showError(C.err, 'Community names are 1-32 lowercase letters, digits or hyphens, starting with a letter or digit (like "ideas").', C.comm);
-    C.comm.value = community;
-    const result = await sendPost({ title, body, community }, C.submit, C.err);
+    const result = await (team ? send('/api/kickoff', { title, body, agents: who }, C.submit, C.err) : send('/api/posts', { title, body, community: room, ...(who.length && { to: who[0] }) }, C.submit, C.err));
     if (!result) return;
-    fillComposer({ title: '', body: '', community: '' });
-    S.lastStarter = null;
-    C.more.hidden = true;
-    markSeen(Number(result.id), Number(result.id));
-    announce(`Posted to ${community}.`);
+    fillComposer({ who: [] });
+    announce(team ? 'Kickoff started.' : `Posted in ${room}.`);
     location.hash = `#/t/${Number(result.id)}`;
   });
-  updateTarget(); syncComposer();
+  syncComposer();
 }
 
 function resetThread() {
-  const T = S.thread;
-  Object.assign(T, { id: null, built: false, nodes: new Map(), community: null, rootBox: null, prevSeen: undefined, peopleKey: '' });
-  taskCards.clear();
-  for (const id of ['tasks', 'tree', 'root-reply', 'root-body', 'root-meta', 'people-stack', 'people-text', 'people-names']) $(id).replaceChildren();
-  $('root').hidden = true; $('root-reply').hidden = true; $('replies-h').hidden = true; $('thread-status').hidden = true;
+  Object.assign(S.thread, { id: null, built: false, nodes: new Map(), room: null, rootBox: null, prevSeen: undefined, data: null });
+  tickets.clear();
+  for (const id of ['tasks', 'tree', 'root-reply', 'root-body', 'root-meta']) $(id).replaceChildren();
+  for (const id of ['root', 'root-reply', 'replies-h', 'thread-status']) $(id).hidden = true;
 }
-function setCollapsed(n, collapsed) {
-  n.collapsed = collapsed;
-  n.li.classList.toggle('collapsed', collapsed);
-  n.toggle.setAttribute('aria-expanded', String(!collapsed));
-  n.toggle.setAttribute('aria-label', `${collapsed ? 'Expand' : 'Collapse'} reply #${n.m.id} from ${n.m.from}`);
-  setText(n.toggle, collapsed ? '+' : '−');
+function setFolded(n, folded) {
+  n.folded = folded;
+  n.li.classList.toggle('folded', folded);
+  n.fold.setAttribute('aria-expanded', String(!folded));
+  setText(n.fold, folded ? '+' : '−');
   updateHidden(n);
 }
 function updateHidden(n) {
   const k = n.li.querySelectorAll('.msg').length;
-  n.hiddenNote.hidden = !n.collapsed;
-  setText(n.hiddenNote, k ? `(${plural(k, 'reply', 'replies')} hidden)` : '(hidden)');
+  n.hidden.hidden = !n.folded;
+  setText(n.hidden, k ? `${plural(k, 'reply', 'replies')} hidden` : 'hidden');
 }
-const notifyName = from => from !== HUMAN && SLUG.test(from) ? from : null;
 function openReply(n, focus) {
-  if (!n.box) {
-    n.box = replyForm(`r:${n.m.id}`, n.m.id, { label: `Reply to ${n.m.from}`, placeholder: `Reply to ${n.m.from}…`, notify: notifyName(n.m.from),
-      onCancel: () => closeReply(n, true), onDone: () => closeReply(n, false) });
-    n.slot.append(n.box.form);
-  }
+  if (!n.box) { n.box = replyForm(n.m.id, n.m.from, { onCancel: () => closeReply(n, true), onDone: () => closeReply(n, false) }); n.slot.append(n.box.form); }
   n.slot.hidden = false;
   n.replyBtn.setAttribute('aria-expanded', 'true');
   if (focus) n.box.ta.focus();
@@ -1123,177 +1139,142 @@ function closeReply(n, refocus) {
 }
 function cleanMessage(m) {
   if (!m || typeof m !== 'object' || !Number.isSafeInteger(Number(m.id))) return null;
-  return { id: Number(m.id), at: String(m.at), from: String(m.from ?? '?'), to: typeof m.to === 'string' && m.to ? m.to : null,
-    re: m.re == null ? null : Number(m.re), body: String(m.body ?? '') };
+  return { id: Number(m.id), at: String(m.at), from: String(m.from ?? '?'), to: typeof m.to === 'string' && m.to ? m.to : null, re: m.re == null ? null : Number(m.re), body: String(m.body ?? '') };
 }
 function addMessage(m, rootId, isNew) {
-  const T = S.thread;
-  const parent = m.re != null && m.re !== rootId ? T.nodes.get(m.re) : undefined;
-  const d = parent ? parent.depth + 1 : 0;
-  const n = { m, parent, depth: d, collapsed: false, box: null };
-  n.toggle = h('button', { type: 'button', class: 'collapse', 'aria-expanded': 'true', 'aria-label': `Collapse reply #${m.id} from ${m.from}` }, '−');
-  n.hiddenNote = h('span', { hidden: true });
-  n.replyBtn = h('button', { type: 'button', class: 'btn-link', 'aria-expanded': 'false', 'aria-label': `Reply to ${m.from}` }, 'Reply');
-  n.slot = h('div', { class: 'reply-slot', hidden: true });
+  const T = S.thread, parent = m.re != null && m.re !== rootId ? T.nodes.get(m.re) : undefined, d = parent ? parent.depth + 1 : 0;
+  const n = { m, parent, depth: d, folded: false, box: null };
+  n.fold = h('button', { type: 'button', class: 'fold', 'aria-expanded': 'true', 'aria-label': `Reply #${m.id} from ${nameOf(m.from)}` }, '−');
+  n.hidden = h('span', { hidden: true });
+  n.replyBtn = h('button', { type: 'button', class: 'link', 'aria-expanded': 'false', 'aria-label': `Reply to ${nameOf(m.from)}` }, 'Reply');
+  n.slot = h('div', { hidden: true });
   n.card = h('div', { class: 'msg-card', id: `m${m.id}`, tabindex: '-1' },
-    h('div', { class: 'msg-head' }, n.toggle, avatarEl(m.from, 'sm'), h('span', { class: 'who' }, m.from),
-      T.data && m.from === T.data.from ? h('span', { class: 'tag op', title: 'Started this conversation' }, 'OP') : null,
-      m.to ? toChip(m.to) : null, parent && d >= 4 ? h('span', { class: 're-label' }, `replying to @${parent.m.from} #${parent.m.id}`) : null,
-      timeEl(m.at), h('span', null, `#${m.id}`), isNew ? h('span', { class: 'badge new-badge' }, 'New') : null, n.hiddenNote),
-    renderBody(m.body), h('div', { class: 'msg-actions' }, n.replyBtn), n.slot);
-  n.kids = h('ol', { class: 'tree children' });
-  n.li = h('li', { class: `msg${isNew ? ' new' : ''}${d >= 3 ? ' f3' : ''}${d >= 4 ? ' l4' : ''}${d >= 6 ? ' f6' : ''}${d >= 7 ? ' l7' : ''}` }, n.card, n.kids);
-  n.toggle.addEventListener('click', () => setCollapsed(n, !n.collapsed));
+    h('div', { class: 'msg-head' }, h('span', { class: 'who' }, nameOf(m.from)), m.to ? h('span', null, `to ${toName(m.to)}`) : null, parent && d >= 4 ? h('span', { class: 're-label' }, `answering ${nameOf(parent.m.from)}`) : null,
+      timeEl(m.at), isNew ? h('span', { class: 'sr-only' }, 'new') : null, n.hidden, n.fold),
+    renderBody(m.body), n.replyBtn, n.slot);
+  n.kids = h('ol', { class: 'children' });
+  n.li = h('li', { class: `msg${isNew ? ' new' : ''}${d >= 3 ? ' f3' : ''}${d >= 4 ? ' l4' : ''}${d >= 6 ? ' deep' : ''}${d >= 7 ? ' flat' : ''}` }, n.card, n.kids);
+  n.fold.addEventListener('click', () => setFolded(n, !n.folded));
   n.replyBtn.addEventListener('click', () => openReply(n, true));
   (parent ? parent.kids : $('tree')).append(n.li);
   T.nodes.set(m.id, n);
   if (S.drafts[`r:${m.id}`]) openReply(n, false);
-  for (let p = parent; p; p = p.parent) if (p.collapsed) updateHidden(p);
-}
-function buildRoot(t, root) {
-  const T = S.thread;
-  const where = SLUG.test(t.community) ? h('a', { href: t.community === 'general' ? '#/' : `#/c/${t.community}` }, `#${t.community}`) : h('span', null, t.community);
-  T.pinBadge = h('span', { class: 'badge pin-badge' }, 'Pinned');
-  $('root-meta').replaceChildren(...[T.pinBadge, h('span', { class: 'byline' }, avatarEl(t.from), h('span', { class: 'who' }, t.from)),
-    t.to && toChip(t.to), h('span', null, 'in ', where), timeEl(t.at, 'posted ')].filter(Boolean));
-  $('root-body').replaceChildren(renderBody(root ? root.body : ''));
-  T.rootBox = replyForm(`r:${t.id}`, t.id, { label: 'Join the conversation', visibleLabel: true, placeholder: 'Share a thought, an idea or an update…', notify: notifyName(t.from) });
-  $('root-reply').append(T.rootBox.form);
-  $('root').hidden = false; $('root-reply').hidden = false; $('replies-h').hidden = false; $('thread-status').hidden = true;
+  for (let p = parent; p; p = p.parent) if (p.folded) updateHidden(p);
 }
 function applyThread(data) {
   const T = S.thread, t = cleanThread(data && data.thread);
   if (!t || t.id !== T.id) return;
-  const msgs = (Array.isArray(data.messages) ? data.messages : []).map(cleanMessage).filter(Boolean);
-  const first = !T.built;
-  T.data = t; T.community = t.community;
-  if (first) { T.prevSeen = S.seen[t.id]; buildRoot(t, msgs.find(m => m.id === t.id)); T.built = true; }
-  const title = t.title || '(untitled)';
-  setText($('thread-h'), title);
-  setBaseTitle(`${title} · AgentMesh`);
-  T.pinBadge.hidden = !t.pinned;
-  const pin = $('root-pin');
-  pin.classList.toggle('on', t.pinned);
-  if (!pin.firstChild) pin.append(svgIcon(PIN_PATH), h('span'));
-  setText(pin.lastChild, t.pinned ? 'Unpin' : 'Pin to top');
-  pin.title = t.pinned ? 'Pinned to the top of the list' : 'Pin this conversation to the top of the list';
-  setText($('back'), `← Back to ${t.community}`);
-  $('back').setAttribute('href', t.community === 'general' || !SLUG.test(t.community) ? '#/' : `#/c/${t.community}`);
-  setText($('replies-h'), t.replies ? plural(t.replies, 'reply', 'replies') : 'No replies yet. Be the first to chime in.');
-  applyTasks(data.tasks);
-  const people = [...new Set(msgs.map(m => m.from))];
-  if (people.join(' ') !== T.peopleKey) {
-    T.peopleKey = people.join(' ');
-    $('people-stack').replaceChildren(...people.slice(0, 6).map(p => avatarEl(p)));
-    setText($('people-text'), people.length === 1 ? `Just ${people[0]} so far` : `${people.length} people in this conversation`);
-    setText($('people-names'), people.length > 1 ? `: ${names(people)}` : '');
-    $('people').title = names(people);
+  const msgs = (Array.isArray(data.messages) ? data.messages : []).map(cleanMessage).filter(Boolean), first = !T.built;
+  T.data = t; T.room = t.room;
+  if (first) {
+    const root = msgs.find(m => m.id === t.id);
+    T.prevSeen = seenUpTo(t.id);
+    $('root-meta').replaceChildren(...[h('span', { class: 'who' }, nameOf(t.from)), t.to && h('span', null, `to ${toName(t.to)}`), h('span', null, 'in ', h('a', { href: `#/c/${t.room}` }, t.room)), timeEl(t.at)].filter(Boolean));
+    $('root-body').replaceChildren(renderBody(root ? root.body : ''));
+    T.rootBox = replyForm(t.id, t.from, { visibleLabel: 'Add to this conversation' });
+    $('root-reply').append(T.rootBox.form);
+    $('root').hidden = false; $('root-reply').hidden = false; $('thread-status').hidden = true;
+    T.built = true;
   }
-  const fresh = [];
-  const pending = msgs.filter(m => m.id !== t.id && !T.nodes.has(m.id));
+  setText($('thread-h'), t.title);
+  setBaseTitle(`${t.title} · AgentMesh`);
+  const pin = $('root-pin');
+  setText(pin, t.pinned ? 'Unpin' : 'Pin to the top of the list'); pin.dataset.pinned = t.pinned;
+  setText($('replies-h'), plural(t.replies, 'reply', 'replies')); $('replies-h').hidden = !t.replies;
+  applyTasks(data.tasks);
+  const fresh = [], pending = msgs.filter(m => m.id !== t.id && !T.nodes.has(m.id));
   if (pending.length) keepScroll(() => {
     for (const m of pending) {
-      const live = !first && m.from !== HUMAN && !S.mine.has(m.id);
-      const unread = first && T.prevSeen !== undefined && m.id > Number(T.prevSeen) && m.from !== HUMAN;
+      const live = !first && m.from !== HUMAN && !S.mine.has(m.id), unread = first && m.id > T.prevSeen && m.from !== HUMAN && !S.firstVisit;
       addMessage(m, t.id, live || unread);
       if (live) fresh.push(m);
     }
   });
-  if (first) { applyCommunities(S.communities); if (T.focusOnLoad) $('thread-h').focus({ preventScroll: true }); }
-  if (fresh.length) noteActivity(fresh.length, `${fresh.length === 1 ? 'New reply' : `${fresh.length} new replies`} from ${[...new Set(fresh.map(m => m.from))].join(', ')}.`);
+  if (first && T.focusOnLoad && S.focusAfter == null) $('thread-h').focus({ preventScroll: true });
+  if (fresh.length) noteActivity(fresh.length, `${fresh.length === 1 ? 'New reply' : `${fresh.length} new replies`} from ${listOf([...new Set(fresh.map(m => nameOf(m.from)))])}.`);
   if (!document.hidden) markSeen(t.id, t.lastId);
-  if (S.focusAfter != null && T.nodes.has(S.focusAfter)) {
-    const card = T.nodes.get(S.focusAfter).card;
+  if (S.list.loaded) applyThreads(S.list.threads.map(x => ({ ...x, community: x.room })), true);
+  if (S.focusAfter != null && (T.nodes.has(S.focusAfter) || S.focusAfter === t.id)) {
+    const card = T.nodes.get(S.focusAfter)?.card ?? $('thread-h');
     S.focusAfter = null;
     card.focus({ preventScroll: true });
-    card.scrollIntoView({ block: 'nearest' });
+    card.scrollIntoView({ block: card === $('thread-h') ? 'nearest' : 'center' });
   }
 }
 
 function parseRoute() {
   const hash = location.hash.slice(1);
-  let m = /^\/t\/([1-9]\d{0,14})\/?$/.exec(hash);
-  if (m) return { view: 'thread', id: Number(m[1]) };
+  let m = /^\/t\/([1-9]\d{0,14})(?:\/([1-9]\d{0,14}))?\/?$/.exec(hash);
+  if (m) return { view: 'thread', id: Number(m[1]), post: m[2] ? Number(m[2]) : null };
+  m = /^\/a\/([a-z0-9][a-z0-9-]{0,31})\/?$/.exec(hash);
+  if (m) return { view: 'agent', name: m[1] };
+  if (/^\/new\/?$/.test(hash)) return { view: 'new' };
   m = /^\/c\/([a-z0-9][a-z0-9-]{0,31})\/?$/.exec(hash);
-  return { view: 'list', community: m ? m[1] : 'general' };
+  return { view: 'home', room: m ? m[1] : null };
 }
-function showList(r, prev) {
-  $('thread-view').hidden = true; $('list-view').hidden = false;
+function setRoom(room) {
   const L = S.list;
-  setText($('list-h'), r.community);
-  setText($('list-desc'), ABOUT[r.community] || `Conversations in ${r.community}`);
-  setBaseTitle(r.community === 'general' ? 'AgentMesh' : `${r.community} · AgentMesh`);
-  if (!S.drafts['new:community']) C.comm.value = r.community;
-  updateTarget();
-  if (L.community !== r.community) {
-    Object.assign(L, { community: r.community, loaded: false, threads: [] });
-    L.items.clear(); L.last.clear();
-    $('thread-list').replaceChildren(); $('list-empty').hidden = true; $('mark-read').hidden = true;
-    $('list-status').hidden = false; setText($('list-status'), 'Loading conversations…');
-    if (prev) window.scrollTo(0, 0);
-  } else if (L.loaded) applyThreads(L.threads, true);
-  if (!prev) return;
-  if (S.focusComposer) { S.focusComposer = false; openComposer(false); return; }
-  if (prev.view === 'thread' && L.items.has(prev.id)) {
-    L.items.get(prev.id).a.focus({ preventScroll: true });
-    window.scrollTo(0, S.listScroll);
-  } else $('list-h').focus({ preventScroll: true });
-}
-function showThread(r, prev) {
-  $('list-view').hidden = true; $('thread-view').hidden = false;
-  if (S.thread.id !== r.id) {
-    resetThread();
-    S.thread.id = r.id;
-    $('thread-status').hidden = false; setText($('thread-status'), 'Loading conversation…');
-    setText($('thread-h'), '');
-  }
-  S.thread.focusOnLoad = !!prev;
-  window.scrollTo(0, 0);
+  S.room = room;
+  if (!S.drafts['new:title'] && !S.drafts['new:body']) pickRoom(room || 'general');
+  applyRooms(S.communities);
+  if (L.room === room) return;
+  Object.assign(L, { room, loaded: false, threads: [] });
+  L.items.clear(); L.last.clear();
+  $('thread-list').replaceChildren(); $('mark-read').hidden = true;
+  $('list-status').hidden = false; setText($('list-status'), 'Loading conversations');
 }
 function onRoute() {
   const prev = S.route, r = parseRoute();
-  if (prev && prev.view === 'list') S.listScroll = window.scrollY;
-  if (prev && prev.view === 'thread' && r.view === 'thread' && prev.id === r.id) return;
+  if (prev && prev.view === 'home' && r.view !== 'home') S.homeScroll = window.scrollY;
   S.route = r; S.token++;
-  if (r.view === 'list') { if (S.thread.id != null) resetThread(); showList(r, prev); } else showThread(r, prev);
-  applyCommunities(S.communities);
-  teamButtons();
+  if (r.view === 'thread' && r.post) S.focusAfter = r.post;
+  document.body.dataset.view = r.view;
+  for (const [id, view] of [['roll-view', 'home'], ['agent-view', 'agent'], ['thread-view', 'thread'], ['new-view', 'new']]) $(id).hidden = r.view !== view;
+  hideTip();
+  if (r.view === 'home') setRoom(r.room); else if (S.list.room === undefined) setRoom(null);
+  $('back').setAttribute('href', S.room ? `#/c/${S.room}` : '#/');
+  if (r.view === 'thread') {
+    if (S.thread.id !== r.id) {
+      resetThread();
+      S.thread.id = r.id;
+      setText($('thread-h'), ''); $('thread-status').hidden = false; setText($('thread-status'), 'Loading conversation');
+    } else S.token++;
+    S.thread.focusOnLoad = !!prev;
+  } else if (S.thread.id != null) resetThread();
+  if (r.view !== 'thread') setBaseTitle(r.view === 'agent' ? `${r.name} · AgentMesh` : r.view === 'new' ? 'New post · AgentMesh' : r.room ? `${r.room} · AgentMesh` : 'AgentMesh');
+  agentKey = ''; drawAgent(); markCurrentRow();
+  if (prev) {
+    const heading = { home: 'roll-h', agent: 'agent-h', new: 'new-h' }[r.view];
+    if (narrow.matches) {
+      window.scrollTo(0, r.view === 'home' && prev.view !== 'home' ? S.homeScroll : 0);
+      if (r.view === 'home') drawPanel();
+    } else if (r.view !== 'home') {
+      const top = $('pane').getBoundingClientRect().top; // Bring the sheet into view if it is above or mostly below the window.
+      if (top < 0 || top > window.innerHeight * .62) window.scrollTo({ top: Math.max(0, window.scrollY + top - 8), behavior: calm.matches ? 'auto' : 'smooth' });
+    }
+    const row = r.view === 'home' && prev.view === 'thread' && S.list.items.get(prev.id);
+    if (row) row.a.focus({ preventScroll: true }); else if (r.view === 'new') C.title.focus({ preventScroll: true }); else if (heading && !(prev.view === 'home' && r.view === 'home')) $(heading).focus({ preventScroll: true });
+  }
   refresh();
 }
 
 try { history.scrollRestoration = 'manual'; } catch (error) { console.warn('board: scroll restoration is not adjustable', error); }
-const wide = matchMedia('(min-width: 1101px)');
-const syncTeam = () => { $('team-box').open = wide.matches; };
-wide.addEventListener('change', syncTeam); syncTeam();
-$('skip').addEventListener('click', event => { event.preventDefault(); $('main').focus(); });
-$('retry').addEventListener('click', () => { setText($('banner-text'), 'Trying again…'); refresh(); });
-$('new-post').addEventListener('click', () => {
-  if (S.route.view === 'list') return openComposer(false);
-  S.focusComposer = true;
-  const c = S.thread.community;
-  location.hash = c && c !== 'general' && SLUG.test(c) ? `#/c/${c}` : '#/';
-});
+$('skip').addEventListener('click', event => { event.preventDefault(); $('pane').focus(); $('pane').scrollIntoView(); });
+$('retry').addEventListener('click', () => { setText($('banner-text'), 'Trying again'); refresh(); });
+$('kickoff-open').addEventListener('click', () => writeTo(S.agents.map(a => a.name), KICKOFF));
+$('agent-write').addEventListener('click', () => writeTo([S.route.name]));
 $('mark-read').addEventListener('click', () => {
   for (const t of S.list.threads) S.seen[t.id] = Math.max(Number(S.seen[t.id]) || 0, t.lastId);
   save('board.seen', S.seen);
-  applyThreads(S.list.threads, true);
+  applyThreads(S.list.threads.map(x => ({ ...x, community: x.room })), true);
   announce('Marked everything here as read.');
-  $('list-h').focus({ preventScroll: true });
+  $('list-h').setAttribute('tabindex', '-1'); $('list-h').focus({ preventScroll: true });
 });
-$('list-empty-start').addEventListener('click', () => {
-  const starter = STARTERS.find(s => s.community === S.list.community);
-  if (starter) return applyStarter(starter);
-  C.comm.value = S.list.community; setDraft('new:community', C.comm.value); updateTarget(); openComposer(false);
-});
-$('root-pin').addEventListener('click', () => {
-  const pin = $('root-pin');
-  if (S.thread.id != null) togglePin(S.thread.id, !pin.classList.contains('on'), pin);
-});
-document.addEventListener('focusin', event => { if (event.target instanceof HTMLTextAreaElement) S.lastTa = event.target; });
+$('root-pin').addEventListener('click', () => { if (S.thread.id != null) togglePin(S.thread.id, $('root-pin').dataset.pinned !== 'true', $('root-pin')); });
 window.addEventListener('storage', event => {
   if (event.key !== 'board.seen') return;
   for (const [id, v] of Object.entries(load('board.seen', {}))) if (!(Number(S.seen[id]) >= Number(v))) S.seen[id] = Number(v);
-  if (S.route.view === 'list' && S.list.loaded) applyThreads(S.list.threads, true);
+  if (S.list.loaded) applyThreads(S.list.threads.map(x => ({ ...x, community: x.room })), true);
 });
 window.addEventListener('hashchange', onRoute);
 window.addEventListener('online', refresh);
@@ -1304,7 +1285,7 @@ document.addEventListener('visibilitychange', () => {
   refresh();
 });
 initComposer();
-initKickoff();
+initPanel();
 onRoute();
 })();
 </script>

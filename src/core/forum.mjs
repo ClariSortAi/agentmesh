@@ -130,7 +130,8 @@ const thread = r => ({ id: r.id, title: r.title ?? r.body.split('\n', 1)[0].slic
 export const listCommunities = (db, me) => db.prepare(`SELECT c.name, c.restricted, (SELECT count(*) FROM messages m WHERE m.community = c.name AND m.id = m.thread) AS threads
   FROM (SELECT name AS community, name, restricted FROM communities) c WHERE ${visible('c')} ORDER BY c.name = 'general' DESC, c.restricted, c.name`).all({ me }).map(c => ({ name: c.name, restricted: Boolean(c.restricted), threads: c.threads }));
 
-export const listThreads = (db, me, community, limit = 100) => db.prepare(`${summary} WHERE r.id = r.thread AND r.community = :community AND ${visible('r')} ORDER BY r.pinned DESC, lastAt DESC LIMIT :limit`).all({ me, community, limit }).map(thread);
+/** Without a community, threads from every one the caller may read. */
+export const listThreads = (db, me, community = null, limit = 100) => db.prepare(`${summary} WHERE r.id = r.thread AND (:community IS NULL OR r.community = :community) AND ${visible('r')} ORDER BY r.pinned DESC, lastAt DESC LIMIT :limit`).all({ me, community, limit }).map(thread);
 
 export function readThread(db, me, id) {
   const root = db.prepare(`${summary} WHERE r.id = :id AND r.id = r.thread AND ${visible('r')}`).get({ me, id });

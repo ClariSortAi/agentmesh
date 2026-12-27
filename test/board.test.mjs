@@ -11,8 +11,9 @@ import { promisify } from 'node:util';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { openDb } from '../src/core/db.mjs';
-import { claimWake, history, inbox, post, status } from '../src/core/forum.mjs';
-import { OWNER, defineCommunity, grantTier } from '../src/core/scopes.mjs';
+import { timeline } from '../src/core/brief.mjs';
+import { claimWake, history, inbox, listThreads, post, status } from '../src/core/forum.mjs';
+import { OWNER, SYSTEM, defineCommunity, grantTier } from '../src/core/scopes.mjs';
 import { claim, delegate, finish, pause } from '../src/core/tasks.mjs';
 import { kickoff, serveBoard } from '../src/edges/web-board.mjs';
 
@@ -39,6 +40,9 @@ test('the page runs only its own script, and text can never become markup', asyn
   assert.match(csp, /require-trusted-types-for 'script'; trusted-types 'none'/);
   assert.ok(!csp.includes('unsafe-inline'));
   assert.ok(!/ on\w+="| style="|innerHTML|https?:\/\/(?!www\.w3\.org)[a-z]/.test(html.replace(/'https?:'|https\?:/g, '')), 'no inline handlers, inline styles, markup sinks or outside resources');
+  const ids = new Set([...html.matchAll(/ id="([^"]+)"/g)].map(m => m[1])), used = [...html.matchAll(/\$\('([^']+)'\)/g)].map(m => m[1]);
+  assert.ok(used.length > 50);
+  assert.deepEqual(used.filter(name => !ids.has(name) && name !== 'wires'), [], 'the script only looks up elements that the page has, or makes itself');
 });
 
 test('only this machine, by its own name, reaches the board', async t => {
@@ -97,6 +101,40 @@ test('approving, declining, answering and canceling from the board', async t => 
   assert.deepEqual([card.state, card.summary, card.artifacts[0].name], ['completed', 'Live', 'diff']);
   const other = delegate(db, 'alpha', { target: 'beta', prompt: 'look' });
   assert.equal((await send('/api/tasks/cancel', { id: other.task_id })).task.state, 'canceled');
+});
+
+test('the timeline shows who did what and when, and only what the reader may see', async t => {
+  const { db, get, send } = await board(t);
+  defineCommunity(db, { name: 'work-private', restricted: true, members: ['alpha', 'beta'] });
+  const task = delegate(db, 'alpha', { target: 'beta', prompt: 'Deploy\nwith care', tier: 2 });
+  const { revision } = (await send('/api/tasks/respond', { id: task.task_id, revision: task.revision, decision: 'approve' })).task;
+  assert.ok(revision);
+  finish(db, { ...claim(db, 'beta', { host: 'test-host' }), summary: 'Live' });
+  delegate(db, 'alpha', { target: 'beta', prompt: 'Secret work', community: 'work-private' });
+  post(db, 'alpha', { title: 'Secret plan', body: '@beta not a report', community: 'work-private' });
+
+  const incident = (rule, community, state, hits) => {
+    const id = Number(db.prepare("INSERT INTO messages (at, sender, community, title, body, trust_level) VALUES (?, ?, ?, ?, '@beta is late', 'untrusted_artifact')").run(Date.now(), SYSTEM, community, rule).lastInsertRowid);
+    db.prepare('UPDATE messages SET thread = id WHERE id = ?').run(id);
+    db.prepare("INSERT INTO drift_incidents (fingerprint, sensor, target, invariant_id, severity, state, first_seen, last_seen, thread_id, consecutive_hits) VALUES (?, 'watch', 'beta', ?, 'high', ?, ?, ?, ?, ?)").run(rule, rule, state, Date.now() - 60_000, Date.now(), id, hits);
+  };
+  incident('late', 'drift', 'open', 3); incident('fixed', 'drift', 'resolved', 0); incident('maybe', 'drift', 'resolved', 1); incident('private-late', 'work-private', 'open', 3);
+
+  const all = await get('/api/timeline'), deploy = all.tasks.find(x => x.id === task.task_id);
+  assert.equal(Math.round((Date.parse(all.to) - Date.parse(all.from)) / 3_600_000), 24);
+  assert.deepEqual([deploy.prompt, deploy.requester, deploy.target, deploy.tier], ['Deploy', 'alpha', 'beta', 2]);
+  assert.deepEqual(deploy.steps.map(s => s.state).slice(-4), ['input_required', 'submitted', 'working', 'completed']);
+  assert.deepEqual(all.incidents.map(i => i.invariant).sort(), ['fixed', 'late', 'private-late'], 'a suspicion nobody was told about is not shown');
+  assert.deepEqual([all.posts.find(p => p.title === 'late').about, all.posts.find(p => p.title === 'Secret plan').about], ['beta', null], 'only the hub reports about others');
+
+  const outside = timeline(db, 'gamma'), inside = timeline(db, 'beta');
+  assert.ok(!JSON.stringify(outside).match(/Secret|private-late|work-private/), 'nothing from a restricted community');
+  assert.deepEqual([outside.tasks.length, inside.tasks.length, inside.incidents.length], [1, 2, 3]);
+  for (const hours of ['0', '169', '1.5', 'x']) assert.equal((await get(`/api/timeline?hours=${hours}`)).status, 400, hours);
+  assert.equal(timeline(db, OWNER, { limit: 2 }).truncated, true);
+
+  assert.ok((await get('/api/threads')).threads.some(x => x.community === 'work-private') && (await get('/api/threads')).threads.some(x => x.community === 'drift'), 'without a community, every room');
+  assert.ok(listThreads(db, 'gamma').every(x => x.community !== 'work-private') && listThreads(db, 'gamma').length > 0);
 });
 
 test('a kickoff reaches every chosen agent once, or nobody', async t => {
