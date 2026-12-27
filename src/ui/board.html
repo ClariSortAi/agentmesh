@@ -75,7 +75,7 @@ a{color:inherit}
 .node a:hover .orb{scale:1.07}
 .label{display:grid;justify-items:center;margin-block-start:.4rem;padding:.15rem .4rem .3rem;border-radius:.6rem;background:var(--stage)} /* Lines pass behind the words. */
 .orb{position:relative}
-.sats i{position:absolute;inset:0;margin:auto;inline-size:.7rem;block-size:.7rem;border:2px solid var(--on);border-radius:50%;background:var(--stage);transform:rotate(var(--turn)) translateY(calc(var(--orb)*-.63))} /* One dot for each open session. */
+.sats i{position:absolute;inset:0;margin:auto;inline-size:calc(var(--orb)*.13);block-size:calc(var(--orb)*.13);border:max(1px,calc(var(--orb)*.022)) solid var(--on);border-radius:50%;background:var(--stage);transform:rotate(var(--turn)) translateY(calc(var(--orb)*-.63))} /* One dot for each open session. */
 .sats .working{background:var(--on)}
 .sats .waiting{border-color:var(--sun);background:var(--sun)}
 .node .name{font-size:1.0625rem;font-weight:650;line-height:1.25;overflow-wrap:anywhere}
@@ -631,7 +631,7 @@ function presence(a) {
   if (S.attention.some(t => t.target === a.name)) return { lamp: 'waiting', word: 'Waiting on you' };
   if (S.timeline && S.timeline.incidents.some(i => i.target === a.name && i.state !== 'resolved') || a.health === 'degraded' || a.health === 'error') return { lamp: 'bad', word: 'Has a problem' };
   const live = liveOf(a), busy = jobs.some(t => t.state === 'working') || (a.wake && a.wake.active === true);
-  if (live.length) return { lamp: busy || live.some(s => s.state === 'working') ? 'working' : 'on', word: [['working', 'working'], ['waiting', 'waiting on you'], ['open', 'open']].map(([state, word]) => [live.filter(s => s.state === state).length, word]).filter(([n]) => n).map(([n, word]) => `${n} ${word}`).join(', ') };
+  if (live.length) return { lamp: busy || live.some(s => s.state === 'working') ? 'working' : 'on', word: [['working', 'working'], ['waiting', 'waiting'], ['open', 'open']].map(([state, word]) => [live.filter(s => s.state === state).length, word]).filter(([n]) => n).map(([n, word]) => `${n}\u00a0${word}`).join(', ') };
   if (busy) return { lamp: 'working', word: 'Working' };
   if (a.health === 'offline') return { lamp: 'bad', word: 'Offline' };
   if (minutes < 15) return { lamp: 'on', word: 'Here now' };
