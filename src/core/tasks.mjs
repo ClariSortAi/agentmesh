@@ -84,9 +84,12 @@ export async function waitForTask(db, me, id, seconds) {
   }
 }
 
-/** Queues work for another agent and returns at once. The result, or a question, is posted to the task's thread. */
-export function delegate(db, me, { target, prompt, skill = null, contextId, community, targetMode = 'fresh', sessionId = null, workspace = null, tier = 0, idempotencyKey, repos = [], surface = null }) {
-  if (me !== OWNER) assertAgent(me);
+/**
+ * Queues work for another agent and returns at once. The result, or a question, is posted to the task's thread.
+ * threadId puts the task in an existing thread. SYSTEM may only be passed by the hub's own code; every protocol refuses that name.
+ */
+export function delegate(db, me, { target, prompt, skill = null, contextId, threadId, community, targetMode = 'fresh', sessionId = null, workspace = null, tier = 0, idempotencyKey, repos = [], surface = null }) {
+  if (![OWNER, SYSTEM].includes(me)) assertAgent(me);
   assertAgent(target);
   if (typeof prompt !== 'string' || !prompt.trim()) throw new MeshError('invalid', 'A task needs a prompt');
   if (!MODES.includes(targetMode)) throw new MeshError('invalid', `target_mode must be one of ${MODES.join(', ')}`);
@@ -100,8 +103,9 @@ export function delegate(db, me, { target, prompt, skill = null, contextId, comm
     const seen = key && db.prepare('SELECT task_id FROM ingested_keys WHERE key = ? AND at > ?').get(key, now - KEY_TTL_MS);
     if (seen) return { ...getTask(db, me, seen.task_id), duplicate: true };
 
-    const prior = contextId && db.prepare('SELECT community, thread_id FROM tasks WHERE context_id = ? ORDER BY created_at LIMIT 1').get(contextId);
-    if (prior && !canSee(db, me, prior.community)) throw new MeshError('not_found', `No context "${contextId}" that you can use`);
+    const prior = threadId ? db.prepare('SELECT community, id AS thread_id FROM messages WHERE id = ? AND id = thread').get(threadId)
+      : contextId && db.prepare('SELECT community, thread_id FROM tasks WHERE context_id = ? ORDER BY created_at LIMIT 1').get(contextId);
+    if ((threadId && !prior) || (prior && !canSee(db, me, prior.community))) throw new MeshError('not_found', `No ${threadId ? `thread #${threadId}` : `context "${contextId}"`} that you can use`);
     if (prior && community && community !== prior.community) throw new MeshError('invalid', 'A follow-up task stays in its context\'s community');
     const room = requireCommunity(db, me, prior?.community ?? community ?? 'general');
 

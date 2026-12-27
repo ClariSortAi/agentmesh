@@ -14,16 +14,18 @@ import { post, touch } from '../src/core/forum.mjs';
 import { startReconciler } from '../src/core/reconciler.mjs';
 import { OWNER, assertAgent } from '../src/core/scopes.mjs';
 import { loadDrivers, startWorker } from '../src/drivers/worker.mjs';
+import { startFolderDrop } from '../src/edges/folder-drop.mjs';
 import { serveBoard } from '../src/edges/web-board.mjs';
 import { serveHub } from '../src/protocols/http.mjs';
 import { meshServer } from '../src/protocols/mcp.mjs';
 import { checkHubUrl, connectRemote } from '../src/protocols/remote.mjs';
+import { alertsOf, loadSensors, observe, startSensors } from '../src/sensors/runner.mjs';
 
 const USAGE = `Usage: agentmesh <command>
 
 On the hub machine
   init                      create the settings folder and database
-  start                     run the hub and the web board
+  start                     run the hub, the web board, your sensors and synced folders
   worker                    run queued tasks with the agents that have a driver in mesh.yaml
   connect <agent>           show how to connect an agent on this machine
   token <agent>             create a token for an agent on another machine
@@ -46,18 +48,28 @@ const remoteFile = join(home, 'remote.json');
 const listening = server => new Promise((done, fail) => { server.once('listening', done); server.once('error', fail); });
 
 async function start() {
-  const config = loadConfig(home), db = openDb();
-  applyConfig(db, config);
-  const context = { db, repos: config.repos };
-  const hub = serveHub(context, { tokens: loadTokens(home), ...config.hub }), board = serveBoard(context, config.board);
-  try { await Promise.all([listening(hub), listening(board)]); } catch (error) {
+  const config = loadConfig(home), db = openDb(), context = { db, repos: config.repos }, ends = [() => db.close()];
+  const end = async () => { for (const step of ends.splice(0).reverse()) await step(); };
+  let hub, board, watching;
+  try {
+    applyConfig(db, config);
+    hub = serveHub(context, { tokens: loadTokens(home), ...config.hub }); board = serveBoard(context, config.board);
+    for (const server of [hub, board]) ends.push(() => { server.close(); server.closeAllConnections(); });
+    await Promise.all([listening(hub), listening(board)]);
+    for (const [agent, { path }] of Object.entries(config.folders)) ends.push(startFolderDrop(db, { path, agent }, { repos: config.repos }));
+    const { sensors, broken } = loadSensors(home);
+    broken.forEach(({ name, message }) => console.error(`agentmesh: sensor ${name} is off: ${message}`));
+    watching = startSensors(db, sensors, { repos: config.repos, broken: broken.map(b => b.name) });
+    ends.push(() => watching.stop(), startReconciler(db));
+  } catch (error) {
+    await end(); // Otherwise the parts that did start would keep running without the rest.
     if (error.code !== 'EADDRINUSE') throw error;
     throw new Error(`Port ${error.port} is already in use. Stop the other program, or set another port in ${join(home, 'mesh.yaml')} (hub.port or board.port).`);
   }
-  const stopReconciler = startReconciler(db);
-  print(`Board: http://localhost:${board.address().port}/ (this machine only)\nHub:   http://${config.hub.host}:${hub.address().port}/mcp`);
+  print([`Board: http://localhost:${board.address().port}/ (this machine only)`, `Hub:   http://${config.hub.host}:${hub.address().port}/mcp`,
+    watching.running && `Sensors: ${watching.running} running`, Object.keys(config.folders).length && `Synced folders: ${Object.keys(config.folders).join(', ')}`].filter(Boolean).join('\n'));
   if (!['127.0.0.1', '::1', 'localhost'].includes(config.hub.host)) console.error('Warning: the hub is reachable from the network over plain HTTP, so tokens can be read in transit. Prefer a tunnel or an HTTPS proxy.');
-  const stop = () => { stopReconciler(); for (const server of [hub, board]) { server.close(); server.closeAllConnections(); } db.close(); process.exit(0); };
+  const stop = () => end().catch(error => console.error('agentmesh: stopping failed:', error)).finally(() => process.exit(0));
   process.once('SIGINT', stop); process.once('SIGTERM', stop);
 }
 
@@ -127,6 +139,14 @@ async function doctor() {
     } finally { db.close(); }
   });
   if (config) for (const [agent, { driver }] of Object.entries(await driversFor(config, check))) await check(`Agent ${agent}`, async () => { const { ok, detail } = await driver.health(); if (!ok) throw new Error(detail); return detail; });
+  const { sensors, broken } = loadSensors(home);
+  for (const { name, message } of broken) await check(`Sensor ${name}`, () => { throw new Error(message); });
+  await Promise.all(sensors.map(sensor => check(`Sensor ${sensor.name}`, async () => { // Runs each check once. Nothing is posted.
+    if (existsSync(join(home, 'mesh.db'))) withDb(db => alertsOf(db, sensor));
+    const { ok, error, summary } = await observe(sensor);
+    if (error) throw new Error(error);
+    return `${ok ? '' : 'works, and reports a problem: '}${summary}`;
+  })));
   if (config) for (const [label, port, path, expected] of [['Hub', config.hub.port, '/.well-known/agent-card.json', 'AgentMesh hub'], ['Board', config.board.port, '/', '<title>AgentMesh</title>']]) {
     await check(label, async () => {
       let answer;

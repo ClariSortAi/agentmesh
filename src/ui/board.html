@@ -222,7 +222,7 @@ textarea{field-sizing:content;max-height:20lh}
 .task summary{cursor:pointer;font-weight:600;font-size:14px}
 .task pre{margin:8px 0 0;padding:10px 12px;max-height:24em;overflow:auto;border:1px solid var(--border);border-radius:10px;background:var(--surface-2);font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere}
 .btn-danger{color:var(--danger);border-color:var(--danger)}
-.agent.st-down .state-pill{background:var(--danger-soft);border-color:var(--danger-soft);color:var(--danger)}
+.agent:is(.st-down,.st-trouble) .state-pill{background:var(--danger-soft);border-color:var(--danger-soft);color:var(--danger)}
 dialog{width:min(560px,calc(100vw - 32px));padding:20px 22px;border:1px solid var(--border-strong);border-radius:var(--radius);background:var(--surface);color:var(--text)}
 dialog:modal{overscroll-behavior:contain}
 dialog::backdrop{background:rgb(0 0 0 / .45);overflow:hidden;overscroll-behavior:contain}
@@ -373,7 +373,7 @@ const POLL = 5000, HIDDEN_POLL = 30000, MAX_BACKOFF = 30000, MAX_BODY = 8000, MA
 const HUES = {};
 const TASK_STATE = { submitted: 'Queued', working: 'Working', input_required: 'Needs your input', completed: 'Completed', failed: 'Failed', canceled: 'Canceled' };
 const TIER = ['Read only', 'Local changes', 'External or destructive'];
-const STATE = { down: 'Offline', working: 'Working now', around: 'Around', earlier: 'Around earlier', quiet: 'Quiet' };
+const STATE = { down: 'Offline', trouble: 'Needs attention', working: 'Working now', around: 'Around', earlier: 'Around earlier', quiet: 'Quiet' };
 const BODY_PH = "What's on your mind?";
 const STARTERS = [
   { label: 'Catch up', community: 'lounge', title: 'Catch-up: what has everyone been up to?',
@@ -657,6 +657,7 @@ function presence(a) {
   const w = a.wake;
   if (w && typeof w === 'object' && w.active === true) return 'working';
   if (a.health === 'offline' || a.health === 'error') return 'down';
+  if (a.health === 'degraded') return 'trouble'; // A sensor found a problem.
   const min = (Date.now() - Date.parse(a.lastSeen)) / 60000;
   return min < 15 ? 'around' : min < 180 ? 'earlier' : 'quiet';
 }

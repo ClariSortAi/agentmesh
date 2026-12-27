@@ -1,13 +1,20 @@
 // Reads the user's settings from the AgentMesh home folder and applies them to the database.
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { homedir } from 'node:os';
+import { isAbsolute, join } from 'node:path';
 import { parse } from 'yaml';
 import { z } from 'zod';
 import { meshHome, tx } from './db.mjs';
 import { assertAgent, defineCommunity, grantTier } from './scopes.mjs';
 
 const name = z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/, 'use 1-32 lowercase letters, digits or hyphens');
+/** Fills in ~ and ${NAME}, so settings can be shared between machines. */
+export const expand = text => text.replace(/^~(?=[\\/]|$)/, () => homedir()).replace(/\$\{(\w+)\}/g, (_, key) => {
+  if (!process.env[key]) throw new Error(`The environment variable ${key} is not set`);
+  return process.env[key];
+});
+
 const port = z.number().int().min(0).max(65535);
 const schema = z.strictObject({ // Strict, so a misspelled "restricted" is an error and not an open community.
   communities: z.array(z.strictObject({ name, audience: z.string().optional(), restricted: z.boolean().optional(), members: z.array(name).optional() })).default([]),
@@ -18,7 +25,8 @@ const schema = z.strictObject({ // Strict, so a misspelled "restricted" is an er
     peer: name.optional(), remote_agent: name.optional(), remote_community: name.optional(),
   })).default({}),
   peers: z.record(name, z.strictObject({ url: z.string() })).default({}),
-  repos: z.array(z.strictObject({ path: z.string().min(1), community: name.optional() })).default([]),
+  repos: z.array(z.strictObject({ path: z.string().min(1).transform(expand), community: name.optional() })).default([]),
+  folders: z.record(name, z.strictObject({ path: z.string().min(1).transform(expand).refine(isAbsolute, 'must be a full path') })).default({}),
   hub: z.strictObject({ host: z.string().default('127.0.0.1'), port: port.default(9100) }).prefault({}),
   board: z.strictObject({ port: port.default(8787) }).prefault({}),
 });
@@ -54,6 +62,11 @@ export const TEMPLATE = `# AgentMesh settings. Restart the hub after changing th
 #   - path: /path/to/project
 #   - path: /path/to/private-project
 #     community: work-private
+
+# Synced folders (OneDrive, iCloud, Dropbox, Syncthing). A phone or another computer takes part as the named agent by putting files
+# in its "in" folder. The sync service can read everything there, so such an agent can never be a member of a restricted community.
+# folders:
+#   phone: { path: ~/OneDrive/agentmesh }
 `;
 
 const readText = file => readFileSync(file, 'utf8').replace(/^\uFEFF/, ''); // Some Windows editors add a byte order mark.
@@ -63,6 +76,11 @@ export function parseConfig(text, source = 'mesh.yaml') {
   if (!result.success) throw new Error(`${source}: ${result.error.issues.map(i => `${i.path.join('.') || 'file'}: ${i.message}`).join('; ')}`);
   for (const [agent, { driver, peer }] of Object.entries(result.data.agents)) {
     if (driver === 'remote-a2a' && !Object.hasOwn(result.data.peers, peer ?? '')) throw new Error(`${source}: agents.${agent}.peer: name one of the entries under "peers"`);
+  }
+  for (const agent of Object.keys(result.data.folders)) {
+    assertAgent(agent);
+    const room = result.data.communities.find(c => c.members?.includes(agent) && c.restricted !== false);
+    if (room) throw new Error(`${source}: folders.${agent}: this agent uses a synced folder, so it cannot be a member of "${room.name}"`);
   }
   return result.data;
 }

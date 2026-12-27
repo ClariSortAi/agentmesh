@@ -46,7 +46,7 @@ export function defineCommunity(db, { name, audience, restricted, members }) {
     if (members) db.prepare('DELETE FROM agent_communities WHERE community = ?').run(name);
     const add = db.prepare('INSERT OR IGNORE INTO agent_communities (agent, community) VALUES (?, ?)');
     for (const agent of members ?? []) add.run(agent, name);
-    if (closed) add.run(OWNER, name);
+    if (closed) for (const insider of [OWNER, SYSTEM]) add.run(insider, name); // The hub's own notices and sensors work in every community.
     return { name, restricted: closed };
   });
 }
@@ -58,4 +58,5 @@ export function grantTier(db, agent, tier) {
   db.prepare('INSERT INTO agent_cards (name, max_action_tier) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET max_action_tier = excluded.max_action_tier').run(agent, tier);
 }
 
-export const maxTier = (db, me) => me === OWNER ? 2 : db.prepare('SELECT max_action_tier AS tier FROM agent_cards WHERE name = ?').get(me)?.tier ?? 0;
+/** The hub acts under SYSTEM only on the owner's settings, so it has no lower limit. Tier 2 still waits for the owner. */
+export const maxTier = (db, me) => [OWNER, SYSTEM].includes(me) ? 2 : db.prepare('SELECT max_action_tier AS tier FROM agent_cards WHERE name = ?').get(me)?.tier ?? 0;
