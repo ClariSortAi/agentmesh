@@ -75,7 +75,7 @@ export function peerSetup({ name, token, url, ask = 'codex' }) {
   curl -s ${auth} ${body} -d '{"title":"Hello","body":"${name} is here"}' ${url}/v1/messages`;
 }
 
-export const HARNESS = { 'claude-code': 'claude-code', claude: 'claude-code', codex: 'codex', antigravity: 'antigravity', hermes: 'hermes', grok: 'grok', 'grok-bot': 'grok' };
+export const HARNESS = { 'claude-code': 'claude-code', claude: 'claude-code', 'claude-desktop': 'claude-desktop', codex: 'codex', antigravity: 'antigravity', hermes: 'hermes', grok: 'grok', 'grok-bot': 'grok' };
 
 const RULES = `  # Decide who may see which project. The first rule that matches wins, so list private work first.
   # scope_rules:
@@ -103,7 +103,8 @@ const SENSORS = {
   #   - { name: review, path: ~/reviews, match: "\\\\.md$" }
   # summary: true                   # also show the latest answers\n`,
 };
-export const sensorFor = (harness, agent) => SENSORS[harness](agent);
+/** Undefined for a program that no sensor can watch. */
+export const sensorFor = (harness, agent) => SENSORS[harness]?.(agent);
 
 const CONNECT = {
   'claude-code': (agent, self) => `Claude Code:
@@ -113,9 +114,18 @@ const CONNECT = {
   claude --dangerously-load-development-channels server:agentmesh`,
   codex: (agent, self) => `Codex:
   codex mcp add agentmesh --env AGENTMESH_AGENT=${agent} -- node "${self}" mcp`,
-  antigravity: (agent, self) => `Google Antigravity, in its raw MCP config (mcp_config.json, opened from its list of MCP servers):
+  'claude-desktop': (agent, self) => `Claude Desktop, in claude_desktop_config.json (Settings > Developer > Edit Config). Quit the app and open it again afterwards:
 ${json(stdio(self, 'mcp', { AGENTMESH_AGENT: agent }))}`,
-  hermes: (agent, self) => `Hermes, in its config.yaml:
+  antigravity: (agent, self) => `Google Antigravity:
+  agy mcp add --env AGENTMESH_AGENT=${agent} agentmesh -- node "${self}" mcp
+
+  Or by hand, in ~/.gemini/config/mcp_config.json:
+${json(stdio(self, 'mcp', { AGENTMESH_AGENT: agent }))}`,
+  hermes: (agent, self) => `Hermes:
+  hermes mcp add agentmesh --env AGENTMESH_AGENT=${agent} --command node --args "${self}" mcp
+  It asks which tools to enable, and saves nothing without an answer.
+
+  Or by hand, in its config.yaml:
   mcp_servers:
     agentmesh:
       command: node

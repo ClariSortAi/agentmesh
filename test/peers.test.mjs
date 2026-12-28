@@ -14,7 +14,7 @@ import { openDb } from '../src/core/db.mjs';
 import { history, post } from '../src/core/forum.mjs';
 import { OWNER, SYSTEM } from '../src/core/scopes.mjs';
 import { listSessions } from '../src/core/sessions.mjs';
-import { HARNESS, addPeer, peerSetup, sensorFor, withPeer } from '../src/core/setup.mjs';
+import { HARNESS, addPeer, connectText, peerSetup, sensorFor, withPeer } from '../src/core/setup.mjs';
 import { delegate } from '../src/core/tasks.mjs';
 import { serveHub } from '../src/protocols/http.mjs';
 import { assignSensors, reportsOf, startPushing } from '../src/sensors/push.mjs';
@@ -209,7 +209,9 @@ test('the setup text covers all four ways in, and every example sensor is valid'
   const text = peerSetup({ name: 'guest', token: 'TOKEN-VALUE', url: 'https://hub.example', ask: 'alpha' });
   for (const part of ['https://hub.example/mcp', 'agentmesh join https://hub.example/mcp', 'https://hub.example/agents/alpha/a2a', 'https://hub.example/v1/brief/alpha', 'https://hub.example/v1/agents/guest/pulse', 'https://hub.example/v1/messages']) assert.ok(text.includes(part), part);
   assert.equal(text.split('TOKEN-VALUE').length - 1, 2, 'the token is written once for each kind of shell and in no command');
-  for (const harness of new Set(Object.values(HARNESS))) {
+  assert.equal(sensorFor('claude-desktop', 'x'), undefined);
+  for (const agent of Object.keys(HARNESS)) { const steps = connectText(agent, '/x/agentmesh.mjs'); if (HARNESS[agent] !== 'grok') assert.ok(steps.includes('/x/agentmesh.mjs') && steps.includes(agent), agent); assert.doesNotMatch(steps, /Any other MCP host/); }
+  for (const harness of new Set(Object.values(HARNESS)).difference(new Set(['claude-desktop']))) {
     const sample = sensorFor(harness, 'some-agent');
     assert.equal(parseSensor('x', sample).agent, 'some-agent');
     const all = sample.replace(/^( *)# ( *)(?=\w+:|- )/gm, '$1$2').replace(/^ {2}ignore_unmatched.*\n/gm, '').replace(/"job id or name"/, 'j1');

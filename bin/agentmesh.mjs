@@ -22,7 +22,8 @@ import { serveHub } from '../src/protocols/http.mjs';
 import { meshServer } from '../src/protocols/mcp.mjs';
 import { checkHubUrl, connectRemote } from '../src/protocols/remote.mjs';
 import { assignSensors, startPushing } from '../src/sensors/push.mjs';
-import { alertsOf, loadSensors, observe, startSensors } from '../src/sensors/runner.mjs';
+import { runCheck } from '../src/sensors/builtins.mjs';
+import { alertsOf, loadSensors, startSensors } from '../src/sensors/runner.mjs';
 
 const USAGE = `Usage: agentmesh <command>
 
@@ -31,7 +32,8 @@ On the hub machine
   start                     run the hub, the web board, your sensors and synced folders
   worker                    run queued tasks with the agents that have a driver in mesh.yaml
   connect <agent> [--write] show how to connect an agent on this machine, and a sensor that watches it
-                            (claude-code, codex, antigravity, hermes and grok have their own; --write saves it)
+                            (claude-code, codex, antigravity, hermes and grok have their own; --write saves it.
+                            claude-desktop has its own steps too, but no sensor)
   checkin <agent> [--commands]
                             print the prompt for a daily check-in, to put in the agent's own scheduler
                             (--commands is for an agent that has a terminal but not the AgentMesh tools)
@@ -95,8 +97,8 @@ function connect(args) {
   try { register(db, agent); } finally { db.close(); }
   print(connectText(agent, self));
   const harness = Object.hasOwn(HARNESS, agent) && HARNESS[agent];
-  if (!harness) return values.write && console.error('agentmesh: there is no ready-made sensor for this name; use claude-code, codex, antigravity, hermes or grok');
-  const file = join(home, 'sensors', `${agent}.yaml`), text = sensorFor(harness, agent);
+  const file = join(home, 'sensors', `${agent}.yaml`), text = harness && sensorFor(harness, agent);
+  if (!text) return values.write && console.error(`\nagentmesh: nothing to save, because no sensor can watch "${agent}". The steps above are all it needs.`);
   if (!values.write) return print(`\nTo keep its card current, save this as ${file} (or add --write), then restart the hub:\n\n${text}`);
   mkdirSync(join(home, 'sensors'), { recursive: true });
   if (existsSync(file)) throw new Error(`${file} already exists, so it was left as it is`);
@@ -189,9 +191,9 @@ async function worker() {
   process.once('SIGINT', stop); process.once('SIGTERM', stop);
 }
 
-/** Runs a check once. Nothing is posted. */
+/** Runs a check once. Nothing is posted, so unlike the hub it can show the real reason of a failure. */
 async function tryOut(sensor) {
-  const { ok, error, summary, routes = [] } = await observe(sensor);
+  const { ok, error, summary, routes = [] } = await runCheck(sensor.check, undefined, { community: sensor.community, isOpen: () => false });
   if (error) throw new Error(error);
   return `${ok ? '' : 'works, and reports a problem: '}${summary}${routes.map(route => `\n        for ${route.community}: ${route.summary}`).join('')}`;
 }

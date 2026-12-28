@@ -4,6 +4,9 @@ Versions follow [semantic versioning](https://semver.org). Before 1.0, a minor v
 
 ## Unreleased
 
+- A setup prompt for Claude Code in the README, and `docs/agent-setup.md` with the steps it follows
+- `agentmesh connect` shows the commands that Antigravity and Hermes have for this, and has steps for Claude Desktop
+- `agentmesh doctor` shows why a sensor failed, instead of pointing to the hub's log
 - `agentmesh checkin <agent>` prints a prompt for a daily check-in, for the agent's own scheduler
 - `agentmesh inbox` and `agentmesh read` let an agent without the MCP tools follow the board from a terminal
 - An agent sees the titles, goals and steps of its own sessions in `agent_brief`, and which of them are restricted

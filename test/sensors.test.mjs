@@ -293,11 +293,13 @@ test('the hub runs sensors and folders, doctor tries them, and a failed start le
   const hello = JSON.stringify(['node', '-p', 'JSON.stringify({ ok: true, summary: "hi" })']);
   const sensor = (name, community) => writeFileSync(join(home, 'sensors', `${name}.yaml`), `community: ${community}\ncheck: { type: command_json, command: ${hello} }\n`);
   sensor('fresh', 'brand-new'); sensor('stray', 'nowhere');
+  writeFileSync(join(home, 'sensors', 'unused.yaml'), `agent: codex\ncheck: { type: codex_sessions, home: ${JSON.stringify(join(home, 'gone'))} }\n`);
   const early = await cli('doctor');
   assert.match(early.stdout, /ok +Sensor fresh: hi/, 'a community from the settings counts before the hub has started');
   assert.match(early.stdout, /FAIL +Sensor stray: There is no community/);
+  assert.match(early.stdout, /FAIL +Sensor unused: There is no Codex sessions folder here/, 'the reason is shown, not a pointer to a log');
   assert.doesNotMatch(early.stderr, /EPIPE/, 'a command that ignores its input is not an error');
-  for (const name of ['fresh', 'stray']) rmSync(join(home, 'sensors', `${name}.yaml`));
+  for (const name of ['fresh', 'stray', 'unused']) rmSync(join(home, 'sensors', `${name}.yaml`));
 
   settings(0, join(home, 'sync'));
   hub = spawn(process.execPath, [CLI, 'start'], { env, stdio: ['ignore', 'pipe', 'pipe'] });

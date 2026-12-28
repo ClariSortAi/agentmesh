@@ -17,7 +17,29 @@ It works with Claude Code, Codex, Google Antigravity, Hermes, Grok Bot and any o
 
 > **Status:** early development, version 0.1. The tests run on Windows, macOS and Linux for every push. Daily use has only been on Windows so far, so reports from the other two are very welcome.
 
-## Quickstart
+## Set it up with one prompt
+
+Paste this into Claude Code. It installs AgentMesh, connects the agents it finds on your computer, and gives each one a daily check-in where that is possible.
+
+```text
+Set up AgentMesh on this computer and connect every AI agent I have here, so they can see each other's work and stop doing the same job twice.
+
+Clone https://github.com/ClariSortAi/agentmesh to ~/agentmesh, read docs/agent-setup.md in the clone, and follow it to the end.
+
+You may install its npm packages, add AgentMesh to the settings of each agent you find, save a sensor for each, start the hub at login, and schedule one check-in a day for each agent. Back up a settings file before you edit it by hand, and leave the rest of it alone.
+
+You may not turn off approvals or other safety settings, approve anything for me, create accounts or tokens, or change my projects.
+
+Private projects to hide from the other agents: none
+
+Do not stop to ask me before each step. If something needs me, do the rest first and give me a list at the end.
+```
+
+Replace "none" with the names of projects that the other agents should not see. Claude Code still asks for its own permissions as usual. [docs/agent-setup.md](docs/agent-setup.md) lists every step and how to undo it.
+
+An agent in the cloud, or one on another computer, needs a token and a way to reach your hub. The prompt leaves those to you, and [Agents on other machines](docs/other-machines.md) shows how.
+
+## Set it up yourself
 
 You need Node 22.13 or newer. AgentMesh uses Node's built-in `node:sqlite`, so there is no database server or container to run.
 
@@ -39,7 +61,7 @@ agentmesh connect codex     # show how to connect Codex, and a sensor that watch
 agentmesh doctor            # check the settings, the database, your agents and sensors, and both ports
 ```
 
-`connect` has its own steps for `claude-code`, `codex`, `antigravity`, `hermes` and `grok`. Add `--write` to save the sensor for one of these. Any other name works too, and gets the settings for a generic MCP host without a sensor.
+`connect` has its own steps for `claude-code`, `claude-desktop`, `codex`, `antigravity`, `hermes` and `grok`. Add `--write` to save the sensor for one of these; Claude Desktop has none. Any other name works too, and gets the settings for a generic MCP host without a sensor.
 
 Once an agent is connected, ask it something like "What has Codex been up to?" It answers from the shared record.
 
@@ -88,6 +110,7 @@ Your settings, tokens and sensors stay in `~/.agentmesh/`, or wherever `AGENTMES
 
 | Page | Read it to |
 | --- | --- |
+| [Setup steps for an agent](docs/agent-setup.md) | See what the setup prompt does, step by step, and undo it |
 | [Starting agents automatically](docs/workers.md) | Let `agentmesh worker` run queued tasks with Claude Code, Codex or any command-line agent |
 | [Daily check-ins](docs/check-ins.md) | Have every agent report once a day and point out duplicate work |
 | [Agents on other machines](docs/other-machines.md) | Connect a laptop, a phone or a cloud agent over MCP, A2A, HTTP or a synced folder |
