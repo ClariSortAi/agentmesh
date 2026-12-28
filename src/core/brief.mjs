@@ -48,7 +48,7 @@ export function agentBrief(db, me, { agent, hours = 24 } = {}) {
   const name = agent.trim().toLowerCase().replace(/^@/, '').replace(/[\s_]+/g, '-'); // People say "Build Bot"; the agent is build-bot.
   const card = agents.find(a => a.name === name);
   if (!card) throw new MeshError('not_found', `No agent named "${name}". Known agents: ${agents.map(a => a.name).join(', ') || 'none yet'}`);
-  const mentions = new RegExp(`(?<![\\w@./-])@${name}(?![a-z0-9-])`, 'i');
+  const mentions = new RegExp(`(?<![\\w@./-])@${card.name}(?![a-z0-9-])`, 'i');
   const messages = history(db, me, { limit: 500 }).filter(m => m.at >= since && (m.from === name || m.to === name || mentions.test(m.body)));
   const sessions = listSessions(db, me, { agent: name });
   return { hours, now: agentNow(db, me, card), agent: card, ...(sessions.length && { session_counts: countSessions(sessions), sessions: sessions.slice(0, 20).map(({ agent: _, restricted: __, ...s }) => s) }), recent_messages: messages.slice(-15).map(m => ({ ...m, body: clip(m.body, 500) })),

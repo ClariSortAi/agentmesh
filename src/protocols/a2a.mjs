@@ -76,7 +76,7 @@ function rpcError(error, me, method) {
   if (error instanceof RpcError) return { code: error.rpc, message: error.message };
   if (error instanceof MeshError) return { code: RPC[error.code] ?? -32603, message: error.message, data: { error: error.code, status: error.status } };
   if (error instanceof z.ZodError) return { code: -32602, message: error.issues.map(i => `${i.path.join('.') || 'params'}: ${i.message}`).join('; ') };
-  console.error(`agentmesh: A2A ${method} failed for ${me}:`, error);
+  console.error('agentmesh: A2A %s failed for %s:', method, me, error);
   return { code: -32603, message: 'Internal error' };
 }
 

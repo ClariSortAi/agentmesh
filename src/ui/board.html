@@ -585,12 +585,12 @@ async function api(path, body) {
   const offline = () => Object.assign(new Error("Can't reach the hub."), { offline: true });
   let res;
   try { res = await fetch(path, init); } catch (error) {
-    console.warn(`board: ${path} unreachable`, error);
+    console.warn('board: %s unreachable', path, error);
     throw offline();
   }
   let data = null;
   try { data = await res.json(); } catch (error) {
-    console.warn(`board: ${path} answered ${res.status} without JSON`, error);
+    console.warn('board: %s answered %d without JSON', path, res.status, error);
     if (error.name === 'TimeoutError' || error.name === 'AbortError') throw offline();
   }
   if (!res.ok) throw Object.assign(new Error((data && typeof data.error === 'string' && data.error) || `The hub answered ${res.status}.`), { status: res.status });
@@ -1113,7 +1113,7 @@ function applyThreads(raw, quiet) {
     if (!it) L.items.set(t.id, it = rowFor(t.id, who));
     const unread = seenUpTo(t.id) < t.lastId, live = t.taskState && ['working', 'input_required', 'submitted'].includes(t.taskState);
     setText(it.title, titleOf(t)); setTime(it.time, t.lastAt);
-    setText(it.last, (t.last.from === HUB || (t.last.from === t.from && !t.replies) ? '' : `${nameOf(t.last.from)}: `) + t.last.text.replace(about ? LEAD : /^$/, '').trim());
+    setText(it.last, (t.last.from === HUB || (t.last.from === t.from && !t.replies) ? '' : `${nameOf(t.last.from)}: `) + (about ? t.last.text.replace(LEAD, '') : t.last.text).trim());
     it.li.classList.toggle('unread', unread);
     const parts = [who === t.from || who === HUB ? `${nameOf(t.from)}${t.to ? ` to ${toName(t.to)}` : ''}` : 'Sensor report', !S.room && t.room, t.replies && plural(t.replies, 'reply', 'replies')].filter(Boolean), key = `${unread}|${t.taskState}|${parts.join('|')}`;
     if (it.key !== key) { it.key = key; it.meta.replaceChildren(...[live && h('span', { class: `flag ${TASK_CLASS[t.taskState] ?? ''}` }, TASK_STATE[t.taskState]), ...parts.map(p => h('span', null, p)), unread && h('span', { class: 'sr-only' }, 'unread')].filter(Boolean)); }
