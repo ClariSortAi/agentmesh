@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -41,6 +41,14 @@ test('processes starting together on a new database all succeed and migrate it o
     return [exit, out.trim().split('\n').at(-1)];
   }));
   assert.deepEqual(results, Array(5).fill([0, '6']));
+});
+
+test('only the account that made it can read a new database', t => {
+  const home = join(tempDir(t), 'home'), file = join(home, 'mesh.db'), db = openDb(file);
+  post(db, 'alpha', { body: 'private' });
+  const found = [home, file, `${file}-wal`].map(path => (statSync(path).mode & 0o777).toString(8));
+  db.close();
+  if (process.platform !== 'win32') assert.deepEqual(found, ['700', '600', '600']); // Windows has no such modes; there the account's own folder keeps others out.
 });
 
 test('a failed transaction leaves nothing behind, including nested work', t => {

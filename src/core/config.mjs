@@ -124,7 +124,7 @@ export function loadPeerTokens(home = meshHome()) {
 export function issueToken(agent, home = meshHome()) {
   const token = randomBytes(32).toString('base64url'), file = join(home, 'secrets.json'), draft = `${file}.${process.pid}.tmp`;
   const tokens = checkTokens({ ...loadTokens(home), [assertAgent(agent)]: token });
-  mkdirSync(home, { recursive: true });
+  mkdirSync(home, { recursive: true, mode: 0o700 });
   writeFileSync(draft, `${JSON.stringify(tokens, null, 2)}\n`, { mode: 0o600 }); // Written aside and renamed, so a crash cannot leave half a file.
   renameSync(draft, file);
   return token;

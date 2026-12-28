@@ -214,6 +214,7 @@ test('the setup text covers all four ways in, and every example sensor is valid'
     assert.equal(parseSensor('x', sample).agent, 'some-agent');
     const all = sample.replace(/^( *)# ( *)(?=\w+:|- )/gm, '$1$2').replace(/^ {2}ignore_unmatched.*\n/gm, '').replace(/"job id or name"/, 'j1');
     assert.ok(parseSensor('x', all).check.type, `${harness}: the commented options are valid too`);
+    if (harness === 'claude-code') assert.equal(parseSensor('x', all).check.goals, true, 'the sensor file shows how to turn goals on');
   }
 });
 

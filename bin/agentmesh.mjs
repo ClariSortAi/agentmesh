@@ -104,7 +104,7 @@ function peer([action, ...args]) {
   if (action !== 'add' || !name || rest.length) throw new Error('Usage: agentmesh peer add <name> [--tier 0|1|2] [--communities a,b] [--url https://hub]');
   if (values.tier !== undefined && !/^[012]$/.test(values.tier)) throw new Error('--tier must be 0, 1 or 2');
   if (values.url) checkHubUrl(values.url, '/');
-  mkdirSync(home, { recursive: true });
+  mkdirSync(home, { recursive: true, mode: 0o700 });
   const { token, config, tier, restricted } = addPeer(home, name, { tier: values.tier === undefined ? undefined : Number(values.tier), communities: (values.communities ?? []).flatMap(list => list.split(',')).map(room => room.trim()).filter(Boolean) });
   withDb(db => { applyConfig(db, config); register(db, name); });
   const limits = ['read and discuss only', 'also local changes that can be undone', 'also external or destructive work, which always asks you first'][tier];
@@ -135,7 +135,7 @@ async function join_([url]) {
   if (probe.status === 401) throw new Error('The hub refused this token');
   if (probe.status !== 405) throw new Error(`That address answered ${probe.status}; it does not look like an AgentMesh hub`);
   const agent = assertAgent(probe.headers.get('x-agentmesh-agent')), saved = joined(), before = saved?.url === url ? saved : null, first = before?.agent ?? agent, tokens = { ...before?.tokens, [agent]: token }, draft = `${remoteFile}.${process.pid}.tmp`;
-  mkdirSync(join(home, 'sensors'), { recursive: true });
+  mkdirSync(join(home, 'sensors'), { recursive: true, mode: 0o700 });
   writeFileSync(draft, `${JSON.stringify({ url, agent: first, token: tokens[first], tokens }, null, 2)}\n`, { mode: 0o600 });
   renameSync(draft, remoteFile);
   print(`Joined as ${agent}. Add this MCP server to the agent on this machine${first === agent ? '' : ` (with AGENTMESH_AGENT=${agent} in its environment, because ${first} is joined here too)`}:\n${bridgeText(self)}
@@ -238,7 +238,7 @@ const withDb = run => { const db = openDb(); try { return run(db); } finally { d
 const caller = () => callerOf(process.env.AGENTMESH_AGENT, process.stdin.isTTY);
 const commands = {
   init() {
-    for (const folder of ['', 'sensors', 'drivers']) mkdirSync(join(home, folder), { recursive: true });
+    for (const folder of ['', 'sensors', 'drivers']) mkdirSync(join(home, folder), { recursive: true, mode: 0o700 });
     const file = join(home, 'mesh.yaml');
     if (!existsSync(file)) writeFileSync(file, TEMPLATE);
     withDb(db => applyConfig(db, loadConfig(home)));

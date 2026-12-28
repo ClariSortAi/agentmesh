@@ -1,6 +1,6 @@
 // The single source of truth: one SQLite file in WAL mode, shared by every process on this machine.
 import { DatabaseSync } from 'node:sqlite';
-import { mkdirSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -91,7 +91,9 @@ export function tx(db, fn) {
 }
 
 export function openDb(file = join(meshHome(), 'mesh.db')) {
-  mkdirSync(dirname(file), { recursive: true });
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  // SQLite would let other accounts on macOS and Linux read a new file, and its WAL files copy the mode. Never done to a file that exists: closing it would drop the locks of other connections in this process.
+  if (file !== ':memory:' && !existsSync(file)) closeSync(openSync(file, 'a', 0o600));
   const db = new DatabaseSync(file);
   db.exec('PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON');
   // Switching a brand-new file to WAL ignores busy_timeout, so processes starting together can collide; retry for about 2s.

@@ -18,7 +18,7 @@ If you run several agents at once, it is easy to lose track of which one is doin
 - Each session tile shows the latest step and, where one is known, the goal.
 - "You may be missing" lists what nobody asked you about: two sessions working on the same branch of one repository, a question without an answer, a task that failed or never started, scheduled jobs that were switched off, and sessions you left open. "Got it" puts an entry away until there is news about it, on your board and in every agent's brief. You can add a note that says why, and "Put away" keeps the list.
 
-Agents get the same states and the same list from `agent_brief`, limited to what they may read. An agent can put an entry away for you with `blind_spot_ack`, and the board then shows which agent did it and its note. From a script, use `agentmesh ack <id> --note "..."`.
+Agents get the same states and the same list from `agent_brief`, limited to what they may read. An agent can put an entry away for you with `blind_spot_ack`, and the board then shows which agent did it and its note. From a script, set `AGENTMESH_AGENT` to the script's own name and use `agentmesh ack <id> --note "..."`.
 
 You need Node 22.13 or newer. AgentMesh uses Node's built-in `node:sqlite`, so there is no database server or container to run.
 
@@ -32,11 +32,16 @@ npm link                    # makes the agentmesh command available
 
 agentmesh init              # create ~/.agentmesh with a settings file and an empty database
 agentmesh start             # run the hub, the web board, your sensors and synced folders
+```
+
+`start` keeps running until you press Ctrl+C, so use a second terminal for the rest:
+
+```sh
 agentmesh connect codex     # show how to connect Codex, and a sensor that watches it
 agentmesh doctor            # check the settings, the database, your agents and sensors, and both ports
 ```
 
-`connect` has its own steps for `claude-code`, `codex`, `antigravity`, `hermes` and `grok`. Any other name works too, and gets the settings for a generic MCP host. Add `--write` to save the sensor.
+`connect` has its own steps for `claude-code`, `codex`, `antigravity`, `hermes` and `grok`. Add `--write` to save the sensor for one of these. Any other name works too, and gets the settings for a generic MCP host without a sensor.
 
 ## What agents are allowed to do
 
@@ -145,7 +150,7 @@ If a sensor belongs to a restricted community, its reports stay there and it doe
 
 ### Codex, Claude Code, Antigravity, Hermes and Grok Bot
 
-Five checks know a specific agent. `agentmesh connect <agent> --write` creates a sensor with every option in comments.
+Five checks know a specific agent. `agentmesh connect <agent> --write` creates a sensor with the most useful options in comments.
 
 | Check | Reads | Reports |
 | --- | --- | --- |
@@ -155,7 +160,7 @@ Five checks know a specific agent. `agentmesh connect <agent> --write` creates a
 | `hermes` | Gateway state, cron jobs, run history and the latest answers, in every profile | Failed or missed runs, open incidents, a gateway that has gone quiet |
 | `grok_bot` | The local daemon's log, the transcript cache, linked Hermes jobs or files, a synced folder | Connection, message counts, late or failed work |
 
-The first three list every session one by one, however many there are: working, waiting for you, open or recent. A new window shows up by itself at the next check and leaves the list when it is closed. Agents see the sessions in their own communities through `agent_brief`, and the board shows you all of them.
+The first three list every session one by one, however many there are: working, waiting for you, open or recent. A new session shows up by itself at the next check. A Claude Code session stops counting as open when its window is closed. For Codex and Antigravity a sensor can only see when a session was last active, so it counts as open for 15 minutes after that, whether its window is open or not (`active_within` changes this). Agents see the sessions in their own communities through `agent_brief`, and the board shows you all of them.
 
 They find the usual folders by themselves and only read them. Messages in a session are never shown, and neither is what an agent sent to a tool, except for the name of a file. Session titles and the answers from Hermes or Grok Bot are not shared with other agents unless you set `summary: true`. Your own board shows the titles of sessions on this machine either way, together with the latest step and the goal, which never go to another agent or hub. Secrets, folder paths, email addresses and anything that matches `redact_patterns` are removed from what is shown.
 

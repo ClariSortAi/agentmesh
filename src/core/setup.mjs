@@ -85,7 +85,9 @@ const RULES = `  # Decide who may see which project. The first rule that matches
   # redact_patterns: ["Project Name"]
   # summary: true                   # also show session titles`;
 const SENSORS = {
-  'claude-code': agent => `agent: ${agent}\nevery: 1m\ncheck:\n  type: claude_sessions\n${RULES}\n`,
+  'claude-code': agent => `agent: ${agent}\nevery: 1m\ncheck:\n  type: claude_sessions\n${RULES}
+  # goals: true                     # have a small model write the goal of each busy session; uses your Claude plan
+  # goal_model: haiku\n`,
   codex: agent => `agent: ${agent}\nevery: 1m\ncheck:\n  type: codex_sessions\n${RULES}\n`,
   antigravity: agent => `agent: ${agent}\nevery: 1m\ncheck:\n  type: antigravity\n${RULES}\n`,
   hermes: agent => `agent: ${agent}\nevery: 5m\nmessage: Hermes needs attention\ncheck:\n  type: hermes
