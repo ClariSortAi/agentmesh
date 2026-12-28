@@ -30,7 +30,7 @@ On the hub machine
   start                     run the hub, the web board, your sensors and synced folders
   worker                    run queued tasks with the agents that have a driver in mesh.yaml
   connect <agent> [--write] show how to connect an agent on this machine, and a sensor that watches it
-                            (claude-code, codex, hermes and grok have their own; --write saves it)
+                            (claude-code, codex, antigravity, hermes and grok have their own; --write saves it)
   peer add <name> [--tier 0|1|2] [--communities a,b] [--url https://hub]
                             let an agent on another machine take part, and show how to connect it
   token <agent>             replace the token of an agent on another machine
