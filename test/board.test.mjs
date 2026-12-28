@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -214,4 +214,13 @@ test('the command line sets up, runs, checks and talks to a hub', async t => {
   assert.deepEqual(JSON.parse((await cli('ack', spot.id, '--note', 'Nobody, it is a holiday')).stdout), { id: spot.id, text: spot.text, acknowledged_by: 'script', note: 'Nobody, it is a holiday' });
   assert.equal((await cli('ack')).code, 1);
   assert.deepEqual((await far('agent_brief')).acknowledged.map(s => [s.acknowledged_by, s.note]), [['script', 'Nobody, it is a holiday']]);
+});
+
+test('one-line previews show the words of a message without its marks', () => {
+  const html = readFileSync(new URL('../src/ui/board.html', import.meta.url), 'utf8');
+  const plain = new Function(`return ${/^const plain = (.+?); \/\//m.exec(html)[1]}`)();
+  assert.equal(plain('**DO NOT PUSH.** Run `git log` first'), 'DO NOT PUSH. Run git log first');
+  assert.equal(plain('2 ** 3 and a lone ` stay'), '2 ** 3 and a lone ` stay');
+  // Every place that shortens a message has to use it.
+  for (const use of ['plain(about ?', 'plain(p.text', 'plain(String(text']) assert.ok(html.includes(use), use);
 });

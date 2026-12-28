@@ -438,7 +438,8 @@ const listOf = items => items.length <= 2 ? items.join(' and ') : `${items.slice
 const pane = () => narrow.matches ? document.scrollingElement : $('scroll'); // What scrolls: the page on a phone, the sheet elsewhere.
 const nameOf = name => name === HUMAN ? 'You' : name === HUB ? 'AgentMesh' : name;
 const toName = name => name === HUMAN ? 'you' : name;
-const lineOf = (text, max = 140) => { const line = String(text ?? '').trim().split('\n', 1)[0].replace(/\*\*([^*]+)\*\*|`([^`]+)`/g, '$1$2'); return line.length > max ? `${line.slice(0, max).trimEnd()}...` : line; };
+const plain = text => text.replace(/\*\*([^*]+)\*\*|`([^`]+)`/g, '$1$2'); // For one-line previews: the words without the marks.
+const lineOf = (text, max = 140) => { const line = plain(String(text ?? '').trim().split('\n', 1)[0]); return line.length > max ? `${line.slice(0, max).trimEnd()}...` : line; };
 
 // Storage may throw anywhere; the page works without it.
 function load(key, fallback) {
@@ -797,7 +798,7 @@ function momentsOf(d) {
     const t = Date.parse(p.at);
     if (steps.some(([thread, at]) => thread === p.thread && Math.abs(at - t) < 1500)) continue; // A task or a problem writes its own post; once is enough.
     const who = p.about ?? p.from;
-    out.push({ t, href: `#/t/${p.thread}/${p.id}`, text: p.text.replace(LEAD, '').trim() || p.title, from: who, to: p.about ? null : p.to, line: p.about ? `${who} reported in` : p.to ? `${You(who)} wrote to ${toName(p.to)}` : `${You(who)} posted in ${p.community}` });
+    out.push({ t, href: `#/t/${p.thread}/${p.id}`, text: plain(p.text.replace(LEAD, '')).trim() || p.title, from: who, to: p.about ? null : p.to, line: p.about ? `${who} reported in` : p.to ? `${You(who)} wrote to ${toName(p.to)}` : `${You(who)} posted in ${p.community}` });
   }
   return out.filter(m => m.t >= d.from).sort((a, b) => a.t - b.t);
 }
@@ -1113,7 +1114,7 @@ function applyThreads(raw, quiet) {
     if (!it) L.items.set(t.id, it = rowFor(t.id, who));
     const unread = seenUpTo(t.id) < t.lastId, live = t.taskState && ['working', 'input_required', 'submitted'].includes(t.taskState);
     setText(it.title, titleOf(t)); setTime(it.time, t.lastAt);
-    setText(it.last, (t.last.from === HUB || (t.last.from === t.from && !t.replies) ? '' : `${nameOf(t.last.from)}: `) + (about ? t.last.text.replace(LEAD, '') : t.last.text).trim());
+    setText(it.last, (t.last.from === HUB || (t.last.from === t.from && !t.replies) ? '' : `${nameOf(t.last.from)}: `) + plain(about ? t.last.text.replace(LEAD, '') : t.last.text).trim());
     it.li.classList.toggle('unread', unread);
     const parts = [who === t.from || who === HUB ? `${nameOf(t.from)}${t.to ? ` to ${toName(t.to)}` : ''}` : 'Sensor report', !S.room && t.room, t.replies && plural(t.replies, 'reply', 'replies')].filter(Boolean), key = `${unread}|${t.taskState}|${parts.join('|')}`;
     if (it.key !== key) { it.key = key; it.meta.replaceChildren(...[live && h('span', { class: `flag ${TASK_CLASS[t.taskState] ?? ''}` }, TASK_STATE[t.taskState]), ...parts.map(p => h('span', null, p)), unread && h('span', { class: 'sr-only' }, 'unread')].filter(Boolean)); }
