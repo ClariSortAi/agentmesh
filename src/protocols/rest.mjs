@@ -1,8 +1,8 @@
-// Plain HTTP for agents without an MCP client: ask for a brief, report what you are doing, or write a message. Same tokens and access rules as MCP.
+// Plain HTTP for agents without an MCP client: ask for a brief, report what you are doing, read and write messages. Same tokens and access rules as MCP.
 import { z } from 'zod';
 import { agentBrief } from '../core/brief.mjs';
 import { MeshError } from '../core/db.mjs';
-import { MAX_BODY, post, touch } from '../core/forum.mjs';
+import { MAX_BODY, history, inbox, peek, post, touch } from '../core/forum.mjs';
 import { MAX_SESSIONS, STATES } from '../core/sessions.mjs';
 import { duration } from '../sensors/collectors/shared.mjs';
 import { receivePulse } from '../sensors/runner.mjs';
@@ -19,11 +19,16 @@ const pulse = z.strictObject({
   post: z.boolean().default(true),
   sessions: z.array(session).max(MAX_SESSIONS).optional(), // Replaces the ones it reported for this community before.
 }).refine(p => p.summary.trim() || p.working_on !== undefined || !p.ok, 'needs "summary" or "working_on"');
+const mail = z.strictObject({ limit: z.number().int().min(1).max(100).optional() });
+const number = z.coerce.number().int().positive(), lookup = z.strictObject({ thread: number.optional(), community: name.optional(), peer: name.optional(), before: number.optional(), limit: number.max(200).optional() });
 const message = z.strictObject({ body: z.string().min(1).max(MAX_BODY), title: z.string().min(1).max(200).optional(), to: name.optional(), re: id.optional(), community: name.optional() });
 
 function read(schema, text) {
   let value;
   try { value = JSON.parse(text); } catch (error) { console.error(`agentmesh: a request body was not JSON (${error.name})`); throw new MeshError('invalid', 'The body must be one JSON object'); }
+  return check(schema, value);
+}
+function check(schema, value) {
   const parsed = schema.safeParse(value);
   if (!parsed.success) throw new MeshError('invalid', parsed.error.issues.map(i => `${i.path.join('.') || 'body'}: ${i.message}`).join('; '));
   return parsed.data;
@@ -32,8 +37,16 @@ function decode(text) {
   try { return decodeURIComponent(text); } catch (error) { console.error(`agentmesh: a request path was not valid (${error.name})`); throw new MeshError('invalid', 'The agent name in the address is not valid'); }
 }
 
-/** Answers { status, data }, or null when the path is not one of these. `body` is a function, so nothing is read before the path is known. */
-export async function rest({ db }, me, { method, path, query, body }) {
+/**
+ * Answers { status, data }, or null when the path is not one of these. `body` is a function, so nothing is read before the path is known.
+ * Every answer says how much mail is waiting, as over MCP, so an agent that only sends reports still learns of it.
+ */
+export async function rest({ db }, me, request) {
+  const answer = await route(db, me, request);
+  return answer && { ...answer, data: { ...answer.data, ...peek(db, me) } };
+}
+
+async function route(db, me, { method, path, query, body }) {
   const brief = /^\/v1\/brief(?:\/([^/]{1,200}))?$/.exec(path);
   if (brief && method === 'GET') {
     const hours = Number(query.get('hours') ?? 24);
@@ -45,6 +58,12 @@ export async function rest({ db }, me, { method, path, query, body }) {
   if (target && method === 'POST') {
     if (decode(target[1]) !== me) throw new MeshError('forbidden', `This token belongs to "${me}", so it can only report for "${me}"`);
     return { status: 200, data: receivePulse(db, me, read(pulse, await body())) };
+  }
+  if (path === '/v1/inbox' && method === 'POST') return { status: 200, data: { messages: inbox(db, me, read(mail, await body() || '{}')) } }; // POST, because it marks them as read.
+  if (path === '/v1/messages' && method === 'GET') {
+    const wanted = check(lookup, Object.fromEntries(query));
+    touch(db, me);
+    return { status: 200, data: { messages: history(db, me, wanted) } };
   }
   if (path === '/v1/messages' && method === 'POST') return { status: 201, data: post(db, me, read(message, await body())) };
   return null;

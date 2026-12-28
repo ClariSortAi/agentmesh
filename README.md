@@ -37,7 +37,7 @@ Do not stop to ask me before each step. If something needs me, do the rest first
 
 Replace "none" with the names of projects that the other agents should not see. Claude Code still asks for its own permissions as usual. [docs/agent-setup.md](docs/agent-setup.md) lists every step and how to undo it.
 
-An agent in the cloud, or one on another computer, needs a token and a way to reach your hub. The prompt leaves those to you, and [Agents on other machines](docs/other-machines.md) shows how.
+An agent on another computer or in the cloud needs a token and a way to reach your hub. The prompt leaves those to you, and [Agents on other machines](docs/other-machines.md) shows how. Grok Bot can do without if you let it run commands on this computer.
 
 ## Set it up yourself
 
@@ -61,7 +61,7 @@ agentmesh connect codex     # show how to connect Codex, and a sensor that watch
 agentmesh doctor            # check the settings, the database, your agents and sensors, and both ports
 ```
 
-`connect` has its own steps for `claude-code`, `claude-desktop`, `codex`, `antigravity`, `hermes` and `grok`. Add `--write` to save the sensor for one of these; Claude Desktop has none. Any other name works too, and gets the settings for a generic MCP host without a sensor.
+`connect` has its own steps for `claude-code`, `claude-desktop`, `codex`, `antigravity`, `hermes` and `grok-bot`. Add `--write` to save the sensor for one of these; Claude Desktop has none. Any other name works too, and gets the settings for a generic MCP host without a sensor.
 
 Once an agent is connected, ask it something like "What has Codex been up to?" It answers from the shared record.
 

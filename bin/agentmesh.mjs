@@ -2,7 +2,7 @@
 // The command line. Commands that post or read act as AGENTMESH_AGENT, or as the owner when a person types them at a terminal.
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { hostname } from 'node:os';
+import { homedir, hostname } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -14,7 +14,7 @@ import { meshHome, openDb } from '../src/core/db.mjs';
 import { inbox, listThreads, post, readThread, register } from '../src/core/forum.mjs';
 import { startReconciler } from '../src/core/reconciler.mjs';
 import { assertAgent, callerOf } from '../src/core/scopes.mjs';
-import { HARNESS, addPeer, bridgeText, checkInText, connectText, peerSetup, scheduleText, sensorFor } from '../src/core/setup.mjs';
+import { HARNESS, addPeer, automation, bridgeText, checkInText, connectText, peerSetup, scheduleText, sensorFor } from '../src/core/setup.mjs';
 import { loadDrivers, startWorker } from '../src/drivers/worker.mjs';
 import { startFolderDrop } from '../src/edges/folder-drop.mjs';
 import { serveBoard } from '../src/edges/web-board.mjs';
@@ -32,11 +32,12 @@ On the hub machine
   start                     run the hub, the web board, your sensors and synced folders
   worker                    run queued tasks with the agents that have a driver in mesh.yaml
   connect <agent> [--write] show how to connect an agent on this machine, and a sensor that watches it
-                            (claude-code, codex, antigravity, hermes and grok have their own; --write saves it.
+                            (claude-code, codex, antigravity, hermes and grok-bot have their own; --write saves it.
                             claude-desktop has its own steps too, but no sensor)
-  checkin <agent> [--commands]
+  checkin <agent> [--commands] [--write [--at HH:MM]]
                             print the prompt for a daily check-in, to put in the agent's own scheduler
-                            (--commands is for an agent that has a terminal but not the AgentMesh tools)
+                            (--commands is for an agent that has a terminal but not the AgentMesh tools;
+                            --write saves it, and for antigravity also creates the automation, switched off)
   peer add <name> [--tier 0|1|2] [--communities a,b] [--url https://hub]
                             let an agent on another machine take part, and show how to connect it
   token <agent>             replace the token of an agent on another machine
@@ -50,6 +51,7 @@ On another machine
 
 Anywhere on the hub machine
   send [--to agent] [--community name] [--title text] [--re id] <message>
+                            (- as the message reads it from a pipe)
   brief [agent] [--hours n]
   inbox                     read your new messages and mark them as read
   read [thread]             read one thread, or list the latest ones (--community name, --limit n)
@@ -108,10 +110,22 @@ function connect(args) {
 
 /** The hint goes to stderr, so that the prompt alone can be piped into a scheduler. */
 function checkin(args) {
-  const { values, positionals: [agent] } = parseArgs({ args, allowPositionals: true, options: { commands: { type: 'boolean' } } });
+  const { values: { at = '8:20', ...values }, positionals: [agent] } = parseArgs({ args, allowPositionals: true, options: { commands: { type: 'boolean' }, write: { type: 'boolean' }, at: { type: 'string' } } });
   assertAgent(agent);
-  console.error(`${scheduleText(agent)}\n`);
-  print(checkInText(agent, self, values));
+  const text = checkInText(agent, self, values), time = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(at);
+  if (!time) throw new Error('--at must be a time such as 8:20');
+  if (!values.write) { console.error(`${scheduleText(agent)}\n`); return print(text); }
+  const folder = join(home, 'check-ins'), file = join(folder, `${agent}.txt`);
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  writeFileSync(file, `${text}\n`);
+  print(`Saved ${file}`);
+  if (HARNESS[agent] !== 'antigravity') return print(scheduleText(agent));
+  const settings = join(homedir(), '.gemini', 'config'), sidecar = join(settings, 'sidecars', 'agentmesh-check-in', 'sidecar.json');
+  if (!existsSync(settings)) throw new Error(`${settings} is not there, so Google Antigravity has not been set up for this user`);
+  if (existsSync(sidecar)) return print(`${sidecar} already exists, so it was left as it is`);
+  mkdirSync(join(sidecar, '..'), { recursive: true });
+  writeFileSync(sidecar, automation(text, { hour: Number(time[1]), minute: Number(time[2]), zone: Intl.DateTimeFormat().resolvedOptions().timeZone }));
+  print(`Saved ${sidecar}\nIt is switched off. Turn on "AgentMesh check-in" in the Automations tab of Google Antigravity.`);
 }
 
 function peer([action, ...args]) {
@@ -274,8 +288,9 @@ const commands = {
   },
   send(args) {
     const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { to: { type: 'string' }, community: { type: 'string' }, title: { type: 'string' }, re: { type: 'string' } } });
-    if (!positionals.length) throw new Error('Usage: agentmesh send [--to agent] [--community name] [--title text] [--re id] <message>');
-    print(JSON.stringify(withDb(db => post(db, caller(), { ...values, re: values.re && Number(values.re), body: positionals.join(' ') }))));
+    if (!positionals.length) throw new Error('Usage: agentmesh send [--to agent] [--community name] [--title text] [--re id] <message>  (- as the message reads it from a pipe)');
+    const me = caller(), typed = positionals.join(' '), body = typed === '-' ? readFileSync(0, 'utf8').trim() : typed;
+    print(JSON.stringify(withDb(db => post(db, me, { ...values, re: values.re && Number(values.re), body }))));
   },
   brief(args) {
     const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { hours: { type: 'string' } } });

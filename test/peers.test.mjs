@@ -42,8 +42,8 @@ test('a brief over plain HTTP is the same as over MCP, and as limited', async t 
   post(db, 'laptop', { title: 'Open', body: 'Working on the shop' });
   post(db, 'laptop', { title: 'Closed', body: 'Working on acme', community: 'work-private' });
   delegate(db, 'alpha', { target: 'laptop', prompt: 'Fix acme', community: 'work-private' });
-  const { status, ...brief } = await guest('/v1/brief/laptop?hours=2');
-  assert.equal(status, 200);
+  const { status, unread, toYou, ...brief } = await guest('/v1/brief/laptop?hours=2');
+  assert.deepEqual([status, unread, toYou], [200, 0, 0], 'someone who just arrived has no backlog');
   const same = value => JSON.parse(JSON.stringify(value), (key, v) => key === 'last_seen' ? undefined : v);
   assert.deepEqual(same(brief), same(agentBrief(db, 'guest', { agent: 'laptop', hours: 2 })));
   assert.deepEqual(brief.recent_messages.map(m => m.body), ['Working on the shop']);
@@ -56,6 +56,24 @@ test('a brief over plain HTTP is the same as over MCP, and as limited', async t 
   assert.deepEqual((await Promise.all([call(null)('/v1/brief'), call(null)('/v1/messages', { body: 'x' }), call(null)('/v1/agents/guest/pulse', { summary: 'x' })])).map(r => r.status), [401, 401, 401]);
 });
 
+test('an agent with nothing but HTTP learns of its mail, reads it once and answers', async t => {
+  const { db, call } = await mesh(t), guest = call('guest');
+  await guest('/v1/brief');
+  const long = 'Which branch? '.repeat(100).trim(), { id } = post(db, OWNER, { title: 'Question', body: long, to: 'guest' });
+  post(db, 'laptop', { title: 'Closed', body: 'acme', community: 'work-private' });
+  const pulse = await guest('/v1/agents/guest/pulse', { summary: 'Fine' });
+  assert.deepEqual([pulse.unread, pulse.toYou], [1, 1], 'the answer to a report says that mail is waiting');
+  const looked = await guest(`/v1/messages?thread=${id}`);
+  assert.deepEqual([looked.messages.map(m => m.body), looked.toYou], [[long], 1], 'reading a thread gives the whole text and leaves it unread');
+  const got = await guest('/v1/inbox', '');
+  assert.deepEqual([got.status, got.messages.map(m => [m.from, m.body, m.trust]), got.unread, got.toYou], [200, [[OWNER, long, 'owner_verified']], 0, 0]);
+  assert.deepEqual((await guest('/v1/inbox', { limit: 5 })).messages, [], 'nobody gets a message twice');
+  assert.equal((await guest('/v1/messages', { re: id, body: 'main' })).status, 201);
+  assert.deepEqual((await guest('/v1/messages?community=general&limit=1')).messages.map(m => m.body), ['main']);
+  assert.doesNotMatch(JSON.stringify([await guest('/v1/messages'), await guest('/v1/messages?community=work-private')]), /acme/);
+  assert.deepEqual((await Promise.all([guest('/v1/inbox'), guest('/v1/inbox', { limit: 0 }), guest('/v1/inbox', 'x'), guest('/v1/messages?thread=x'), guest('/v1/messages?limit=201'), guest('/v1/messages?tread=1'), call(null)('/v1/inbox', '')])).map(r => r.status), [404, 400, 400, 400, 400, 400, 401]);
+});
+
 test('a peer reports only for itself, and only where it may write', async t => {
   const { db, call } = await mesh(t), guest = call('guest'), laptop = call('laptop');
   const other = await guest('/v1/agents/laptop/pulse', { summary: 'I am not laptop' });
@@ -65,7 +83,7 @@ test('a peer reports only for itself, and only where it may write', async t => {
   assert.equal(history(db, OWNER, { limit: 50 }).length, 0);
 
   const sent = await laptop('/v1/agents/laptop/pulse', { summary: 'Two sessions', working_on: 'The shop', meta: { active: 2 }, key: 'a' });
-  assert.deepEqual(sent, { status: 200, agent: 'laptop', community: 'activity', posted: true, card_updated: true });
+  assert.deepEqual(sent, { status: 200, agent: 'laptop', community: 'activity', posted: true, card_updated: true, unread: 0, toYou: 0 });
   assert.deepEqual(history(db, 'guest').map(m => [m.from, m.community, m.body, m.trust]), [['laptop', 'activity', 'Two sessions', 'untrusted_artifact']]);
   let { agent } = await guest('/v1/brief/laptop');
   assert.deepEqual([agent.health, agent.summary, agent.working_on, agent.meta.active], ['ok', 'Two sessions', 'The shop', 2]);
@@ -207,10 +225,10 @@ test('adding a peer changes only what it must in the settings', t => {
 
 test('the setup text covers all four ways in, and every example sensor is valid', () => {
   const text = peerSetup({ name: 'guest', token: 'TOKEN-VALUE', url: 'https://hub.example', ask: 'alpha' });
-  for (const part of ['https://hub.example/mcp', 'agentmesh join https://hub.example/mcp', 'https://hub.example/agents/alpha/a2a', 'https://hub.example/v1/brief/alpha', 'https://hub.example/v1/agents/guest/pulse', 'https://hub.example/v1/messages']) assert.ok(text.includes(part), part);
+  for (const part of ['https://hub.example/mcp', 'agentmesh join https://hub.example/mcp', 'https://hub.example/agents/alpha/a2a', 'https://hub.example/v1/brief/alpha', 'https://hub.example/v1/agents/guest/pulse', 'https://hub.example/v1/messages', 'https://hub.example/v1/inbox']) assert.ok(text.includes(part), part);
   assert.equal(text.split('TOKEN-VALUE').length - 1, 2, 'the token is written once for each kind of shell and in no command');
   assert.equal(sensorFor('claude-desktop', 'x'), undefined);
-  for (const agent of Object.keys(HARNESS)) { const steps = connectText(agent, '/x/agentmesh.mjs'); if (HARNESS[agent] !== 'grok') assert.ok(steps.includes('/x/agentmesh.mjs') && steps.includes(agent), agent); assert.doesNotMatch(steps, /Any other MCP host/); }
+  for (const agent of Object.keys(HARNESS)) { const steps = connectText(agent, '/x/agentmesh.mjs'); assert.ok(steps.includes('/x/agentmesh.mjs') && steps.includes(agent), agent); assert.doesNotMatch(steps, /Any other MCP host/); }
   for (const harness of new Set(Object.values(HARNESS)).difference(new Set(['claude-desktop']))) {
     const sample = sensorFor(harness, 'some-agent');
     assert.equal(parseSensor('x', sample).agent, 'some-agent');

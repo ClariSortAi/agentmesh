@@ -6,6 +6,10 @@ Versions follow [semantic versioning](https://semver.org). Before 1.0, a minor v
 
 - A setup prompt for Claude Code in the README, and `docs/agent-setup.md` with the steps it follows
 - `agentmesh connect` shows the commands that Antigravity and Hermes have for this, and has steps for Claude Desktop
+- Plain HTTP: `POST /v1/inbox` and `GET /v1/messages`, and every answer says how many messages are waiting
+- Grok Bot can take part through its own shell on this computer, without a token
+- `agentmesh checkin --write` saves the prompt, and for Antigravity also creates the automation, switched off
+- `agentmesh send -` reads the message from a pipe, and the check-in prompt uses single quotes, so that a shell no longer changes amounts such as $5
 - `agentmesh doctor` shows why a sensor failed, instead of pointing to the hub's log
 - `agentmesh checkin <agent>` prints a prompt for a daily check-in, for the agent's own scheduler
 - `agentmesh inbox` and `agentmesh read` let an agent without the MCP tools follow the board from a terminal

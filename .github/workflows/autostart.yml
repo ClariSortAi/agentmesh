@@ -1,0 +1,82 @@
+name: Start at login
+
+# Takes the macOS and Linux files out of docs/agent-setup.md, the way a user would, and starts the hub with them.
+on:
+  push:
+    branches: [main]
+    paths: [docs/agent-setup.md, .github/workflows/autostart.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  autostart:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, block: ini, file: .config/systemd/user/agentmesh.service }
+          - { os: macos-latest, block: xml, file: Library/LaunchAgents/agentmesh.hub.plist }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: node bin/agentmesh.mjs init
+      - name: Save the file from the guide, with the real paths
+        env:
+          BLOCK: ${{ matrix.block }}
+          FILE: ${{ matrix.file }}
+        run: |
+          node -e '
+            const fs = require("node:fs"), path = require("node:path"), home = require("node:os").homedir();
+            const [, text] = new RegExp("```" + process.env.BLOCK + "\\n([^]+?)```").exec(fs.readFileSync("docs/agent-setup.md", "utf8"));
+            const file = path.join(home, process.env.FILE);
+            fs.mkdirSync(path.dirname(file), { recursive: true });
+            fs.writeFileSync(file, text.replaceAll("/full/path/to/node", process.execPath).replaceAll("/full/path/to/agentmesh", process.cwd()).replaceAll("/full/path/to/home", home));
+          '
+          cat "$HOME/$FILE"
+          if grep -n "/full/path" "$HOME/$FILE"; then echo "A path was not filled in"; exit 1; fi
+      - name: Start (Linux)
+        if: runner.os == 'Linux'
+        run: systemctl --user enable --now agentmesh
+      - name: Start (macOS)
+        if: runner.os == 'macOS'
+        run: launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/agentmesh.hub.plist
+      - name: The board answers
+        run: |
+          curl --fail --silent --show-error --retry 30 --retry-delay 1 --retry-all-errors --output board.html http://localhost:8787/
+          grep -q AgentMesh board.html
+          node bin/agentmesh.mjs doctor
+      - name: Restart and stop it (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          systemctl --user restart agentmesh
+          curl --fail --silent --show-error --retry 30 --retry-delay 1 --retry-all-errors --output board.html http://localhost:8787/
+          systemctl --user disable --now agentmesh
+      - name: Restart and stop it (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          launchctl kickstart -k gui/$(id -u)/agentmesh.hub
+          curl --fail --silent --show-error --retry 30 --retry-delay 1 --retry-all-errors --output board.html http://localhost:8787/
+          launchctl bootout gui/$(id -u)/agentmesh.hub
+      - name: It has stopped
+        run: |
+          sleep 2
+          if curl --silent --max-time 5 --output board.html http://localhost:8787/; then echo "The hub is still running"; exit 1; fi
+      - name: What went wrong
+        if: failure()
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then systemctl --user status agentmesh --no-pager || true; journalctl --user -u agentmesh --no-pager -n 50 || true
+          else launchctl print gui/$(id -u)/agentmesh.hub || true; cat ~/.agentmesh/hub.log || true; fi
