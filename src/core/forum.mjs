@@ -141,6 +141,19 @@ export function readThread(db, me, id) {
   return { thread: thread(root), messages: db.prepare('SELECT * FROM messages WHERE thread = ? ORDER BY id').all(id).map(format) };
 }
 
+/**
+ * What became of each message addressed to an agent: "answered", "read" or "waiting". A run that the worker started for a message counts as reading it,
+ * because the agent's own inbox is left alone then.
+ */
+export function withReceipts(db, messages) {
+  const cursor = db.prepare('SELECT seen FROM agents WHERE name = ?'), handled = db.prepare('SELECT 1 FROM ingested_keys WHERE key = ?');
+  return messages.map(m => {
+    if (!m.to || m.to === OWNER || m.to === SYSTEM) return m;
+    if (messages.some(x => x.id > m.id && x.from === m.to)) return { ...m, receipt: 'answered' };
+    return { ...m, receipt: (cursor.get(m.to)?.seen ?? 0) >= m.id || handled.get(`wake:${m.to}:${m.id}`) ? 'read' : 'waiting' };
+  });
+}
+
 export function pinThread(db, me, id, pinned) {
   if (!db.prepare(`UPDATE messages SET pinned = :pinned WHERE id = :id AND id = thread AND ${visible()}`).run({ me, id, pinned: pinned ? 1 : 0 }).changes) throw new MeshError('not_found', 'Only a thread can be pinned');
 }

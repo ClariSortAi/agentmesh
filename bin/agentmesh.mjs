@@ -69,10 +69,11 @@ const listening = server => new Promise((done, fail) => { server.once('listening
 async function start() {
   const config = loadConfig(home), db = openDb(), context = { db, repos: config.repos }, ends = [() => db.close()];
   const end = async () => { for (const step of ends.splice(0).reverse()) await step(); };
+  const starts = Object.entries(config.agents).filter(([, a]) => a.wake && a.driver && a.driver !== 'remote-a2a').map(([name]) => name);
   let hub, board, watching;
   try {
     applyConfig(db, config);
-    hub = serveHub(context, { tokens: loadTokens(home), ...config.hub }); board = serveBoard(context, config.board);
+    hub = serveHub(context, { tokens: loadTokens(home), ...config.hub }); board = serveBoard({ ...context, starts }, config.board);
     for (const server of [hub, board]) ends.push(() => { server.close(); server.closeAllConnections(); });
     await Promise.all([listening(hub), listening(board)]);
     for (const [agent, { path }] of Object.entries(config.folders)) ends.push(startFolderDrop(db, { path, agent }, { repos: config.repos }));

@@ -12,17 +12,17 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { openDb } from '../src/core/db.mjs';
 import { timeline } from '../src/core/brief.mjs';
-import { claimWake, history, inbox, listThreads, post, status } from '../src/core/forum.mjs';
+import { claimWake, history, inbox, listThreads, markMail, post, status } from '../src/core/forum.mjs';
 import { OWNER, SYSTEM, defineCommunity, grantTier } from '../src/core/scopes.mjs';
 import { claim, delegate, finish, pause } from '../src/core/tasks.mjs';
 import { kickoff, serveBoard } from '../src/edges/web-board.mjs';
 
 const CLI = fileURLToPath(new URL('../bin/agentmesh.mjs', import.meta.url));
 
-const board = async t => {
+const board = async (t, starts = []) => {
   const dir = mkdtempSync(join(tmpdir(), 'mesh-')), db = openDb(join(dir, 'mesh.db'));
   grantTier(db, 'alpha', 2); status(db, 'beta', 'Indexing');
-  const server = serveBoard({ db, host: 'test-host' }, { port: 0 });
+  const server = serveBoard({ db, host: 'test-host', starts }, { port: 0 });
   await once(server, 'listening');
   t.after(async () => { server.closeAllConnections(); await new Promise(done => server.close(done)); db.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); });
   const base = `http://localhost:${server.address().port}`;
@@ -58,6 +58,28 @@ test('only this machine, by its own name, reaches the board', async t => {
   assert.equal((await send('/api/posts', { title: 'x', body: 'y'.repeat(70_000) })).status, 413);
   assert.equal((await send('/api/posts', { body: 'no title' })).status, 400);
   assert.equal(history(db, OWNER).length, 0, 'none of these posted anything');
+});
+
+test('a message to an agent shows whether it was read, and who answers without being opened', async t => {
+  const { db, get, send } = await board(t, ['beta', 'gamma']);
+  for (const name of ['gamma', 'delta']) status(db, name, '');
+  const { id } = await send('/api/kickoff', { title: 'Plan', body: 'Ideas?', agents: ['alpha', 'beta', 'gamma', 'delta'] });
+  const receipts = async () => Object.fromEntries((await get(`/api/threads/${id}`)).messages.filter(m => m.receipt).map(m => [m.to, m.receipt]));
+  assert.deepEqual(await receipts(), { alpha: 'waiting', beta: 'waiting', gamma: 'waiting', delta: 'waiting' }, 'one that never connected waits too');
+  inbox(db, 'beta');
+  markMail(db, 'gamma', history(db, OWNER).find(m => m.to === 'gamma').id);
+  post(db, 'delta', { re: id, body: 'I can take the second part' });
+  assert.deepEqual(await receipts(), { alpha: 'waiting', beta: 'read', gamma: 'read', delta: 'answered' }, 'a run that the worker started counts as reading');
+  assert.ok((await get(`/api/threads/${id}`)).messages.filter(m => !m.to).every(m => !('receipt' in m)), 'a post to everyone has none');
+
+  const answers = async () => (await get('/api/agents')).agents.filter(a => a.answers).map(a => a.name);
+  assert.deepEqual(await answers(), [], 'no worker is running');
+  const beat = (name, age, health = 'ok') => db.prepare(`INSERT INTO agent_cards (name, health, last_heartbeat) VALUES (?, ?, ?)
+    ON CONFLICT(name) DO UPDATE SET health = excluded.health, last_heartbeat = excluded.last_heartbeat`).run(name, health, Date.now() - age);
+  beat('beta', 0); beat('gamma', 0, 'error'); beat('delta', 0);
+  assert.deepEqual(await answers(), ['beta'], 'it has to be healthy, and allowed to start for a message');
+  beat('beta', 120_000);
+  assert.deepEqual(await answers(), [], 'the worker has stopped');
 });
 
 test('the board shows threads and restricted communities, and posts as the owner', async t => {

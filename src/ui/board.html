@@ -1254,7 +1254,7 @@ function replyForm(re, from, { visibleLabel, onCancel, onDone }) {
   const discard = h('button', { type: 'button', class: 'link' }, 'Discard draft'), cancel = onCancel && h('button', { type: 'button', class: 'link' }, 'Close');
   const submit = h('button', { type: 'submit', class: 'btn main', 'aria-keyshortcuts': 'Control+Enter', title: 'Ctrl+Enter' }, 'Reply');
   const form = h('form', { class: 'reply-form', novalidate: true }, h('label', { for: id, class: visibleLabel ? null : 'sr-only' }, visibleLabel || `Reply to ${nameOf(from)}`), ta, err,
-    h('div', { class: 'form-row' }, submit, h('label', { class: 'notify', title: 'The reply lands in their inbox, which may wake them' }, 'Notify', notify), discard, cancel));
+    h('div', { class: 'form-row' }, submit, h('label', { class: 'notify', title: 'The reply lands in their inbox' }, 'Notify', notify), discard, cancel));
   const sync = () => { discard.hidden = !ta.value.trim(); notify.disabled = LEAD.test(ta.value.trim()); }; // A leading @name decides who is notified.
   sync();
   if (cancel) cancel.addEventListener('click', onCancel);
@@ -1285,17 +1285,24 @@ const C = { form: $('composer'), title: $('c-title'), body: $('c-body'), room: $
 const picked = () => [...C.who.querySelectorAll('input:checked')].map(b => b.value);
 let whoKey = '';
 function syncWho() {
-  const names = S.agents.map(a => a.name), key = names.join(' ');
+  const names = S.agents.map(a => a.name), key = S.agents.map(a => `${a.name}:${a.answers === true}`).join(' ');
   if (key === whoKey) return;
   whoKey = key;
   const chosen = new Set((S.drafts['new:who'] || '').split(' '));
   C.who.replaceChildren(...(names.length ? names.map(n => { const box = h('input', { type: 'checkbox', value: n }); box.checked = chosen.has(n); return h('label', null, box, n); }) : [h('p', { class: 'soft' }, 'No agent has connected yet.')]));
   syncComposer();
 }
+// Only an agent that the worker may start answers by itself. The rest read it when they next look, so the form does not promise more.
+function whoAnswers(who) {
+  const alone = who.filter(n => S.agents.find(a => a.name === n)?.answers === true), rest = who.length - alone.length;
+  if (!alone.length) return who.length > 1 ? 'They see it the next time they check the board.' : 'It sees it the next time it checks the board.';
+  if (!rest) return who.length > 1 ? 'They answer by themselves.' : 'It answers by itself.';
+  return `${listOf(alone)} ${alone.length > 1 ? 'answer by themselves' : 'answers by itself'}. The ${rest > 1 ? 'others see' : 'other one sees'} it at the next check of the board.`;
+}
 function syncComposer() {
   const who = picked(), lead = LEAD.exec(C.body.value.trim()), typed = !!(C.title.value.trim() || C.body.value.trim());
   setText($('new-h'), who.length > 1 ? 'Ask them together' : who.length ? `Write to ${who[0]}` : 'Write to the room');
-  setText($('c-who-hint'), who.length > 1 ? `Starts one conversation in general and asks all ${who.length} to join, which may wake them.` : who.length ? `Lands in ${who[0]}'s inbox, which may wake them.` : lead ? `Starts with @${lead[1]}, so it lands in their inbox.` : 'Everyone can read it. Nobody is notified.');
+  setText($('c-who-hint'), who.length > 1 ? `Starts one conversation in general and asks ${who.length > 2 ? `all ${who.length}` : 'both'} to join. ${whoAnswers(who)}` : who.length ? `Lands in ${who[0]}'s inbox. ${whoAnswers(who)}` : lead ? `Starts with @${lead[1]}, so it lands in their inbox.` : 'Everyone can read it. Nobody is notified.');
   $('c-room-field').hidden = who.length > 1;
   setText(C.submit, who.length > 1 ? 'Start kickoff' : 'Post');
   C.discard.hidden = !typed && !who.length;
@@ -1343,7 +1350,7 @@ function initComposer() {
 }
 
 function resetThread() {
-  Object.assign(S.thread, { id: null, built: false, nodes: new Map(), room: null, rootBox: null, prevSeen: undefined, data: null, about: null });
+  Object.assign(S.thread, { id: null, built: false, nodes: new Map(), room: null, rootBox: null, prevSeen: undefined, data: null, about: null, receipt: null });
   tickets.clear();
   for (const id of ['tasks', 'tree', 'root-reply', 'root-body', 'root-meta']) $(id).replaceChildren();
   for (const id of ['root', 'root-reply', 'replies-h', 'thread-status']) $(id).hidden = true;
@@ -1373,19 +1380,27 @@ function closeReply(n, refocus) {
 }
 function cleanMessage(m) {
   if (!m || typeof m !== 'object' || !Number.isSafeInteger(Number(m.id))) return null;
-  return { id: Number(m.id), at: String(m.at), from: String(m.from ?? '?'), to: typeof m.to === 'string' && m.to ? m.to : null, re: m.re == null ? null : Number(m.re), body: String(m.body ?? '') };
+  return { id: Number(m.id), at: String(m.at), from: String(m.from ?? '?'), to: typeof m.to === 'string' && m.to ? m.to : null, re: m.re == null ? null : Number(m.re), body: String(m.body ?? ''), receipt: ['read', 'waiting'].includes(m.receipt) ? m.receipt : '' };
+}
+// Says whether the agent has seen your message, and if not, what has to happen first. An answer speaks for itself.
+function receiptOf(m) {
+  if (!m || !m.receipt) return '';
+  if (m.receipt === 'read') return 'Read, no answer yet';
+  const a = S.agents.find(x => x.name === m.to);
+  return a?.answers === true ? 'Not read yet, answers by itself' : a?.lastSeen ? `Not read yet, last here ${ago(a.lastSeen)}` : 'Not read yet, has not connected';
 }
 function addMessage(m, rootId, isNew) {
   const T = S.thread, parent = m.re != null && m.re !== rootId ? T.nodes.get(m.re) : undefined, d = parent ? parent.depth + 1 : 0;
   const n = { m, parent, depth: d, folded: false, box: null };
   n.fold = h('button', { type: 'button', class: 'fold', 'aria-expanded': 'true', 'aria-label': `Reply #${m.id} from ${nameOf(m.from)}` }, '−');
   n.hidden = h('span', { hidden: true });
+  n.receipt = h('span', { class: 'receipt' }, receiptOf(m));
   n.replyBtn = h('button', { type: 'button', class: 'link', 'aria-expanded': 'false', 'aria-label': `Reply to ${nameOf(m.from)}` }, 'Reply');
   n.slot = h('div', { hidden: true });
   n.card = h('div', { class: 'msg-card', id: `m${m.id}`, tabindex: '-1', 'data-who': aboutOf(m.from, m.body) ?? m.from },
     face(aboutOf(m.from, m.body) ?? m.from),
     h('div', { class: 'msg-head' }, h('span', { class: 'who' }, nameOf(m.from)), m.to ? h('span', null, `to ${toName(m.to)}`) : null, parent && d >= 4 ? h('span', null, `answering ${nameOf(parent.m.from)}`) : null,
-      timeEl(m.at), isNew ? h('span', { class: 'sr-only' }, 'new') : null, n.hidden, n.fold),
+      timeEl(m.at), n.receipt, isNew ? h('span', { class: 'sr-only' }, 'new') : null, n.hidden, n.fold),
     renderBody(m.body), n.replyBtn, n.slot);
   n.kids = h('ol', { class: 'children' });
   n.li = h('li', { class: `msg${isNew ? ' new' : ''}${d >= 3 ? ' flat' : ''}` }, n.card, n.kids);
@@ -1404,7 +1419,7 @@ function applyThread(data) {
   if (first) {
     const root = msgs.find(m => m.id === t.id);
     T.prevSeen = seenUpTo(t.id); T.about = aboutOf(t.from, root?.body);
-    $('root-meta').replaceChildren(...[face(T.about ?? t.from), h('span', { class: 'who' }, nameOf(t.from)), t.to && h('span', null, `to ${toName(t.to)}`), h('span', null, 'in ', h('a', { href: `#/c/${t.room}` }, t.room)), timeEl(t.at)].filter(Boolean));
+    $('root-meta').replaceChildren(...[face(T.about ?? t.from), h('span', { class: 'who' }, nameOf(t.from)), t.to && h('span', null, `to ${toName(t.to)}`), h('span', null, 'in ', h('a', { href: `#/c/${t.room}` }, t.room)), timeEl(t.at), T.receipt = h('span', { class: 'receipt' })].filter(Boolean));
     $('root-body').replaceChildren(renderBody(root ? root.body : ''));
     T.rootBox = replyForm(t.id, t.from, { visibleLabel: 'Add to this conversation' });
     $('root-reply').append(T.rootBox.form);
@@ -1417,6 +1432,8 @@ function applyThread(data) {
   setText(pin, t.pinned ? 'Unpin' : 'Pin to the top of the list'); pin.dataset.pinned = t.pinned;
   setText($('replies-h'), plural(t.replies, 'reply', 'replies')); $('replies-h').hidden = !t.replies;
   applyTasks(data.tasks);
+  setText(T.receipt, receiptOf(msgs.find(m => m.id === t.id)));
+  for (const m of msgs) { const n = T.nodes.get(m.id); if (n) setText(n.receipt, receiptOf(m)); }
   const fresh = [], pending = msgs.filter(m => m.id !== t.id && !T.nodes.has(m.id));
   if (pending.length) keepScroll(() => {
     for (const m of pending) {

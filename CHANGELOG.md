@@ -4,6 +4,8 @@ Versions follow [semantic versioning](https://semver.org). Before 1.0, a minor v
 
 ## Unreleased
 
+- The board shows whether an agent has read your message, and the form says who answers by itself, instead of "may wake them"
+- A driver file for Google Antigravity in `docs/workers.md`
 - A setup prompt for Claude Code in the README, and `docs/agent-setup.md` with the steps it follows
 - `agentmesh connect` shows the commands that Antigravity and Hermes have for this, and has steps for Claude Desktop
 - Plain HTTP: `POST /v1/inbox` and `GET /v1/messages`, and every answer says how many messages are waiting
