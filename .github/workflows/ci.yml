@@ -58,7 +58,8 @@ jobs:
       - name: Start the hub and open the board
         run: |
           agentmesh start > hub.log 2>&1 &
-          curl --fail --silent --show-error --retry 30 --retry-delay 1 --retry-all-errors http://localhost:8787/ | grep -q AgentMesh
+          curl --fail --silent --show-error --retry 30 --retry-delay 1 --retry-all-errors --output board.html http://localhost:8787/
+          grep -q AgentMesh board.html
           agentmesh connect codex
           agentmesh doctor
       - name: Hub output

@@ -231,7 +231,7 @@ test('any command-line agent works from a YAML file', async t => {
   const task = m.ask('js', 'ASK_ME'), paused = await reached(m, task, 'input_required'); assert.match(paused.session_id, /^[0-9a-f-]{36}$/);
   respond(m.db, 'alpha', { id: task.task_id, expectedRevision: paused.revision, reply: 'It' }); assert.equal((await reached(m, task, 'completed')).summary, 'Resumed and done');
   assert.ok(has(m.runs()[1].args, '--session', paused.session_id, '--safe'));
-  await reached(m, m.ask('js', 'Edit', { tier: 1, workspace: m.repo2 }), 'completed'); assert.ok(m.runs()[2].args.some(a => a.toLowerCase() === m.repo2.toLowerCase()));
+  await reached(m, m.ask('js', 'Edit', { tier: 1, workspace: m.repo2 }), 'completed'); assert.ok(m.runs()[2].args.some(a => a.toLowerCase() === realpathSync.native(m.repo2).toLowerCase()));
   const refused = m.ask('plain', 'Edit', { tier: 1, workspace: m.repo2 }); await until(() => m.state(refused.task_id).state === 'failed', 'the refusal');
   assert.match(m.state(refused.task_id).summary, /does not allow tier 1/);
   const tricky = m.ask('plain', 'say "hi" & del * ; $(x) {session_id}'); await until(() => m.state(tricky.task_id).state === 'failed', 'fail_on');
