@@ -114,7 +114,7 @@ export const ONE_DEFAULT = { path: ['ignore_unmatched'], message: 'cannot be use
 
 const ANY_CASE = ['win32', 'darwin'].includes(process.platform); // Where "Shop" and "shop" are one folder.
 const VERB = { Read: 'Reading', read_file: 'Reading', Edit: 'Editing', NotebookEdit: 'Editing', edit_file: 'Editing', Write: 'Writing', write_file: 'Writing' };
-const PHRASE = { Grep: 'Searching the files', Glob: 'Searching the files', WebSearch: 'Searching the web', search_web: 'Searching the web', WebFetch: 'Reading a web page', AskUserQuestion: 'Asking you a question', ask_question: 'Asking you a question', ExitPlanMode: 'Showing you a plan', exit_plan_mode: 'Showing you a plan' };
+const PHRASE = { Grep: 'Searching the files', Glob: 'Searching the files', WebSearch: 'Searching the web', search_web: 'Searching the web', WebFetch: 'Reading a web page', AskUserQuestion: 'Asking you a question', ask_question: 'Asking you a question', ExitPlanMode: 'Showing you a plan' };
 const plainText = value => typeof value !== 'string' ? '' : (/^".*"$/s.test(value.trim()) ? String(parseJson(value) ?? '') : value).trim(); // Antigravity keeps each argument as JSON.
 /** What a tool call was for: the agent's own few words about it, or else the kind of tool. What was sent to the tool is never shown, except a file's name. */
 export function stepOf(name, input = {}) {

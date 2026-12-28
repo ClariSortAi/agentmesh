@@ -239,6 +239,25 @@ test('Antigravity conversations are listed from its index, busy ones first, and 
   await assert.rejects(run({ type: 'antigravity', home: join(home, 'none') }), /no Antigravity conversation index/);
 });
 
+test('Antigravity: its list of steps gives the goal, its own plan notes are not steps, and a stalled command outside the sandbox waits for you', async t => {
+  const home = tempDir(t), db = new DatabaseSync(join(home, 'conversation_summaries.db')), started = Date.now(), file = join(home, 'brain/one/.system_generated/logs/transcript.jsonl');
+  db.exec('CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT, last_modified_time TEXT, workspace_uris TEXT, status TEXT, nesting_depth INT, parent_conversation_id TEXT, killed INT)');
+  db.prepare("INSERT INTO conversation_summaries VALUES ('one', 'x', ?, ?, 'CASCADE_RUN_STATUS_RUNNING', 0, '', 0)").run(new Date(started).toISOString(), '["file:///D:/work/shop"]'); db.close();
+  const list = (...items) => ['update_steps', { steps: JSON.stringify(items.map(([status, title]) => ({ status, title }))) }], result = { type: 'GENERIC', status: 'DONE', content: 'SPOKEN' };
+  const latest = async (age, ...entries) => {
+    put(file, lines(...entries.map(entry => Array.isArray(entry) ? { type: 'PLANNER_RESPONSE', created_at: new Date(started - age).toISOString(), tool_calls: [{ name: entry[0], args: entry[1] }] } : entry)));
+    const { sessions: [s] } = await run({ type: 'antigravity', home }); return [s.state, s.private_goal?.text, s.private_step?.text];
+  };
+  const build = ['run_command', { toolSummary: '"Run the build"', WaitMsBeforeAsync: '500' }], outside = ['run_command', { toolSummary: '"Run the build"', BypassSandbox: 'true', WaitMsBeforeAsync: '10000' }];
+  assert.deepEqual(await latest(0, ['update_focus', { focus: '"Old focus"' }], build, list(['done', 'Read the code'], ['in_progress', 'Fix the cart'], ['pending', 'Test it']), ['exit_plan_mode', {}]), ['working', 'Fix the cart', 'Run the build']);
+  assert.deepEqual(await latest(0, list(['in_progress', 'Fix the cart']), ['update_focus', { focus: '"Checking the cart"' }]), ['working', 'Checking the cart', undefined], 'the newer of the two counts');
+  assert.deepEqual(await latest(0, list(['in_progress', 'Fix the cart']), build, list(['done', 'Fix the cart'])), ['working', undefined, 'Run the build'], 'a finished list has no goal, and neither has an older one');
+  assert.deepEqual((await latest(0, build, ['update_steps', { steps: 'not json' }], ['update_steps', {}])), ['working', undefined, 'Run the build']);
+  const asks = 'Probably waiting for you to allow a command';
+  assert.deepEqual(await latest(MIN, outside), ['waiting', undefined, asks]);
+  for (const [age, ...entries] of [[50_000, outside], [MIN, outside, result], [MIN, build], [MIN, ['run_command', { ...outside[1], BypassSandbox: 'false' }]]]) assert.deepEqual(await latest(age, ...entries), ['working', undefined, 'Run the build'], 'still within its limit, answered, or inside the sandbox');
+});
+
 test('names that belong to a person or come from a prompt are not used as project names', () => {
   assert.equal(projectName(samePath(homedir())), 'home folder');
   for (const folder of ['/home/alice', 'D:/Users/alice', '/Users/alice', '/root']) assert.equal(projectName(folder), 'home folder');

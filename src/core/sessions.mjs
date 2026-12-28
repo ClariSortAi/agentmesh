@@ -15,14 +15,14 @@ export function saveSessions(db, { source, agent, community = null }, sessions, 
   });
 }
 
-/** What only the owner sees: the latest step and the goal, each with its age. */
-const own = s => ({ ...(s.private_goal && { goal: s.private_goal, goal_at: new Date(s.goal_at).toISOString() }), ...(s.private_step && { step: s.private_step, step_at: new Date(s.step_at).toISOString() }) });
+/** What only the owner and the agent itself see: the title, the goal and the latest step, the last two with their age. */
+const own = s => ({ ...(s.private_title && { title: s.private_title }), ...(s.private_goal && { goal: s.private_goal, goal_at: new Date(s.goal_at).toISOString() }), ...(s.private_step && { step: s.private_step, step_at: new Date(s.step_at).toISOString() }) });
 
 /** What the caller may see. `checkouts` adds a code for the copy of the repository it works in, for use inside the hub only. A list that is no longer renewed runs out, because its machine is off or its sensor is gone. */
 export function listSessions(db, me, { agent = null, limit = MAX_SESSIONS, checkouts = false } = {}) {
   return db.prepare(`SELECT s.*, c.restricted FROM sessions s JOIN communities c ON c.name = s.community WHERE s.until > :now AND (:agent IS NULL OR s.agent = :agent) AND ${visible('s')}
     ORDER BY CASE s.state ${STATES.map((state, i) => `WHEN '${state}' THEN ${i}`).join(' ')} END, s.at DESC, s.id LIMIT :limit`).all({ me, agent, now: Date.now(), limit })
-    .map(s => { const title = s.title ?? (me === OWNER ? s.private_title : null); return { id: s.id, agent: s.agent, community: s.community, restricted: Boolean(s.restricted), project: s.project, ...(s.branch && { branch: s.branch }), ...(title && { title }), ...(me === OWNER && own(s)), ...(checkouts && s.checkout && { checkout: s.checkout }), state: s.state, at: new Date(s.at).toISOString() }; });
+    .map(s => ({ id: s.id, agent: s.agent, community: s.community, restricted: Boolean(s.restricted), project: s.project, ...(s.branch && { branch: s.branch }), ...(s.title && { title: s.title }), ...([OWNER, s.agent].includes(me) && own(s)), ...(checkouts && s.checkout && { checkout: s.checkout }), state: s.state, at: new Date(s.at).toISOString() }));
 }
 
 /** How many of them are waiting, working, open or recent. */

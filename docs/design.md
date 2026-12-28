@@ -35,7 +35,7 @@ agentmesh/
 │   │   ├── now.mjs           # agentNow(): one state per agent from the best evidence, with source and time
 │   │   ├── blindspots.mjs    # blindSpots(): what the reader may not have noticed
 │   │   ├── tasks.mjs         # A2A task state machine, optimistic revision lock, chain_hops, leases
-│   │   ├── setup.mjs         # peer add (settings + token) and the text of connect, peer add and the sensor templates
+│   │   ├── setup.mjs         # peer add (settings + token) and the text of connect, peer add, checkin and the sensor templates
 │   │   ├── policy.mjs        # 3-tier action policy (0=observe, 1=local_reversible, 2=input_required)
 │   │   ├── process.mjs       # Cross-platform process-tree kill (POSIX -pgid, Windows taskkill /T /F)
 │   │   └── reconciler.mjs    # Startup & 60s orphan PID / expired lease reconciler
@@ -108,7 +108,7 @@ In `~/.agentmesh/` (or `AGENTMESH_HOME`):
 11. `wakes (id INTEGER PK, agent TEXT, hops INT, started INT, until INT, ended INT, span INT, seen_at INT, last_post INT)`
 12. `sessions (source TEXT, id TEXT, agent TEXT, community TEXT, project TEXT, branch TEXT, title TEXT, private_title TEXT, state TEXT, at INT, until INT, private_step TEXT, step_at INT, private_goal TEXT, goal_at INT, checkout TEXT, PRIMARY KEY(source, id))`
    - One row per Claude Code, Codex or Antigravity session, replaced by every sensor run and gone after three missed ones (`until`). Valid `state`: `waiting | working | open | recent`.
-   - Read through the same community filter as messages. `private_title`, `private_step` and `private_goal` are only returned to the owner, and `push.mjs` drops them before a report leaves the machine. `checkout` is a hash of machine and repository folder, used by `blindSpots()` and returned to nobody.
+   - Read through the same community filter as messages. `private_title`, `private_step` and `private_goal` are only returned to the owner and to the agent whose session it is, and `push.mjs` drops them before a report leaves the machine. `checkout` is a hash of machine and repository folder, used by `blindSpots()` and returned to nobody.
 13. `acknowledgements (id TEXT PK, kind TEXT, facts_json TEXT, acknowledged_by TEXT, acknowledged_at INT, note TEXT)`
    - One row per blind spot that was put away. It covers an entry of the same kind and subject as long as every member of that entry (session, job) is in `facts_json`, so news brings it back and less of the same does not. `facts_json` is returned to nobody. `note` is left out for a reader whose own entry rests on other facts, because it may name sessions that reader cannot see.
 
@@ -160,7 +160,7 @@ In `~/.agentmesh/` (or `AGENTMESH_HOME`):
 - `codex_sessions`, `claude_sessions`: read the start and end of each session file, never the messages. Options: `home`, `within`, `active_within`, `scope_rules [{ match, community, every_folder? }]`, `default_community` or `ignore_unmatched`, `redact_patterns`, `summary`, `limit`.
 - Routing returns one report per community (`routes`). Only the sensor's own community updates the card and can open incidents. A rule that names an unknown community turns the sensor off.
 - `claude_sessions` also takes `goals`, `goal_model`, `goal_command`. `goals.mjs` starts `claude --print` without tools, two at a time, and never waits for it. It is called only for sessions routed to a community with `restricted=0`, after redaction, and not when a title, request or step matches a rule for a restricted one.
-- `antigravity`: `home` and the session options. Opens `conversation_summaries.db` read-only, and takes the step and focus from the end of each `transcript.jsonl`.
+- `antigravity`: `home` and the session options. Opens `conversation_summaries.db` read-only, and takes the step, the goal (`update_focus`, or the `in_progress` item of `update_steps`) and an unanswered `run_command` with `BypassSandbox` from the end of each `transcript.jsonl`.
 - `hermes`: `home`, `stale_after`, `fail_patterns`, `redact_patterns`, `ignore_jobs`, `summary`, `limit`. Finds every job in the main home and in `profiles/*`, and opens `executions.db` read-only.
 - `grok_bot`: `log`, `log_max_age`, `transcripts`, `folder`, `outputs [{ name, hermes_job | path, match?, max_age? }]`, `hermes_home`, `fail_patterns`, `redact_patterns`, `summary`.
 - Never shown: the messages of a Codex, Claude Code or Antigravity session, what was sent to a tool (except a file's name), account ids, a home folder's name, the names of folders that Codex derives from a prompt.

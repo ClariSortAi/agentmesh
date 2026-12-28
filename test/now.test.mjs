@@ -49,6 +49,10 @@ test('the state of an agent rests on the best evidence, and says how old it is',
   assert.deepEqual([now('guest').doing, now('guest', 'alpha').doing], ['Working in shop: Run the tests', 'Working in shop'], 'the details are for the owner');
   open('guest', [{ ...session('x', 'shop', 'working'), ...told, private_goal: { text: 'Fixing the cart', at: iso(Date.now()) } }]);
   assert.equal(now('guest').doing, 'Working in shop: Fixing the cart');
+  assert.deepEqual([now('guest', 'guest').doing, now('guest', 'alpha').doing], ['Working in shop: Fixing the cart', 'Working in shop'], 'and for the agent itself, which has to report on its own work');
+  open('alpha', [{ ...session('y', 'acme', 'open', MIN, 'work-private'), private_title: 'Acme bill' }, { ...session('z', 'shop', 'open'), private_title: 'Fix the cart' }]);
+  const titles = me => agentBrief(db, me, { agent: 'alpha' }).sessions.map(s => [s.project, s.title, s.restricted]);
+  assert.deepEqual([titles('alpha'), titles('guest')], [[['shop', 'Fix the cart', undefined], ['acme', 'Acme bill', true]], [['shop', undefined, undefined]]], 'a private session says that it is one');
   delegate(db, 'alpha', { target: 'bot', prompt: 'Read the plan\nand more', tier: 0 }); const run = claim(db, 'bot', { host: 'here' });
   assert.deepEqual(now('bot'), { state: 'working', doing: 'Read the plan', from: 'task', minutes: 0 });
   finish(db, { id: run.id, revision: run.revision, summary: 'Done' });

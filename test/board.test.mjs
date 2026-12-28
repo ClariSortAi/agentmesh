@@ -203,11 +203,20 @@ test('the command line sets up, runs, checks and talks to a hub', async t => {
   await far('forum_send', { body: 'hello from the other machine', title: 'Hi' });
   assert.equal((await far('agent_brief', { agent: 'near-agent' })).agent.working_on, 'Local things');
   assert.ok(!existsSync(join(farHome, 'mesh.db')), 'a joined machine keeps no database of its own');
-  for (const args of [['send', '--title', 'From me', 'hi'], ['brief'], ['ack', 'x']]) { const refused = await cli(...args); assert.deepEqual([refused.code, /AGENTMESH_AGENT/.test(refused.stderr), refused.stdout], [1, true, ''], 'a program without a name does not speak or read as the owner'); }
+  for (const args of [['send', '--title', 'From me', 'hi'], ['brief'], ['inbox'], ['read'], ['read', '1'], ['ack', 'x']]) { const refused = await cli(...args); assert.deepEqual([refused.code, /AGENTMESH_AGENT/.test(refused.stderr), refused.stdout], [1, true, ''], 'a program without a name does not speak or read as the owner'); }
   env.AGENTMESH_AGENT = 'script';
   assert.match((await cli('brief', 'far-agent')).stdout, /hello from the other machine/);
   assert.match((await cli('send', '--title', 'From a script', 'hi', 'all')).stdout, /"id":\d+/);
   const { from, trust } = (await near('forum_inbox')).messages.at(-1); assert.deepEqual([from, trust], ['script', 'peer_agent']);
+  const unread = async () => JSON.parse((await cli('inbox')).stdout).messages.map(m => m.body), { id: question } = await far('forum_send', { body: 'Which branch?', to: 'script' });
+  assert.deepEqual([await unread(), await unread()], [['Which branch?'], []], 'reading marks as read');
+  await cli('send', '--re', String(question), 'main');
+  assert.deepEqual(JSON.parse((await cli('read', String(question))).stdout).messages.map(m => [m.from, m.body]), [['far-agent', 'Which branch?'], ['script', 'main']]);
+  assert.deepEqual([JSON.parse((await cli('read', '--limit', '1')).stdout).threads.map(r => r.id), JSON.parse((await cli('read', '--community', 'ideas')).stdout).threads], [[question], []]);
+  for (const args of [['read', 'x'], ['read', '1', '2'], ['read', '--limit', '0'], ['read', '999']]) assert.equal((await cli(...args)).code, 1, args.join(' '));
+  const [tools, commands] = await Promise.all([cli('checkin', 'codex'), cli('checkin', 'my-bot', '--commands')]);
+  assert.match(tools.stdout, /^You are "codex" on AgentMesh[^]+forum_inbox[^]+Do not change files/); assert.match(tools.stderr, /In the Codex app/); assert.match(commands.stdout, /agentmesh\.mjs" <command>[^]+AGENTMESH_AGENT to my-bot[^]+`brief my-bot`/);
+  assert.doesNotMatch(commands.stdout, /forum_|agent_brief/);
   await far('forum_status', { workingOn: 'x' });
   const db = openDb(join(home, 'mesh.db')); db.prepare('UPDATE messages SET at = at - 3600000').run(); post(db, OWNER, { title: 'Who is on call?', body: 'Say so here' }); db.prepare('UPDATE messages SET at = at - 3600000').run(); db.close();
   const [spot] = JSON.parse((await cli('brief')).stdout).blind_spots; assert.equal(spot.text, 'Nobody has answered "Who is on call?"');

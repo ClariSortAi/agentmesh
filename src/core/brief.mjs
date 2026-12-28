@@ -51,7 +51,7 @@ export function agentBrief(db, me, { agent, hours = 24 } = {}) {
   const mentions = new RegExp(`(?<![\\w@./-])@${card.name}(?![a-z0-9-])`, 'i');
   const messages = history(db, me, { limit: 500 }).filter(m => m.at >= since && (m.from === name || m.to === name || mentions.test(m.body)));
   const sessions = listSessions(db, me, { agent: name });
-  return { hours, now: agentNow(db, me, card), agent: card, ...(sessions.length && { session_counts: countSessions(sessions), sessions: sessions.slice(0, 20).map(({ agent: _, restricted: __, ...s }) => s) }), recent_messages: messages.slice(-15).map(m => ({ ...m, body: clip(m.body, 500) })),
+  return { hours, now: agentNow(db, me, card), agent: card, ...(sessions.length && { session_counts: countSessions(sessions), sessions: sessions.slice(0, 20).map(({ agent: _, restricted, ...s }) => ({ ...s, ...(restricted && { restricted }) })) }), recent_messages: messages.slice(-15).map(m => ({ ...m, body: clip(m.body, 500) })),
     recent_tasks: listTasks(db, me, { agent: name, limit: 20 }).filter(t => t.updated_at >= since || !['completed', 'failed', 'canceled'].includes(t.state)).map(shortTask),
     open_incidents: openIncidents(db, me, name) };
 }

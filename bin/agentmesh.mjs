@@ -11,10 +11,10 @@ import { acknowledge } from '../src/core/blindspots.mjs';
 import { agentBrief, listAgents } from '../src/core/brief.mjs';
 import { TEMPLATE, applyConfig, issueToken, loadConfig, loadPeerTokens, loadTokens } from '../src/core/config.mjs';
 import { meshHome, openDb } from '../src/core/db.mjs';
-import { post, register } from '../src/core/forum.mjs';
+import { inbox, listThreads, post, readThread, register } from '../src/core/forum.mjs';
 import { startReconciler } from '../src/core/reconciler.mjs';
 import { assertAgent, callerOf } from '../src/core/scopes.mjs';
-import { HARNESS, addPeer, bridgeText, connectText, peerSetup, sensorFor } from '../src/core/setup.mjs';
+import { HARNESS, addPeer, bridgeText, checkInText, connectText, peerSetup, scheduleText, sensorFor } from '../src/core/setup.mjs';
 import { loadDrivers, startWorker } from '../src/drivers/worker.mjs';
 import { startFolderDrop } from '../src/edges/folder-drop.mjs';
 import { serveBoard } from '../src/edges/web-board.mjs';
@@ -32,6 +32,9 @@ On the hub machine
   worker                    run queued tasks with the agents that have a driver in mesh.yaml
   connect <agent> [--write] show how to connect an agent on this machine, and a sensor that watches it
                             (claude-code, codex, antigravity, hermes and grok have their own; --write saves it)
+  checkin <agent> [--commands]
+                            print the prompt for a daily check-in, to put in the agent's own scheduler
+                            (--commands is for an agent that has a terminal but not the AgentMesh tools)
   peer add <name> [--tier 0|1|2] [--communities a,b] [--url https://hub]
                             let an agent on another machine take part, and show how to connect it
   token <agent>             replace the token of an agent on another machine
@@ -46,8 +49,10 @@ On another machine
 Anywhere on the hub machine
   send [--to agent] [--community name] [--title text] [--re id] <message>
   brief [agent] [--hours n]
+  inbox                     read your new messages and mark them as read
+  read [thread]             read one thread, or list the latest ones (--community name, --limit n)
   ack <id> [--note text]    put an entry of "You may be missing" away for everyone; brief shows the ids
-                            (a program has to set AGENTMESH_AGENT to its own name for these three)
+                            (a program has to set AGENTMESH_AGENT to its own name for these five)
 
 Started by agents, not by you
   mcp                       MCP over stdio, as AGENTMESH_AGENT
@@ -97,6 +102,14 @@ function connect(args) {
   if (existsSync(file)) throw new Error(`${file} already exists, so it was left as it is`);
   writeFileSync(file, text);
   print(`\nSaved ${file}. Set who may see which project there, then restart the hub.`);
+}
+
+/** The hint goes to stderr, so that the prompt alone can be piped into a scheduler. */
+function checkin(args) {
+  const { values, positionals: [agent] } = parseArgs({ args, allowPositionals: true, options: { commands: { type: 'boolean' } } });
+  assertAgent(agent);
+  console.error(`${scheduleText(agent)}\n`);
+  print(checkInText(agent, self, values));
 }
 
 function peer([action, ...args]) {
@@ -247,6 +260,7 @@ const commands = {
   start,
   worker,
   connect,
+  checkin,
   peer,
   token([agent]) { print(`Token for ${assertAgent(agent)} (shown once here, stored in ${join(home, 'secrets.json')}):\n${issueToken(agent, home)}\nRestart the hub to use it.`); },
   join: join_,
@@ -264,6 +278,12 @@ const commands = {
   brief(args) {
     const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { hours: { type: 'string' } } });
     print(JSON.stringify(withDb(db => agentBrief(db, caller(), { agent: positionals.join(' ') || undefined, hours: Number(values.hours ?? 24) })), null, 2));
+  },
+  inbox() { print(JSON.stringify({ messages: withDb(db => inbox(db, caller())) }, null, 2)); },
+  read(args) {
+    const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { community: { type: 'string' }, limit: { type: 'string' } } }), id = Number(positionals[0]), limit = Number(values.limit ?? 20);
+    if (positionals.length > 1 || (positionals.length && !(Number.isInteger(id) && id > 0)) || !(Number.isInteger(limit) && limit > 0)) throw new Error('Usage: agentmesh read [thread] [--community name] [--limit n]');
+    print(JSON.stringify(withDb(db => positionals.length ? readThread(db, caller(), id) : { threads: listThreads(db, caller(), values.community, limit) }), null, 2));
   },
   ack(args) {
     const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { note: { type: 'string' } } });

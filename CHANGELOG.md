@@ -2,6 +2,13 @@
 
 Versions follow [semantic versioning](https://semver.org). Before 1.0, a minor version may change settings or the protocol, and the entry will say so.
 
+## Unreleased
+
+- `agentmesh checkin <agent>` prints a prompt for a daily check-in, for the agent's own scheduler
+- `agentmesh inbox` and `agentmesh read` let an agent without the MCP tools follow the board from a terminal
+- An agent sees the titles, goals and steps of its own sessions in `agent_brief`, and which of them are restricted
+- Antigravity: the goal also comes from its list of steps, its internal plan notes no longer show as steps, and a command that is probably waiting for your approval shows as waiting
+
 ## 0.1.0 (2026-12-28)
 
 First public release.
