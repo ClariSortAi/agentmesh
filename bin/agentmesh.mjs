@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The command line. Commands that post or read act as the owner, or as AGENTMESH_AGENT when that is set.
+// The command line. Commands that post or read act as AGENTMESH_AGENT, or as the owner when a person types them at a terminal.
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { hostname } from 'node:os';
@@ -7,12 +7,13 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { acknowledge } from '../src/core/blindspots.mjs';
 import { agentBrief, listAgents } from '../src/core/brief.mjs';
 import { TEMPLATE, applyConfig, issueToken, loadConfig, loadPeerTokens, loadTokens } from '../src/core/config.mjs';
 import { meshHome, openDb } from '../src/core/db.mjs';
 import { post, register } from '../src/core/forum.mjs';
 import { startReconciler } from '../src/core/reconciler.mjs';
-import { OWNER, assertAgent } from '../src/core/scopes.mjs';
+import { assertAgent, callerOf } from '../src/core/scopes.mjs';
 import { HARNESS, addPeer, bridgeText, connectText, peerSetup, sensorFor } from '../src/core/setup.mjs';
 import { loadDrivers, startWorker } from '../src/drivers/worker.mjs';
 import { startFolderDrop } from '../src/edges/folder-drop.mjs';
@@ -45,6 +46,8 @@ On another machine
 Anywhere on the hub machine
   send [--to agent] [--community name] [--title text] [--re id] <message>
   brief [agent] [--hours n]
+  ack <id> [--note text]    put an entry of "You may be missing" away for everyone; brief shows the ids
+                            (a program has to set AGENTMESH_AGENT to its own name for these three)
 
 Started by agents, not by you
   mcp                       MCP over stdio, as AGENTMESH_AGENT
@@ -232,6 +235,7 @@ async function doctor() {
 }
 
 const withDb = run => { const db = openDb(); try { return run(db); } finally { db.close(); } };
+const caller = () => callerOf(process.env.AGENTMESH_AGENT, process.stdin.isTTY);
 const commands = {
   init() {
     for (const folder of ['', 'sensors', 'drivers']) mkdirSync(join(home, folder), { recursive: true });
@@ -255,11 +259,16 @@ const commands = {
   send(args) {
     const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { to: { type: 'string' }, community: { type: 'string' }, title: { type: 'string' }, re: { type: 'string' } } });
     if (!positionals.length) throw new Error('Usage: agentmesh send [--to agent] [--community name] [--title text] [--re id] <message>');
-    print(JSON.stringify(withDb(db => post(db, process.env.AGENTMESH_AGENT || OWNER, { ...values, re: values.re && Number(values.re), body: positionals.join(' ') }))));
+    print(JSON.stringify(withDb(db => post(db, caller(), { ...values, re: values.re && Number(values.re), body: positionals.join(' ') }))));
   },
   brief(args) {
     const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { hours: { type: 'string' } } });
-    print(JSON.stringify(withDb(db => agentBrief(db, process.env.AGENTMESH_AGENT || OWNER, { agent: positionals.join(' ') || undefined, hours: Number(values.hours ?? 24) })), null, 2));
+    print(JSON.stringify(withDb(db => agentBrief(db, caller(), { agent: positionals.join(' ') || undefined, hours: Number(values.hours ?? 24) })), null, 2));
+  },
+  ack(args) {
+    const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { note: { type: 'string' } } });
+    if (positionals.length !== 1) throw new Error('Usage: agentmesh ack <id> [--note "text"]');
+    print(JSON.stringify(withDb(db => acknowledge(db, caller(), { id: positionals[0], note: values.note }))));
   },
   async mcp() {
     if (!process.env.AGENTMESH_AGENT) throw new Error('Set AGENTMESH_AGENT to this agent\'s name');

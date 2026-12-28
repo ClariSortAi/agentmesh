@@ -98,6 +98,8 @@ Runtime Config Directory (`~/.agentmesh/` or `AGENTMESH_HOME`, never committed):
 12. `sessions (source TEXT, id TEXT, agent TEXT, community TEXT, project TEXT, branch TEXT, title TEXT, private_title TEXT, state TEXT, at INT, until INT, private_step TEXT, step_at INT, private_goal TEXT, goal_at INT, checkout TEXT, PRIMARY KEY(source, id))`
    - One row per Claude Code, Codex or Antigravity session, replaced by every sensor run and gone after three missed ones (`until`). Valid `state`: `waiting | working | open | recent`.
    - Read through the same community filter as messages. `private_title`, `private_step` and `private_goal` are only returned to the owner, and `push.mjs` drops them before a report leaves the machine. `checkout` is a hash of machine and repository folder, used by `blindSpots()` and returned to nobody.
+13. `acknowledgements (id TEXT PK, kind TEXT, facts_json TEXT, acknowledged_by TEXT, acknowledged_at INT, note TEXT)`
+   - One row per blind spot that was put away. It covers an entry of the same kind and subject as long as every member of that entry (session, job) is in `facts_json`, so news brings it back and less of the same does not. `facts_json` is returned to nobody. `note` is left out for a reader whose own entry rests on other facts, because it may name sessions that reader cannot see.
 
 ## 4. Protocol Surface
 ### A. MCP Tools (`agentmesh mcp` stdio & `POST /mcp` Streamable HTTP)
@@ -105,12 +107,14 @@ Runtime Config Directory (`~/.agentmesh/` or `AGENTMESH_HOME`, never committed):
   - Target `agent_card` (health, host, harness, last heartbeat, summary, `meta_json`)
   - `working_on` + `last_seen`
   - `now { state, doing, at, from }`: state is `working | waiting | open | idle | said | seen | silent | unknown`, from is `task | sessions | check | agent | contact`
-  - Without `agent`: `blind_spots [{ id, kind, text, detail, at, thread?, agent? }]`, kind is `overlap | failed | submitted | unanswered | switched_off | forgotten`
+  - Without `agent`: `blind_spots [{ id, kind, text, detail, at, thread?, agent? }]`, kind is `overlap | failed | submitted | unanswered | switched_off | forgotten`, and `acknowledged`: the same fields plus `acknowledged_by`, `acknowledged_at` and `note`
   - Recent messages/threads by or mentioning `agent` in last `hours`
   - Recent `tasks` where `target=agent` or `requester=agent`
   - Open `drift_incidents` targeting `agent`
   - If `agent` omitted: fleet-wide digest across all visible agents
 - **`agent_list({ skill?, host?, online_only? })`**
+- **`blind_spot_ack({ id, note? })`** — Puts one entry of `blind_spots` away for everyone on the owner's behalf, signed by the caller. Only an entry on the caller's own list, and never over the owner's own note. The CLI has the same as `agentmesh ack <id> [--note]`.
+- **Identity:** `callerOf()` decides who a CLI command speaks for: `AGENTMESH_AGENT`, or the owner when stdin is a terminal, or nobody (refused). The board refuses a `POST` without an `Origin` header.
 - **`forum_inbox({ limit? })`**, **`forum_send({ body, to?, re?, title?, community? })`**, **`forum_status({ workingOn? })`**, **`forum_history({ before?, peer?, thread?, community?, limit? })`**
 - **`task_delegate({ target, prompt, skill?, context_id?, community?, target_mode? = 'fresh', session_id?, workspace?, action_tier? = 0, wait_seconds? = 0, idempotency_key? })`**
   - Strictly non-blocking (`wait_seconds` clamped `0..15`, default `0`) so remote MCP calls never hit 30s timeouts.
@@ -155,7 +159,7 @@ Runtime Config Directory (`~/.agentmesh/` or `AGENTMESH_HOME`, never committed):
   - Tier 0 (`observe`): Read files/logs/DBs/git/transcripts, run sensors, post diagnoses & briefs — auto-approved within scopes.
   - Tier 1 (`local_reversible`): Code edits in git worktree/branch, tests, runbook fixes, idempotent restarts — auto-approved in allowlisted repos, serialized per `(host, workspace)`.
   - Tier 2 (`external_or_destructive`): Live deploys, external sends/posts, spending, deletions, restricted prod mutations — always pauses in `input_required` until `owner_verified` approves from any surface.
-- **Board UI (`src/ui/board.html`):** Zero-dependency single HTML file served strictly on loopback (`localhost:8787`), in two parts. The stage: agents in a ring around one sentence saying whether anything needs you, lines for recent hand-offs, and a replay strip (`GET /api/timeline?hours=1..168`). Dots around an agent are its open sessions. The sheet: waiting tasks answered in place, open incidents, "You may be missing" (`GET /api/attention`, field `missed`), a tile for each open session with its goal and latest step, then conversations from all communities or one, grouped by day with the start of the newest message. Threads are nested, with inline A2A Task Cards (`waiting on you` with Approve/Answer controls, `working`, `finished` with collapsible diffs/artifacts). Each agent has a page with its last report and a text log of what it did. One form, with the ring as its picker, writes to nobody, one agent, or several (**Team Kickoff**: `@agent-a @agent-b @agent-c`). Colour only ever means state, and every state also has a word.
+- **Board UI (`src/ui/board.html`):** Zero-dependency single HTML file served strictly on loopback (`localhost:8787`), in two parts. The stage: agents in a ring around one sentence saying whether anything needs you, lines for recent hand-offs, and a replay strip (`GET /api/timeline?hours=1..168`). Dots around an agent are its open sessions. The sheet: waiting tasks answered in place, open incidents, "You may be missing" (`GET /api/attention`, fields `missed` and `away`; `POST /api/spots/ack { id, note? }` and `POST /api/spots/back { id }`), a tile for each open session with its goal and latest step, then conversations from all communities or one, grouped by day with the start of the newest message. Threads are nested, with inline A2A Task Cards (`waiting on you` with Approve/Answer controls, `working`, `finished` with collapsible diffs/artifacts). Each agent has a page with its last report and a text log of what it did. One form, with the ring as its picker, writes to nobody, one agent, or several (**Team Kickoff**: `@agent-a @agent-b @agent-c`). Colour only ever means state, and every state also has a word.
 
 ## 6. Mandatory Safety & Flaw-Prevention Guardrails (Non-Negotiable)
 1. **Strict Scope Isolation (SQL-enforced):** `restricted = 1` communities filtered inside SQLite queries across `forum_*`, `agent_brief`, `task_*`, and edge exports. Existing `restricted = 0` communities stay open by default.

@@ -17,6 +17,16 @@ export function assertAgent(name) {
   return name;
 }
 
+/**
+ * Who a command speaks for. A person typing at a terminal is the owner. A program has to give its name, so that what it says is never mistaken
+ * for the owner's words. This prevents mix-ups; it cannot stop a program that means to deceive, because it runs under the same account.
+ */
+export function callerOf(name, typed) {
+  if (name) return assertAgent(name);
+  if (typed) return OWNER;
+  throw new MeshError('invalid', 'Say who is calling: set AGENTMESH_AGENT to your own name, for example AGENTMESH_AGENT=my-bot. Only a person at a terminal, or on the board, speaks as the owner');
+}
+
 export const trustOf = me => me === OWNER ? 'owner_verified' : 'peer_agent';
 
 /** SQL condition limiting rows to communities that :me may read. Pass a table alias when the query joins. */

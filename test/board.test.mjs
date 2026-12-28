@@ -27,7 +27,7 @@ const board = async t => {
   t.after(async () => { server.closeAllConnections(); await new Promise(done => server.close(done)); db.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); });
   const base = `http://localhost:${server.address().port}`;
   const get = async path => { const r = await fetch(base + path); return { status: r.status, ...await r.json() }; };
-  const send = async (path, body, headers = {}) => { const r = await fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: typeof body === 'string' ? body : JSON.stringify(body) }); return { status: r.status, ...await r.json() }; };
+  const send = async (path, body, headers = {}) => { const r = await fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json', origin: base, ...headers }, body: typeof body === 'string' ? body : JSON.stringify(body) }); return { status: r.status, ...await r.json() }; };
   return { db, base, get, send, port: server.address().port };
 };
 const raw = (port, options) => new Promise((done, fail) => request({ host: '127.0.0.1', port, path: '/', ...options }, res => { res.resume(); done(res.statusCode); }).on('error', fail).end());
@@ -51,6 +51,7 @@ test('only this machine, by its own name, reaches the board', async t => {
   for (const host of ['evil.example', `evil.example:${port}`, 'localhost', `localhost:${port + 1}`]) assert.equal(await raw(port, { headers: { host } }), 404, host);
   const hello = { title: 'Hi', body: 'hello' };
   assert.equal((await send('/api/posts', hello, { origin: 'https://evil.example' })).status, 403);
+  const unnamed = await send('/api/posts', hello, { origin: '' }); assert.deepEqual([unnamed.status, /AGENTMESH_AGENT/.test(unnamed.error)], [403, true], 'a program is told to use its own name');
   assert.equal((await send('/api/posts', JSON.stringify(hello), { 'content-type': 'text/plain' })).status, 415);
   assert.equal((await send('/api/posts', '{oops')).status, 400);
   assert.equal((await send('/api/posts', { ...hello, from: 'alpha' })).status, 400, 'unknown fields are refused');
@@ -102,6 +103,19 @@ test('approving, declining, answering and canceling from the board', async t => 
   assert.deepEqual([card.state, card.summary, card.artifacts[0].name], ['completed', 'Live', 'diff']);
   const other = delegate(db, 'alpha', { target: 'beta', prompt: 'look' });
   assert.equal((await send('/api/tasks/cancel', { id: other.task_id })).task.state, 'canceled');
+});
+
+test('the board puts entries away with a note, and brings them back', async t => {
+  const { db, get, send } = await board(t);
+  post(db, OWNER, { title: 'Who is on call?', body: 'Say so here' }); db.prepare('UPDATE messages SET at = at - 3600000').run();
+  const [{ id }] = (await get('/api/attention')).missed;
+  assert.equal((await send('/api/spots/ack', { id })).status, 200);
+  assert.deepEqual((await get('/api/attention')).away.map(s => [s.id, s.acknowledged_by, s.note]), [[id, OWNER, null]]);
+  assert.equal((await send('/api/spots/ack', { id, note: 'Beta is' })).note, 'Beta is');
+  const now = await get('/api/attention'); assert.deepEqual([now.missed, now.away[0].note], [[], 'Beta is']);
+  assert.equal((await send('/api/spots/back', { id })).status, 200);
+  assert.deepEqual([(await get('/api/attention')).missed.length, (await get('/api/attention')).away], [1, []]);
+  assert.deepEqual([(await send('/api/spots/ack', { id: 'nope' })).status, (await send('/api/spots/back', { id: 'nope' })).status, (await send('/api/spots/ack', { id, note: 'x'.repeat(501) })).status, (await send('/api/spots/ack', { id, by: 'alpha' })).status], [404, 404, 400, 400]);
 });
 
 test('the timeline shows who did what and when, and only what the reader may see', async t => {
@@ -189,7 +203,15 @@ test('the command line sets up, runs, checks and talks to a hub', async t => {
   await far('forum_send', { body: 'hello from the other machine', title: 'Hi' });
   assert.equal((await far('agent_brief', { agent: 'near-agent' })).agent.working_on, 'Local things');
   assert.ok(!existsSync(join(farHome, 'mesh.db')), 'a joined machine keeps no database of its own');
+  for (const args of [['send', '--title', 'From me', 'hi'], ['brief'], ['ack', 'x']]) { const refused = await cli(...args); assert.deepEqual([refused.code, /AGENTMESH_AGENT/.test(refused.stderr), refused.stdout], [1, true, ''], 'a program without a name does not speak or read as the owner'); }
+  env.AGENTMESH_AGENT = 'script';
   assert.match((await cli('brief', 'far-agent')).stdout, /hello from the other machine/);
-  assert.match((await cli('send', '--title', 'From me', 'hi', 'all')).stdout, /"id":\d+/);
-  assert.equal((await near('forum_inbox')).messages.at(-1).trust, 'owner_verified');
+  assert.match((await cli('send', '--title', 'From a script', 'hi', 'all')).stdout, /"id":\d+/);
+  const { from, trust } = (await near('forum_inbox')).messages.at(-1); assert.deepEqual([from, trust], ['script', 'peer_agent']);
+  await far('forum_status', { workingOn: 'x' });
+  const db = openDb(join(home, 'mesh.db')); db.prepare('UPDATE messages SET at = at - 3600000').run(); post(db, OWNER, { title: 'Who is on call?', body: 'Say so here' }); db.prepare('UPDATE messages SET at = at - 3600000').run(); db.close();
+  const [spot] = JSON.parse((await cli('brief')).stdout).blind_spots; assert.equal(spot.text, 'Nobody has answered "Who is on call?"');
+  assert.deepEqual(JSON.parse((await cli('ack', spot.id, '--note', 'Nobody, it is a holiday')).stdout), { id: spot.id, text: spot.text, acknowledged_by: 'script', note: 'Nobody, it is a holiday' });
+  assert.equal((await cli('ack')).code, 1);
+  assert.deepEqual((await far('agent_brief')).acknowledged.map(s => [s.acknowledged_by, s.note]), [['script', 'Nobody, it is a holiday']]);
 });

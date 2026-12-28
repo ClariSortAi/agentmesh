@@ -274,7 +274,7 @@ test('a synced folder waits for whole files, leaves conflict copies, and never t
 });
 
 test('the hub runs sensors and folders, doctor tries them, and a failed start leaves nothing running', async t => {
-  const home = mkdtempSync(join(tmpdir(), 'mesh-')), env = { ...process.env, AGENTMESH_HOME: home, AGENTMESH_AGENT: '', NODE_NO_WARNINGS: '1' };
+  const home = mkdtempSync(join(tmpdir(), 'mesh-')), env = { ...process.env, AGENTMESH_HOME: home, AGENTMESH_AGENT: 'watcher', NODE_NO_WARNINGS: '1' };
   let hub; const busy = createServer().listen(0, '127.0.0.1'); await once(busy, 'listening');
   t.after(async () => { busy.close(); if (hub && hub.exitCode === null && hub.signalCode === null) { hub.kill(); await once(hub, 'exit'); } rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
   const cli = (...args) => new Promise(done => execFile(process.execPath, [CLI, ...args], { env, timeout: 12_000 }, (error, stdout, stderr) => done({ code: error ? error.code : 0, stdout, stderr })));

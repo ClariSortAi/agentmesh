@@ -9,7 +9,7 @@ import { listAgents, timeline } from '../core/brief.mjs';
 import { MeshError, tx } from '../core/db.mjs';
 import { MAX_BODY, lastWake, listCommunities, listThreads, pinThread, post, readThread } from '../core/forum.mjs';
 import { reconcile } from '../core/reconciler.mjs';
-import { blindSpots } from '../core/blindspots.mjs';
+import { MAX_NOTE, acknowledge, bringBack, spots } from '../core/blindspots.mjs';
 import { agentNow } from '../core/now.mjs';
 import { OWNER } from '../core/scopes.mjs';
 import { listSessions } from '../core/sessions.mjs';
@@ -25,6 +25,8 @@ const inputs = {
   '/api/kickoff': z.strictObject({ title, body: z.string().trim().min(1).max(6000), agents: z.array(name).min(1).max(20) }),
   '/api/tasks/respond': z.strictObject({ id: z.string(), revision: id, reply: z.string().max(MAX_BODY).optional(), decision: z.enum(['approve', 'decline']).optional() }),
   '/api/tasks/cancel': z.strictObject({ id: z.string() }),
+  '/api/spots/ack': z.strictObject({ id: z.string().max(64), note: z.string().max(MAX_NOTE).optional() }),
+  '/api/spots/back': z.strictObject({ id: z.string().max(64) }),
 };
 
 function loadPage(file) {
@@ -56,7 +58,7 @@ export function serveBoard({ db, host = hostname() }, { port = 8787, page = file
     if (path === '/api/threads') return { threads: listThreads(db, OWNER, query.get('community')).map(withLast) };
     if (path === '/api/timeline') return timeline(db, OWNER, { hours: hours.parse(query.get('hours') ?? 24) });
     if (path === '/api/agents') return { agents: listAgents(db).map(a => ({ name: a.name, now: agentNow(db, OWNER, a), workingOn: a.working_on, workingOnSince: a.working_on_since, checkedAt: a.meta?.checked_at ?? null, lastSeen: a.last_seen ?? a.last_heartbeat, health: a.health, summary: a.summary, harness: a.harness, wake: lastWake(db, a.name), sessions: listSessions(db, OWNER, { agent: a.name }) })) };
-    if (path === '/api/attention') return { tasks: listTasks(db, OWNER, { state: 'input_required', limit: 100 }), missed: blindSpots(db, OWNER) };
+    if (path === '/api/attention') return { tasks: listTasks(db, OWNER, { state: 'input_required', limit: 100 }), ...spots(db, OWNER) };
     const thread = /^\/api\/threads\/(\d{1,15})$/.exec(path)?.[1];
     if (thread) return { ...readThread(db, OWNER, Number(thread)), tasks: listTasks(db, OWNER, { threadId: Number(thread), limit: 100 }) };
     throw new MeshError('not_found', 'Not found');
@@ -68,6 +70,8 @@ export function serveBoard({ db, host = hostname() }, { port = 8787, page = file
     }
     if (path === '/api/pin') { pinThread(db, OWNER, input.id, input.pinned); return { ok: true }; }
     if (path === '/api/kickoff') return kickoff(db, input);
+    if (path === '/api/spots/ack') return acknowledge(db, OWNER, input);
+    if (path === '/api/spots/back') return bringBack(db, input.id);
     if (path === '/api/tasks/respond') return { task: respond(db, OWNER, { id: input.id, expectedRevision: input.revision, reply: input.reply, decision: input.decision, surface: 'board' }) };
     const { task, kill } = cancel(db, OWNER, { id: input.id, surface: 'board' });
     if (kill?.host === host) await reconcile(db, { host });
@@ -83,9 +87,11 @@ export function serveBoard({ db, host = hostname() }, { port = 8787, page = file
       }
       if (req.method === 'GET') return sendJson(res, 200, read(path, searchParams));
       if (req.method !== 'POST' || !Object.hasOwn(inputs, path)) return sendJson(res, 404, { error: 'Not found' });
-      // Another website cannot send JSON here without a permission check that this server never grants. Foreign origins are refused as well.
+      // Another website cannot send JSON here without a permission check that this server never grants. Browsers always name the page a post comes
+      // from, so a program that posts here by mistake, and would speak as the owner, is refused as well.
       if (!/^application\/json\b/i.test(req.headers['content-type'] ?? '')) return sendJson(res, 415, { error: 'Send application/json' });
-      if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) return sendJson(res, 403, { error: 'Cross-origin request refused' });
+      if (!req.headers.origin) return sendJson(res, 403, { error: 'This page speaks for the owner. An agent uses its MCP tools, or "agentmesh send" with AGENTMESH_AGENT set to its own name' });
+      if (req.headers.origin !== `http://${req.headers.host}`) return sendJson(res, 403, { error: 'Cross-origin request refused' });
       return sendJson(res, 200, await write(path, inputs[path].parse(JSON.parse(await readBody(req, 65_536)))));
     } catch (error) {
       if (error instanceof MeshError) return sendJson(res, error.status, { error: error.message, code: error.code });

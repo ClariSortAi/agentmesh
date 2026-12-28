@@ -1,5 +1,5 @@
 // Answers "what has X been up to?" in one call, from what the caller may see.
-import { blindSpots } from './blindspots.mjs';
+import { spots } from './blindspots.mjs';
 import { MeshError } from './db.mjs';
 import { history } from './forum.mjs';
 import { agentNow } from './now.mjs';
@@ -37,7 +37,8 @@ const shortTask = t => ({ task_id: t.task_id, state: t.state, requester: t.reque
 export function agentBrief(db, me, { agent, hours = 24 } = {}) {
   const agents = listAgents(db), since = iso(Date.now() - hours * 3_600_000);
   if (!agent) {
-    return { hours, blind_spots: blindSpots(db, me), agents: agents.map(a => {
+    const { missed, away } = spots(db, me);
+    return { hours, blind_spots: missed, acknowledged: away, agents: agents.map(a => {
       const tasks = listTasks(db, me, { agent: a.name, limit: 100 }), sessions = listSessions(db, me, { agent: a.name });
       return { name: a.name, now: agentNow(db, me, a), health: a.health, working_on: a.working_on, last_seen: a.last_seen, summary: a.summary,
         tasks: { recent: tasks.filter(t => t.updated_at >= since).length, working: tasks.filter(t => t.state === 'working').length, waiting_for_input: tasks.filter(t => t.state === 'input_required').length },

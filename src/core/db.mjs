@@ -69,6 +69,8 @@ const MIGRATIONS = [`
   ALTER TABLE sessions ADD COLUMN private_goal TEXT; ALTER TABLE sessions ADD COLUMN goal_at INTEGER;
 `, `
   ALTER TABLE sessions ADD COLUMN checkout TEXT;
+`, `
+  CREATE TABLE acknowledgements (id TEXT PRIMARY KEY, kind TEXT NOT NULL, facts_json TEXT NOT NULL, acknowledged_by TEXT NOT NULL, acknowledged_at INTEGER NOT NULL, note TEXT);
 `];
 
 const open = new WeakSet(); // Connections with a transaction in progress, so helpers can be called inside one.

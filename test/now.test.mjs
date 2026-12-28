@@ -4,13 +4,13 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { blindSpots } from '../src/core/blindspots.mjs';
+import { MAX_NOTE, acknowledge, blindSpots, bringBack, spots as spotsOf } from '../src/core/blindspots.mjs';
 import { agentBrief, listAgents } from '../src/core/brief.mjs';
 import { openDb } from '../src/core/db.mjs';
 import { post, register, status, touch } from '../src/core/forum.mjs';
 import { agentNow } from '../src/core/now.mjs';
 import { reconcile } from '../src/core/reconciler.mjs';
-import { OWNER, defineCommunity, grantTier } from '../src/core/scopes.mjs';
+import { OWNER, callerOf, defineCommunity, grantTier } from '../src/core/scopes.mjs';
 import { saveSessions } from '../src/core/sessions.mjs';
 import { claim, delegate, finish } from '../src/core/tasks.mjs';
 import { parseSensor, receivePulse, record } from '../src/sensors/runner.mjs';
@@ -119,6 +119,49 @@ test('blind spots are found from evidence, once each, and only in what the reade
   jobs([['report', HOUR], ['wake', 2 * HOUR], ['old', 9 * DAY]]);
   const [before] = spots('guest'); assert.deepEqual([before.text, before.detail], ['2 scheduled jobs of bot were switched off', 'report, wake']);
   jobs([['report', 0], ['wake', 2 * HOUR]]); assert.notEqual(spots('guest')[0].id, before.id, 'news gets a new id, so putting the old one away does not hide it');
+});
+
+test('an entry that is put away stays away for everyone until there is news', t => {
+  const { db, session, open, spots } = mesh(t), away = (me = OWNER) => spotsOf(db, me).away.map(s => [s.acknowledged_by, s.note]);
+  const jobs = off => record(db, sensor('bot'), { ok: true, summary: 'Fine', meta: { jobs: Object.fromEntries(off.map(([name, at]) => [name, { on: false, off_since: iso(at) }])) } });
+  const start = Date.now(), report = ['report', start - HOUR], wake = ['wake', start - 2 * HOUR], [first] = (jobs([report, wake]), spots('guest'));
+  assert.deepEqual(acknowledge(db, 'guest', { id: first.id, note: '  Replaced by a loop ' }), { id: first.id, text: '2 scheduled jobs of bot were switched off', acknowledged_by: 'guest', note: 'Replaced by a loop' });
+  for (const me of [OWNER, 'alpha', 'guest']) assert.deepEqual([spots(me), away(me)], [[], [['guest', 'Replaced by a loop']]], me);
+  const brief = agentBrief(db, 'alpha');
+  assert.deepEqual([brief.blind_spots, brief.acknowledged.map(s => [s.id, s.kind, s.text, s.agent, s.note])], [[], [[first.id, 'switched_off', first.text, 'bot', 'Replaced by a loop']]]);
+  assert.ok(Date.now() - Date.parse(brief.acknowledged[0].acknowledged_at) < MIN); assert.ok(!('facts' in brief.acknowledged[0]));
+
+  assert.throws(() => acknowledge(db, 'alpha', { id: first.id, note: 'Mine' }), /guest has already put this away/);
+  assert.equal(acknowledge(db, 'guest', { id: first.id }).note, 'Replaced by a loop', 'doing it twice keeps the note');
+  assert.equal(acknowledge(db, OWNER, { id: first.id }).note, 'Replaced by a loop');
+  assert.throws(() => acknowledge(db, 'guest', { id: first.id, note: 'No' }), /The owner has already put this away/, 'an agent cannot rewrite the words of the owner');
+  acknowledge(db, OWNER, { id: first.id, note: 'Intentional' });
+  jobs([report]); assert.deepEqual([spots(), away(), away('alpha')], [[], [[OWNER, 'Intentional']], [[OWNER, 'Intentional']]], 'less of the same is no news');
+  jobs([report, wake, ['new', start]]); assert.deepEqual([spots().length, away()], [1, []], 'one more is');
+  jobs([['report', start], wake]); assert.equal(spots().length, 1, 'and so is the same job, switched off again');
+  jobs([report, wake]); assert.equal(spots().length, 0);
+  jobs([report]); const [{ id }] = spotsOf(db, OWNER).away; assert.notEqual(id, first.id);
+  bringBack(db, id); assert.deepEqual([spots().map(s => s.id), away()], [[id], []]);
+  assert.throws(() => bringBack(db, 'switched_off:000000000000'), /Nothing on your list/);
+  record(db, sensor('guest'), { ok: true, summary: 'Fine', meta: { jobs: { report: { on: false, off_since: iso(report[1]) } } } });
+  acknowledge(db, OWNER, { id }); assert.deepEqual(spots().map(s => s.agent), ['guest'], 'the same job of another agent is another matter');
+  assert.throws(() => acknowledge(db, OWNER, { id, note: 'x'.repeat(MAX_NOTE + 1) }), /500 characters/);
+
+  const quiet = (id, community) => session(id, community ? 'acme' : 'shop', 'open', 2 * DAY, community);
+  open('alpha', [quiet('a'), quiet('b', 'work-private')]);
+  const forgotten = me => spotsOf(db, me).missed.find(s => s.kind === 'forgotten'), put = me => spotsOf(db, me).away.find(s => s.kind === 'forgotten');
+  assert.throws(() => acknowledge(db, 'guest', { id: forgotten(OWNER).id }), /Nothing on your list/, 'only what is on your own list');
+  acknowledge(db, 'guest', { id: forgotten('guest').id, note: 'Seen' });
+  assert.deepEqual([forgotten('guest'), forgotten(OWNER)?.text], [undefined, '2 open sessions of alpha have been quiet for over a day'], 'an agent puts away what it can see, not more');
+  open('alpha', [quiet('a')]); bringBack(db, put(OWNER).id); open('alpha', [quiet('a'), quiet('b', 'work-private')]);
+  acknowledge(db, OWNER, { id: forgotten(OWNER).id, note: 'Waiting for acme' });
+  assert.deepEqual([forgotten('guest'), put('guest').note, put('alpha').note], [undefined, null, 'Waiting for acme'], 'the note may name what this reader cannot see');
+});
+
+test('only a person at a terminal speaks as the owner', () => {
+  assert.deepEqual([callerOf('', true), callerOf('my-bot', true), callerOf('my-bot', false)], [OWNER, 'my-bot', 'my-bot']);
+  for (const typed of [false, undefined]) assert.throws(() => callerOf('', typed), /AGENTMESH_AGENT/);
+  assert.throws(() => callerOf('owner', false), /reserved/);
 });
 
 });

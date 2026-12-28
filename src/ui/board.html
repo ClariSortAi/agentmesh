@@ -208,6 +208,12 @@ pre{max-block-size:26rem;overflow:auto;padding:.9rem 1.1rem;border-radius:.8rem;
 .missed li:first-child{border:0}
 .missed a{font-weight:650;line-height:1.4;text-decoration:none}
 .missed a:hover{text-decoration:underline;text-underline-offset:.2em}
+.missed .noting{display:block}
+.missed label{margin-block:.5rem .35rem}
+#away{margin-block:0 2.6rem}
+#away .missed{margin-block-end:0}
+#away summary{color:var(--soft)}
+#missed:not([hidden])+#away{margin-block-start:-1.6rem}
 .missed p{grid-column:1;font-size:.875rem;line-height:1.5;color:var(--soft);overflow-wrap:anywhere}
 .sess{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,15.5rem),1fr));gap:.6rem;margin-block:.4rem 2.6rem}
 .sess li{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:0 .75rem;padding:.7rem .9rem;border-radius:1rem;background:var(--tint)}
@@ -340,6 +346,7 @@ body:not([data-view=home]) .sheet{border-radius:0;margin:0;min-block-size:100dvh
     <section class="view" id="home-view" aria-labelledby="list-h">
       <div class="asks" id="needs"></div>
       <section id="missed" aria-labelledby="missed-h" hidden><div class="list-head"><h2 id="missed-h" tabindex="-1">You may be missing</h2></div><ul class="missed" id="missed-list"></ul></section>
+      <details id="away" hidden><summary id="away-h"></summary><ul class="missed" id="away-list"></ul></details>
       <section id="sessions" aria-labelledby="sess-h" hidden><div class="list-head"><h2 id="sess-h">Open sessions</h2><button type="button" class="link" id="sess-all" aria-controls="sess-list" hidden></button></div><ul class="sess" id="sess-list"></ul></section>
       <div class="list-head"><h2 id="list-h" tabindex="-1">Conversations</h2><button type="button" class="link" id="mark-read" hidden>Mark all read</button></div>
       <nav aria-label="Rooms"><ul class="rooms" id="rooms"></ul></nav>
@@ -449,7 +456,7 @@ const S = {
   route: null, room: null, token: 0, timer: 0, busy: false, again: false, online: true, failures: 0, ready: false,
   at: null, // The moment being replayed; null means now.
   seen: storedSeen || {}, firstVisit: !storedSeen, drafts: load('board.drafts', {}), mine: new Set(), baseTitle: 'AgentMesh', missed: 0, homeScroll: 0, focusAfter: null,
-  hours: RANGES.some(([n]) => n === storedView.hours) ? storedView.hours : 24, communities: [], agents: [], attention: [], timeline: null, spots: [], known: load('board.known', []),
+  hours: RANGES.some(([n]) => n === storedView.hours) ? storedView.hours : 24, communities: [], agents: [], attention: [], timeline: null, spots: [], away: [],
   list: { room: undefined, items: new Map(), last: new Map(), days: new Map(), loaded: false, threads: [] },
   thread: { id: null, built: false, nodes: new Map(), room: null, rootBox: null, prevSeen: undefined, focusOnLoad: false, data: null, about: null },
 };
@@ -599,7 +606,7 @@ async function refresh() {
   const [c, a, n, t, l, d] = results;
   try {
     if (c.status === 'fulfilled') applyRooms(c.value.communities);
-    if (n.status === 'fulfilled') { S.attention = (Array.isArray(n.value.tasks) ? n.value.tasks : []).filter(x => x && x.waiting_for); S.spots = (Array.isArray(n.value.missed) ? n.value.missed : []).filter(x => x && typeof x.id === 'string' && typeof x.text === 'string'); }
+    if (n.status === 'fulfilled') { S.attention = (Array.isArray(n.value.tasks) ? n.value.tasks : []).filter(x => x && x.waiting_for); const entries = list => (Array.isArray(list) ? list : []).filter(x => x && typeof x.id === 'string' && typeof x.text === 'string'); S.spots = entries(n.value.missed); S.away = entries(n.value.away); }
     if (t.status === 'fulfilled' && hours === S.hours) S.timeline = cleanTimeline(t.value);
     if (a.status === 'fulfilled') S.agents = (Array.isArray(a.value.agents) ? a.value.agents : []).filter(x => x && typeof x.name === 'string' && SLUG.test(x.name) && x.name !== HUMAN && x.name !== HUB).sort((x, y) => x.name < y.name ? -1 : 1);
     if (a.status === 'fulfilled') S.ready = true;
@@ -677,17 +684,49 @@ function drawSessions() {
   setText($('sess-all'), allSessions ? 'Show fewer' : `Show all ${live.length}`);
   fillSessions($('sess-list'), allSessions ? live : live.slice(0, FEW));
 }
-const spotsNow = () => S.spots.filter(s => !S.known.includes(s.id));
+let noting = null; // The entry that was just put away. It keeps its place in the list, so that a note can be added: { id, index, el }.
+const spotsNow = () => S.spots.filter(s => s.id !== noting?.id);
+const spotLink = s => h('a', { href: s.thread ? `#/t/${s.thread}` : `#/a/${s.agent}` }, s.text);
+const linkButton = (label, about, run) => { const b = h('button', { type: 'button', class: 'link', 'aria-label': about ? `${label}: ${about}` : null }, label); b.addEventListener('click', run); return b; };
+/** Sends one change to the list. The hub keeps it, so every browser and every agent sees the same. */
+async function changeSpot(path, body, after) {
+  try { await api(path, body); } catch (error) { console.warn(`board: ${path} failed`, error); notice(`That did not work: ${error.message}`); return false; }
+  after(); drawMissed(); drawSay(); refresh();
+  return true;
+}
+const focusSpots = () => ($('missed').hidden ? $('away').hidden ? $('list-h') : $('away-h') : $('missed-h')).focus({ preventScroll: true });
+function noteItem(s) {
+  const input = h('input', { type: 'text', id: 'spot-note', maxlength: 500, autocomplete: 'off' }), undo = linkButton('Undo', null, async () => { if (await changeSpot('/api/spots/back', { id: s.id }, () => { S.spots = [s, ...spotsNow()]; S.away = S.away.filter(x => x.id !== s.id); noting = null; })) focusSpots(); });
+  const close = () => { noting = null; }, skip = linkButton('No note', null, () => { close(); drawMissed(); focusSpots(); });
+  const form = h('form', { novalidate: true }, h('label', { for: 'spot-note' }, 'Put away. Want to say why? Your agents can read it.'), input, h('div', { class: 'form-row' }, h('button', { type: 'submit', class: 'btn' }, 'Save note'), skip, undo));
+  form.addEventListener('submit', async event => {
+    event.preventDefault(); const note = input.value.trim();
+    if (!note) return skip.click();
+    if (await changeSpot('/api/spots/ack', { id: s.id, note }, () => { S.away = S.away.map(x => x.id === s.id ? { ...x, note } : x); close(); })) focusSpots();
+  });
+  return h('li', { class: 'noting', tabindex: '-1' }, spotLink(s), form);
+}
 function drawMissed() {
-  const spots = spotsNow(), key = JSON.stringify(spots), list = $('missed-list');
-  $('missed').hidden = !spots.length;
-  if (list.dataset.key === key) return;
-  list.dataset.key = key;
-  list.replaceChildren(...spots.map(s => {
-    const done = h('button', { type: 'button', class: 'link', 'aria-label': `Got it: ${s.text}` }, 'Got it');
-    done.addEventListener('click', () => { S.known = [...S.known, s.id].slice(-200); save('board.known', S.known); drawMissed(); drawSay(); ($('missed').hidden ? $('list-h') : $('missed-h')).focus({ preventScroll: true }); });
-    return h('li', null, h('a', { href: s.thread ? `#/t/${s.thread}` : `#/a/${s.agent}` }, s.text), done, h('p', null, s.detail, timeEl(s.at, ', ')));
-  }));
+  const spots = spotsNow(), away = S.away.filter(s => s.id !== noting?.id), key = JSON.stringify([spots, noting?.id]), list = $('missed-list');
+  $('missed').hidden = !spots.length && !noting;
+  if (list.dataset.key !== key) {
+    list.dataset.key = key;
+    const items = spots.map((s, index) => h('li', null, spotLink(s), linkButton('Got it', s.text, async () => {
+      if (await changeSpot('/api/spots/ack', { id: s.id }, () => { S.away = [{ ...s, acknowledged_by: HUMAN, acknowledged_at: new Date().toISOString(), note: null }, ...S.away]; noting = { id: s.id, index, el: noteItem(s) }; })) noting?.el.focus({ preventScroll: true });
+    }), h('p', null, s.detail, timeEl(s.at, ', '))));
+    const inside = noting?.el.contains(document.activeElement) ? document.activeElement : null; // Someone may be typing the note while the list changes.
+    if (noting) items.splice(noting.index, 0, noting.el);
+    list.replaceChildren(...items);
+    if (inside) inside.focus({ preventScroll: true });
+  }
+  $('away').hidden = !away.length;
+  const awayKey = JSON.stringify(away);
+  if ($('away-list').dataset.key === awayKey) return;
+  $('away-list').dataset.key = awayKey;
+  setText($('away-h'), `Put away (${away.length})`);
+  $('away-list').replaceChildren(...away.map(s => h('li', null, spotLink(s),
+    linkButton('Bring back', s.text, async () => { if (await changeSpot('/api/spots/back', { id: s.id }, () => { S.away = S.away.filter(x => x.id !== s.id); S.spots = [s, ...S.spots]; })) focusSpots(); }),
+    h('p', null, s.acknowledged_by === HUMAN ? 'By you' : `By ${s.acknowledged_by}, for you`, timeEl(s.acknowledged_at, ', '), s.note ? `: ${s.note}` : ''))));
 }
 const said = a => (typeof a.workingOn === 'string' && a.workingOn.trim()) || (typeof a.summary === 'string' ? a.summary.trim() : '');
 
