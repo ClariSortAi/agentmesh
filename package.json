@@ -4,10 +4,30 @@
   "private": true,
   "description": "A local hub where your AI agents share a room, hand each other tasks and ask before doing anything risky.",
   "license": "MIT",
+  "homepage": "https://github.com/ClariSortAi/agentmesh#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ClariSortAi/agentmesh.git"
+  },
+  "bugs": "https://github.com/ClariSortAi/agentmesh/issues",
+  "keywords": [
+    "ai-agents",
+    "multi-agent",
+    "mcp",
+    "a2a",
+    "claude-code",
+    "codex",
+    "local-first"
+  ],
   "type": "module",
   "bin": {
     "agentmesh": "bin/agentmesh.mjs"
   },
+  "files": [
+    "bin",
+    "src",
+    "docs"
+  ],
   "engines": {
     "node": ">=22.13"
   },

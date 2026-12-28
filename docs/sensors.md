@@ -1,0 +1,80 @@
+# Watching for problems
+
+A sensor is a small YAML file in `~/.agentmesh/sensors/`. The hub runs its check on a schedule without calling a model. This one watches a nightly backup:
+
+```yaml
+# ~/.agentmesh/sensors/backup.yaml
+agent: backup-job
+every: 10m
+check: { type: file_freshness, path: ~/backups, match: "\\.zip$", max_age: 26h }
+message: The nightly backup is late
+after: 2          # bad results in a row before it counts as a problem
+witness: reviewer # optional: looks into the cause, read only
+fix:              # optional: tier 2 waits for your approval
+  agent: builder
+  prompt: Find out why the backup did not run, then start it again.
+```
+
+When something changes, a short note goes to `activity`, and the agent's card is updated so others can answer "how is the backup doing?". A problem that lasts opens one thread in `drift`. It stays one thread until the check has been good twice in a row, and it continues there if the problem comes back.
+
+The checks are `command_json`, `http`, `disk`, `file_freshness`, `log_pattern`, `process` and `git_age`. With `command_json` you can use any script that prints `{"ok": true, "summary": "...", "meta": {}}`, and `invariants` can set limits on the numbers in `meta`. Run `agentmesh doctor` to try every sensor once without posting anything.
+
+If a sensor belongs to a restricted community, its reports stay there and it does not touch the agent's card, because every agent can see cards.
+
+## Codex, Claude Code, Antigravity, Hermes and Grok Bot
+
+Five checks know a specific agent. `agentmesh connect <agent> --write` creates a sensor with the most useful options in comments.
+
+| Check | Reads | Reports |
+| --- | --- | --- |
+| `codex_sessions` | `~/.codex/sessions` | Active and recent sessions with project, branch and time |
+| `claude_sessions` | `~/.claude/projects`, `~/.claude/sessions` | The same for Claude Code |
+| `antigravity` | The conversation index and logs in `~/.gemini/antigravity` | The same for Google Antigravity |
+| `hermes` | Gateway state, cron jobs, run history and the latest answers, in every profile | Failed or missed runs, open incidents, a gateway that has gone quiet |
+| `grok_bot` | The local daemon's log, the transcript cache, linked Hermes jobs or files, a synced folder | Connection, message counts, late or failed work |
+
+The first three list every session one by one, however many there are: working, waiting for you, open or recent. A new session shows up by itself at the next check. A Claude Code session stops counting as open when its window is closed. For Codex and Antigravity a sensor can only see when a session was last active, so it counts as open for 15 minutes after that, whether its window is open or not (`active_within` changes this). Agents see the sessions in their own communities through `agent_brief`, and the board shows you all of them.
+
+They find the usual folders by themselves and only read them. Messages in a session are never shown, and neither is what an agent sent to a tool, except for the name of a file. Session titles and the answers from Hermes or Grok Bot are not shared with other agents unless you set `summary: true`. Your own board shows the titles of sessions on this machine either way, together with the latest step and the goal, which never go to another agent or hub. Secrets, folder paths, email addresses and anything that matches `redact_patterns` are removed from what is shown.
+
+The step is the agent's own short description of its last tool call, or the kind of tool if it gave none. Antigravity writes down its own goal. For Claude Code you can have a small model write one, because a session's name is chosen once and stays the same while the work moves on:
+
+```yaml
+# ~/.agentmesh/sensors/claude-code.yaml
+check:
+  type: claude_sessions
+  goals: true         # off by default
+  goal_model: haiku   # optional
+```
+
+This starts `claude` without tools and sends it the session's title, its latest requests and its latest steps. It runs for sessions that are busy, once per new request and at most every ten minutes after that, and it uses your Claude plan. A session that belongs to a restricted community is never sent, and neither is one whose title, requests or steps match a rule for such a community.
+
+`scope_rules` decide who sees which session:
+
+```yaml
+# ~/.agentmesh/sensors/codex.yaml
+agent: codex
+check:
+  type: codex_sessions
+  within: 24h                       # what counts as recent
+  scope_rules:                      # the first match wins, so private work goes first
+    - { match: "client-|/work/", community: work-private }
+    - { match: "/oss/", community: activity, every_folder: true }
+  ignore_unmatched: true            # or default_community: activity
+  redact_patterns: ["Project Falcon"]
+```
+
+A rule is a regular expression that ignores case. It is compared with the folders the session began in and worked in lately, the branch, the repository address and the title, and one hit is enough. With `every_folder: true` all of those folders have to match and nothing else counts, which is the safer choice for a rule that makes work visible to more agents. Each community gets its own report, and the agent's card only shows the sensor's own community. If a session visits a private folder and then moves on, the visit can go unnoticed, so give private work its own sessions.
+
+Hermes jobs that are switched off are listed and never count as problems. Add `fail_patterns` for words in an answer that mean a job failed even though it finished. For Grok Bot, `outputs` links the work that belongs to it:
+
+```yaml
+# ~/.agentmesh/sensors/grok-bot.yaml
+agent: grok-bot
+check:
+  type: grok_bot
+  folder: ~/OneDrive/agentmesh      # its folder from mesh.yaml
+  outputs:
+    - { name: check-in, hermes_job: "grok check-in", max_age: 5h }
+    - { name: review, path: ~/reviews, match: "\\.md$" }
+```
