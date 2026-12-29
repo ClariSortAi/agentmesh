@@ -62,7 +62,7 @@ a{color:inherit}
 .traffic-mode .say{visibility:hidden}
 .traffic-mode .ring:before{content:"";position:absolute;inset:3% 0;background:radial-gradient(circle,#ffffff30 1px,transparent 1.2px) center/1.25rem 1.25rem;mask-image:radial-gradient(ellipse,#000 10%,transparent 72%);pointer-events:none}
 .traffic-mode .node:not(.route-end,.is-waiting,.is-bad,.is-working) .orb{color:var(--on-soft)}
-.traffic-mode .snip{display:none}
+.traffic-mode .node .snip{display:none}
 .traffic-mode .route-end .orb{outline:2px solid var(--trip);outline-offset:4px}
 .traffic-mode .route-end .name{color:var(--trip)}
 .stage.returning{--trip:var(--sun)}
@@ -111,6 +111,9 @@ a{color:inherit}
 .ring.small .word{font-size:.8125rem}
 .ring.rows .name{font-size:.8125rem}
 .ring.rows .word{font-size:.75rem}
+.ring.rows .label{min-inline-size:0;max-inline-size:100%}
+.ring.rows :is(.name,.word){max-inline-size:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.traffic-mode .node,.ring.rows .node{transition-property:opacity}
 .is-working .orb{background:var(--on);color:var(--stage)}
 .is-waiting .orb{background:var(--sun);color:var(--navy)}
 .is-bad .orb{background:var(--hot);color:var(--maroon)}
@@ -336,6 +339,7 @@ body:not([data-view=home]) .dock{display:none}
 @media (min-width:901px){
 body{display:grid;grid-template-columns:minmax(0,1fr) minmax(27rem,47%);block-size:100dvh;padding:.75rem;overflow:hidden}
 .stage{min-block-size:0;overflow:clip}
+.stage:has(.ring.rows){overflow-y:auto;scrollbar-width:thin}
 .sheet{display:flex;flex-direction:column;min-block-size:0;border-radius:1.75rem;overflow:hidden}
 .scroll{flex:1;min-block-size:0;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
 .ring{min-block-size:0}
@@ -1104,12 +1108,20 @@ function showHeartbeat(it, value, live) {
     { duration: 1050, easing: 'cubic-bezier(.22,.65,.35,1)' });
   pulse.onfinish = pulse.oncancel = () => wave.remove();
 }
+// Discovery can add several sessions of the same program. In traffic mode
+// reserve positions for the identities that actually exchanged messages.
+function trafficRoster(agents, moments) {
+  if (!moments.length) return agents;
+  const participants = new Set(moments.flatMap(m => [m.from, m.to]));
+  return agents.filter(a => participants.has(a.name));
+}
 function drawNodes() {
   const composing = S.route?.view === 'new', chosen = new Set(composing ? picked() : []), focus = cast();
+  R.roster = R.traffic ? trafficRoster(S.agents, R.moments) : S.agents;
   const total = S.agents.reduce((n, a) => n + liveOf(a).length, 0);
-  setText($('tally'), S.agents.length ? `${plural(S.agents.length, 'agent')}${total ? `, ${plural(total, 'open session')}` : ''}` : '');
+  setText($('tally'), R.traffic ? `${R.roster.length} of ${S.agents.length} agents` : S.agents.length ? `${plural(S.agents.length, 'agent')}${total ? `, ${plural(total, 'open session')}` : ''}` : '');
   const trip = R.traffic && currentTrip();
-  const els = S.agents.map(a => {
+  const els = R.roster.map(a => {
     let it = R.nodes.get(a.name);
     if (!it) {
       it = { sats: h('span', { class: 'sats', 'aria-hidden': 'true' }), word: h('span', { class: 'word' }), snip: h('span', { class: 'snip' }) };
@@ -1133,25 +1145,27 @@ function drawNodes() {
     if (S.route?.view === 'agent' && S.route.name === a.name) it.a.setAttribute('aria-current', 'page'); else it.a.removeAttribute('aria-current');
     return it.li;
   });
-  for (const [name, it] of R.nodes) if (!S.agents.some(a => a.name === name)) { it.li.remove(); R.nodes.delete(name); }
+  for (const [name, it] of R.nodes) if (!R.roster.some(a => a.name === name)) { it.li.remove(); R.nodes.delete(name); }
   reorder($('nodes'), els);
 }
 // Stand the agents at even steps along an ellipse, and give the sentence whatever room they leave.
 function place() {
-  const box = $('ring'), w = box.clientWidth, high = box.clientHeight, n = S.agents.length, rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+  const box = $('ring'), w = box.clientWidth, high = box.clientHeight, n = R.roster?.length ?? 0, rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+  if (!R.roster) return;
   if (w < 50) return; // The stage is hidden on this page.
-  const rows = w < 30 * rem && n > 8; // Too many for a ring on a phone.
+  const narrow = w < (matchMedia('(min-width:901px)').matches ? 34 : 22) * rem;
+  const rows = n > 12 || (w < 37 * rem && n > 8) || (narrow && n > 6); // A dense ring would put names on top of adjacent agents.
   box.classList.toggle('rows', rows);
   if (rows) return placeRows(box, w, n, rem);
-  box.style.blockSize = '';
-  const small = w < 30 * rem || high < 32 * rem || n > 9, tight = small || n > 7 || high < 42 * rem, orb = Math.min(6.75 * rem, Math.max((n > 14 ? 2.5 : 3.4) * rem, Math.min(w, high) * (n > 9 ? .1 : .145)));
-  const label = Math.min((small ? 7 : 11.5) * rem, w * (n > 14 ? .2 : .3)), under = (small ? 2.9 : tight ? 3.4 : 6.2) * rem, over = 1.4 * rem, room = high - over - orb - under, rx = (w - label) / 2, ry = Math.max(4 * rem, Math.min(room / 2, rx * 1.3)); // over: the dots of the top one, which would touch the header.
+  box.style.minBlockSize = '';
+  const small = w < 37 * rem || high < 32 * rem || n > 9, tight = small || n > 7 || high < 42 * rem, orb = Math.min(6.75 * rem, Math.max(3.4 * rem, Math.min(w, high) * (n > 9 ? .1 : .145)));
+  const label = Math.min((small ? 7 : 11.5) * rem, w * .3), under = (small ? 2.9 : tight ? 3.4 : 6.2) * rem, over = 1.4 * rem, room = high - over - orb - under, rx = (w - label) / 2, ry = Math.max(4 * rem, Math.min(room / 2, rx * 1.3)); // over: the dots of the top one, which would touch the header.
   const cx = w / 2, cy = over + (orb + room) / 2, around = [[cx, cy - ry, 0]];
   for (let i = 1; i <= 720; i++) { const a = i / 360 * Math.PI, x = cx + rx * Math.sin(a), y = cy - ry * Math.cos(a), last = around.at(-1); around.push([x, y, last[2] + Math.hypot(x - last[0], y - last[1])]); }
   const all = around.at(-1)[2], turn = n === 2 ? all / 4 : 0;
   let half = Math.min(w / 2, 14 * rem), reach = Math.min(high / 2, 11 * rem);
   R.orb = orb; R.centre = { x: cx, y: cy }; R.spots.clear();
-  S.agents.forEach((a, i) => {
+  R.roster.forEach((a, i) => {
     const at = all * i / n + turn, k = Math.max(1, around.findIndex(p => p[2] >= at)), [p, q] = [around[k - 1], around[k]], f = (at - p[2]) / (q[2] - p[2]), x = p[0] + (q[0] - p[0]) * f, y = p[1] + (q[1] - p[1]) * f, li = R.nodes.get(a.name).li;
     R.spots.set(a.name, { x, y }); li.style.left = `${x}px`; li.style.top = `${y}px`;
     if (Math.abs(x - cx) < label * .75) reach = Math.min(reach, y < cy ? cy - y - orb / 2 - under : y - orb / 2 - cy); // Right above or below: it limits the height.
@@ -1167,13 +1181,16 @@ function place() {
   drawTies();
 }
 function placeRows(box, w, n, rem) {
-  const across = Math.max(3, Math.floor(w / (6 * rem))), cell = w / across, top = 7.5 * rem, high = 7.9 * rem, orb = 2.9 * rem;
+  const across = Math.max(2, Math.floor(w / (7 * rem))), cell = w / across, top = (R.traffic ? 1 : 7.5) * rem, orb = 2.7 * rem;
+  const rows = Math.ceil(n / across);
+  box.style.minBlockSize = `${top + rows * 6.2 * rem}px`;
+  const high = (box.clientHeight - top) / rows;
   R.orb = orb; R.centre = { x: w / 2, y: top / 2 }; R.spots.clear(); R.orbit = { cx: w / 2, cy: top / 2, rx: 0, ry: 0 };
-  box.classList.add('small', 'tight'); box.style.blockSize = `${top + Math.ceil(n / across) * high}px`;
+  box.classList.add('small', 'tight');
   $('aside').hidden = S.at == null && S.route?.view !== 'new';
   for (const [key, value] of [['--orb', `${orb}px`], ['--label', `${cell - .4 * rem}px`], ['--free', `${w - 2 * rem}px`], ['--big', `${2.1 * rem}px`]]) box.style.setProperty(key, value);
   $('say').style.left = `${w / 2}px`; $('say').style.top = `${top / 2}px`;
-  S.agents.forEach((a, i) => {
+  R.roster.forEach((a, i) => {
     const last = n % across, row = Math.floor(i / across), short = last && row === Math.floor(n / across) ? (across - last) * cell / 2 : 0, x = (i % across + .5) * cell + short, y = top + row * high + orb / 2, li = R.nodes.get(a.name).li;
     R.spots.set(a.name, { x, y }); li.style.left = `${x}px`; li.style.top = `${y}px`;
   });

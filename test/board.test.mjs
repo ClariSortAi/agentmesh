@@ -342,6 +342,14 @@ test('direct requests and confirmed replies cross the board in opposite directio
   assert.equal((await read())[0].replied, undefined, 'a partial line cannot establish a return');
 });
 
+test('traffic mode keeps both senders and recipients without adding unrelated discovered programs', () => {
+  const html = readFileSync(new URL('../src/ui/board.html', import.meta.url), 'utf8');
+  const roster = runInNewContext(html.slice(html.indexOf('function trafficRoster('), html.indexOf('function drawNodes(')) + ';trafficRoster');
+  const agents = ['a', 'a-2', 'b', 'c', 'd'].map(name => ({ name }));
+  assert.equal(roster(agents, []), agents, 'an empty window still shows the available agents');
+  assert.deepEqual(roster(agents, [{ from: 'b', to: 'c' }, { from: 'c', to: 'a' }]).map(a => a.name), ['a', 'b', 'c']);
+});
+
 test('a kickoff reaches every chosen agent once, or nobody', async t => {
   const { db, send } = await board(t);
   inbox(db, 'alpha');
