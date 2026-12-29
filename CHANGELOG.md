@@ -5,7 +5,11 @@ Versions follow [semantic versioning](https://semver.org). Before 1.0, a minor v
 ## 0.2.0 (2026-12-29)
 
 - `agentmesh up` sets everything up with one command, also through `npx`: it installs, connects the agents you have, finds the ones that run and opens the board
-- `agentmesh discover` and a Discover button find every agent that runs on this computer, in any folder, and put it on the board at tier 0
+- **Approvals need your passkey.** Before, any program on the computer could post an approval to the board in your name. Now each one is signed for that task by Windows Hello, Touch ID or a security key, and the worker checks the signature again. Run `agentmesh passkey` once in your own terminal to add yours. Until then nothing can be approved, and tasks that were approved before the update but have not started will fail with a message that says so
+- Messages count as the owner's only after a sign-in with the passkey. Others are shown as not confirmed, to you and to the agents
+- `agentmesh discover` and "Go find my agents" on the board find every agent that runs on this computer, in any folder, and put it on the board at tier 0
+- The known agent programs are a plain list, `src/discovery/harnesses.yaml`, and `~/.agentmesh/harnesses.yaml` adds to it. Anything else that looks like an agent is offered with the reason
+- A Connect button gives a found agent the AgentMesh tools, for the programs that allow it
 - New agents join by themselves, and agents that stop leave the board with their history kept
 - The board lists what runs without being on it, and who has left. An agent's page says whether it can read messages yet
 - `AGENTMESH_AGENT=auto` gives every Claude Code session a name of its own, with one entry in the user settings

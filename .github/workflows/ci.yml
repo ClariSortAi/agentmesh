@@ -92,7 +92,7 @@ jobs:
         run: |
           case "$RUNNER_OS" in Windows) program="$HOME/clean/opencode.exe" ;; *) program="$HOME/clean/opencode" ;; esac
           cp "$(command -v node)" "$program"
-          "$program" -e "setTimeout(() => {}, 300000)" &
+          "$program" -e "setTimeout(() => {}, 300000)" > /dev/null 2>&1 &
           cd "$HOME/clean"
           npx --yes ./agentmesh.tgz up --yes --no-open > up.log 2>&1 &
           curl --fail --silent --show-error --retry 60 --retry-delay 1 --retry-all-errors --output board.html http://localhost:8787/

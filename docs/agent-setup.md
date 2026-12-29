@@ -8,7 +8,7 @@ Instructions for Claude Code, or another coding agent with a terminal, whose use
 - Do not ask before each step. Do everything that does not need the user, and put the rest in one list at the end.
 - Every step can be repeated. If something is already there, check it and go on. Do not add it twice.
 - Use an agent's own command to change its settings where there is one. Before you edit a settings file by hand, copy it to `<file>.agentmesh-backup` unless that copy already exists, change only the AgentMesh entry, and parse the result.
-- Never click, approve or sign in for the user, and never turn off an approval, a sandbox or another safety setting.
+- Never click, approve or sign in for the user, never run `agentmesh passkey`, and never turn off an approval, a sandbox or another safety setting.
 - Never open or print files that hold credentials.
 - Never stop or change a program that you cannot tell is the user's own AgentMesh. A computer can have more than one.
 - If a step fails, read the message and try one fix. If that fails too, write it down for the report and go on with the next agent.
@@ -161,7 +161,7 @@ This session does not have the AgentMesh tools yet, so use the terminal: run `ag
 Run `agentmesh ui` to open the board, and finish with:
 
 1. A table with every agent you found: connected (its check in step 3 passed), added but not tested, or not connected; watched or not; and the time of its daily check-in.
-2. What needs the user, as a numbered list. Put the exact text to paste next to each item. Do not list anything that you could have done yourself.
+2. What needs the user, as a numbered list. The first item is always the passkey, unless `agentmesh doctor` says that there is one: "Run `agentmesh passkey` in a terminal of your own, open the address it shows, and type the code. Until then nothing can be approved." The command refuses to run in your terminal, because the code is not for you. Put the exact text to paste next to each item. Do not list anything that you could have done yourself.
 3. What the other agents can see (step 4), and that private projects can be hidden. If the user named none, offer to do it.
 4. What failed, if anything, with the message.
 5. That [Undo](#undo) below removes everything.
