@@ -15,18 +15,29 @@ export const expand = text => text.replace(/^~(?=[\\/]|$)/, () => homedir()).rep
   return process.env[key];
 });
 
+const UNIT = { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 };
+export const duration = z.string().regex(/^\d{1,6}[smhd]$/, 'use a number and a unit, such as 30s, 5m, 2h or 7d').transform(text => Number(text.slice(0, -1)) * UNIT[text.at(-1)]);
+export const pattern = z.string().min(1).refine(text => { try { new RegExp(text, 'i'); return true; } catch { return false; } }, 'is not a valid pattern');
+const agentName = name.refine(text => !['owner', 'agentmesh', 'auto'].includes(text), 'is a reserved name');
+
 const port = z.number().int().min(0).max(65535);
 const schema = z.strictObject({ // Strict, so a misspelled "restricted" is an error and not an open community.
   communities: z.array(z.strictObject({ name, audience: z.string().optional(), restricted: z.boolean().optional(), members: z.array(name).optional() })).default([]),
   agents: z.record(name, z.strictObject({
     tier: z.union([z.literal(0), z.literal(1), z.literal(2)]).default(0),
     driver: name.optional(), command: z.array(z.string().min(1)).min(1).optional(), model: z.string().regex(/^[\w.:/[\]-]+$/).optional(),
-    allow: z.array(z.string().min(1)).default([]), skills: z.array(z.string().min(1).max(64)).default([]), minutes: z.number().int().min(1).max(720).default(30), wake: z.boolean().default(false),
+    allow: z.array(z.string().min(1)).default([]), skills: z.array(z.string().min(1).max(64)).default([]), minutes: z.number().int().min(1).max(720).default(30), wake: z.boolean().default(false), keep: z.boolean().default(false),
     peer: name.optional(), remote_agent: name.optional(), remote_community: name.optional(),
   })).default({}),
   peers: z.record(name, z.strictObject({ url: z.string() })).default({}),
   repos: z.array(z.strictObject({ path: z.string().min(1).transform(expand), community: name.optional() })).default([]),
   folders: z.record(name, z.strictObject({ path: z.string().min(1).transform(expand).refine(isAbsolute, 'must be a full path') })).default({}),
+  discovery: z.strictObject({
+    auto: z.boolean().default(true), every: duration.refine(ms => ms >= 10_000 && ms <= UNIT.h, 'must be between 10s and 1h').prefault('1m'),
+    join_after: duration.prefault('2m'), retire_after: duration.refine(ms => ms >= 60_000, 'must be at least 1m').prefault('15m'),
+    names: z.array(z.strictObject({ path: z.string().min(1).transform(expand).refine(isAbsolute, 'must be a full path'), name: agentName })).default([]),
+    harnesses: z.array(z.strictObject({ name: agentName, match: pattern, label: z.string().min(1).max(40).optional() })).max(50).default([]), ignore: z.array(name).default([]),
+  }).prefault({}),
   hub: z.strictObject({ host: z.string().default('127.0.0.1'), port: port.default(9100) }).prefault({}),
   board: z.strictObject({ port: port.default(8787) }).prefault({}),
 });
@@ -50,6 +61,16 @@ export const TEMPLATE = `# AgentMesh settings. Restart the hub after changing th
 #   agent-b: { driver: codex, minutes: 20, wake: true }
 # wake: true also starts the agent when a message is addressed to it. That uses the agent's model without you asking each time.
 # allow: commands Claude Code may run in tier 1 tasks. Without it, tier 1 can edit files but not run anything.
+
+# The hub finds the agents that run on this computer and puts each on the board under its own name, at tier 0.
+# One that has stopped for 15 minutes leaves the board, and its history stays. keep: true under "agents" keeps one there.
+# discovery:
+#   auto: false                       # only look when you press Discover or run "agentmesh discover"
+#   names:                            # a name of your choice for the agent that works in a folder
+#     - { path: ~/code/shop, name: shop-bot }
+#   harnesses:                        # a program that AgentMesh does not know yet. match is compared with its command line
+#     - { name: my-agent, match: "my-agent.*serve" }
+#   ignore: [claude-desktop]          # programs to leave out
 
 # An agent on another AgentMesh hub. Put the token that hub gave you in peers.json, next to this file: {"office": "the token"}
 # peers:

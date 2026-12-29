@@ -71,6 +71,12 @@ const MIGRATIONS = [`
   ALTER TABLE sessions ADD COLUMN checkout TEXT;
 `, `
   CREATE TABLE acknowledgements (id TEXT PRIMARY KEY, kind TEXT NOT NULL, facts_json TEXT NOT NULL, acknowledged_by TEXT NOT NULL, acknowledged_at INTEGER NOT NULL, note TEXT);
+`, `
+  CREATE TABLE discovered (id TEXT PRIMARY KEY, spot TEXT NOT NULL, slot INTEGER NOT NULL, name TEXT UNIQUE, harness TEXT NOT NULL, label TEXT NOT NULL, place TEXT, hidden INTEGER NOT NULL DEFAULT 0,
+    session TEXT, pid INTEGER NOT NULL, started INTEGER NOT NULL, state TEXT, state_at INTEGER, sure INTEGER NOT NULL DEFAULT 1, given INTEGER NOT NULL DEFAULT 0, ignored INTEGER NOT NULL DEFAULT 0,
+    first_seen INTEGER NOT NULL, seen INTEGER NOT NULL, gone INTEGER, UNIQUE (spot, slot));
+  CREATE INDEX discovered_session ON discovered(session);
+  CREATE TABLE retired (agent TEXT PRIMARY KEY, at INTEGER NOT NULL, why TEXT NOT NULL);
 `];
 
 const open = new WeakSet(); // Connections with a transaction in progress, so helpers can be called inside one.

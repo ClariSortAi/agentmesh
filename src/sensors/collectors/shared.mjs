@@ -6,13 +6,11 @@ import { homedir, hostname } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import { expand } from '../../core/config.mjs';
+import { duration, expand, pattern } from '../../core/config.mjs';
 import { MAX_SESSIONS, STATES } from '../../core/sessions.mjs';
 
 export const MINUTE = 60_000, HOUR = 3_600_000, DAY = 86_400_000;
-const UNIT = { s: 1000, m: MINUTE, h: HOUR, d: DAY };
-export const duration = z.string().regex(/^\d{1,6}[smhd]$/, 'use a number and a unit, such as 30s, 5m, 2h or 7d').transform(text => Number(text.slice(0, -1)) * UNIT[text.at(-1)]);
-export const pattern = z.string().min(1).refine(text => { try { new RegExp(text, 'i'); return true; } catch { return false; } }, 'is not a valid pattern');
+export { duration, pattern };
 export const path = z.string().min(1).transform(expand);
 export const community = z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/, 'use 1-32 lowercase letters, digits or hyphens');
 export const patterns = z.array(pattern).max(50).default([]);
@@ -126,6 +124,17 @@ export function stepOf(name, input = {}) {
 /** The communities a check can post to besides its sensor's own. */
 export const routesOf = check => [...new Set([...(check.scope_rules ?? []).map(rule => rule.community), check.default_community].filter(Boolean))];
 
+/** Returns a function that says which community a session belongs to, or null when it is left out. */
+export function roomFinder({ scope_rules: list = [], default_community: other, ignore_unmatched: ignore = false }, own) {
+  const rules = list.map(rule => ({ ...rule, match: new RegExp(rule.match, 'i') }));
+  return session => {
+    const facts = [...session.folders, session.place, session.project, session.branch, session.repository, session.title, ...session.names ?? []].filter(Boolean);
+    // One hint is enough to send a session away. A rule that opens something up can ask for more: every folder has to match, and a title or branch does not count.
+    const fits = rule => rule.every_folder ? session.folders.length > 0 && session.folders.every(folder => rule.match.test(folder)) : facts.some(fact => rule.match.test(fact));
+    return rules.find(fits)?.community ?? (ignore ? null : other ?? own);
+  };
+}
+
 /**
  * Turns sessions into one report per community. A session: { id, at, active, folders, project, branch, repository, title, names, step, goal, checkout }.
  * checkout is the folder of its repository, and leaves here only as a code. A goal is { text, at }, or a function that gets a redactor and a test for private
@@ -133,12 +142,9 @@ export const routesOf = check => [...new Set([...(check.scope_rules ?? []).map(r
  * Only the project's name, the branch, times and, when asked for, the title are ever shown. A session no rule places is left out or goes to the default.
  */
 export function reportSessions(label, sessions, check, { community: own = 'activity', now = Date.now(), isOpen = () => false } = {}) {
-  const clean = redactor(check.redact_patterns), rules = check.scope_rules.map(rule => ({ ...rule, match: new RegExp(rule.match, 'i') })), groups = new Map([[own, []]]);
+  const clean = redactor(check.redact_patterns), rules = check.scope_rules.map(rule => ({ ...rule, match: new RegExp(rule.match, 'i') })), roomOf = roomFinder(check, own), groups = new Map([[own, []]]);
   for (const session of [...sessions].sort((a, b) => b.at - a.at)) {
-    const facts = [...session.folders, session.place, session.project, session.branch, session.repository, session.title, ...session.names ?? []].filter(Boolean);
-    // One hint is enough to send a session away. A rule that opens something up can ask for more: every folder has to match, and a title or branch does not count.
-    const fits = rule => rule.every_folder ? session.folders.length > 0 && session.folders.every(folder => rule.match.test(folder)) : facts.some(fact => rule.match.test(fact));
-    const room = rules.find(fits)?.community ?? (check.ignore_unmatched ? null : check.default_community ?? own);
+    const room = roomOf(session);
     if (room) groups.set(room, [...groups.get(room) ?? [], session]);
   }
   const isPrivate = text => rules.some(rule => rule.match.test(text) && !isOpen(rule.community)); // Whatever the folder says.

@@ -14,20 +14,21 @@ const SESSION = { waiting: 'Waiting for an answer in', working: 'Working in', op
 
 /**
  * card is one row of listAgents. Returns { state, doing, at, from }.
- * state: working, waiting, open or idle when something shows it; "said" when there are only the agent's own words; "seen" when it only made contact
+ * state: working, waiting, open or idle when something shows it; "running" when its program is there and nothing says more, "ended" when that was closed; "said" when there are only the agent's own words; "seen" when it only made contact
  * or was checked; "silent" when its reports stopped; "unknown" when there is nothing. from: task, sessions, check, agent or contact.
  */
-export function agentNow(db, me, card) {
+export function agentNow(db, me, card, { once = false } = {}) {
   const task = listTasks(db, me, { agent: card.name, state: 'working', limit: 100 }).find(t => t.target === card.name);
   if (task) return { state: 'working', doing: line(task.prompt), at: task.updated_at, from: 'task' };
-  const sessions = listSessions(db, me, { agent: card.name }), top = sessions[0];
+  const sessions = listSessions(db, me, { agent: card.name, once }), top = sessions[0];
   const checked = card.meta?.checked_at ?? null, now = card.meta?.now, silent = card.health === 'offline';
-  const found = ['working', 'idle'].includes(now?.state) && [now.doing, now.at].every(value => typeof value === 'string') && !Number.isNaN(Date.parse(now.at)) && !(now.state === 'working' && Date.parse(card.meta.expected_by) <= Date.now()) ? { state: now.state, doing: line(now.doing), at: now.at, from: 'check' } : null;
+  const found = ['working', 'idle', 'waiting', 'running', 'ended'].includes(now?.state) && [now.doing, now.at].every(value => typeof value === 'string') && !Number.isNaN(Date.parse(now.at)) && !(now.state === 'working' && Date.parse(card.meta.expected_by) <= Date.now()) ? { state: now.state, doing: line(now.doing), at: now.at, from: 'check' } : null;
   if (found?.state === 'working' && !silent && !['waiting', 'working'].includes(top?.state)) return found;
   if (top && top.state !== 'recent') {
     const same = sessions.filter(s => s.state === top.state), detail = same.length === 1 && top.state === 'working' ? top.goal ?? top.step : null; // Only the owner gets these.
     return { state: top.state, doing: line(`${SESSION[top.state]} ${projectsOf(same)}${detail ? `: ${detail}` : ''}`), at: top.at, from: 'sessions' };
   }
+  if (['waiting', 'running', 'ended'].includes(found?.state) && !silent) return found;
   if (silent) return { state: 'silent', doing: 'Its reports stopped', at: [card.last_heartbeat, checked].filter(Boolean).sort().at(-1) ?? null, from: 'check' };
   // Nothing is going on now, so the newest of these says the most.
   const past = [top && { state: 'idle', doing: `Last worked in ${placeOf(top)}`, at: top.at, from: 'sessions' }, found, card.working_on && { state: 'said', doing: line(card.working_on), at: card.working_on_since, from: 'agent' }].filter(Boolean);

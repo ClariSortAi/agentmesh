@@ -15,6 +15,7 @@ import { inbox, listThreads, post, readThread, register } from '../src/core/foru
 import { startReconciler } from '../src/core/reconciler.mjs';
 import { assertAgent, callerOf } from '../src/core/scopes.mjs';
 import { HARNESS, addPeer, automation, bridgeText, checkInText, connectText, peerSetup, scheduleText, sensorFor } from '../src/core/setup.mjs';
+import { discovery } from '../src/discovery/index.mjs';
 import { loadDrivers, startWorker } from '../src/drivers/worker.mjs';
 import { startFolderDrop } from '../src/edges/folder-drop.mjs';
 import { serveBoard } from '../src/edges/web-board.mjs';
@@ -28,8 +29,11 @@ import { alertsOf, loadSensors, startSensors } from '../src/sensors/runner.mjs';
 const USAGE = `Usage: agentmesh <command>
 
 On the hub machine
-  init                      create the settings folder and database
-  start                     run the hub, the web board, your sensors and synced folders
+  start [--open]            run the hub, the web board, your sensors and synced folders, and keep the list of agents
+                            up to date (--open also opens the board). Creates the settings when there are none
+  discover [--dry-run] [--json]
+                            find every agent that runs on this computer and put it on the board, at tier 0
+  init                      only create the settings folder and database
   worker                    run queued tasks with the agents that have a driver in mesh.yaml
   connect <agent> [--write] show how to connect an agent on this machine, and a sensor that watches it
                             (claude-code, codex, antigravity, hermes and grok-bot have their own; --write saves it.
@@ -56,7 +60,8 @@ Anywhere on the hub machine
   inbox                     read your new messages and mark them as read
   read [thread]             read one thread, or list the latest ones (--community name, --limit n)
   ack <id> [--note text]    put an entry of "You may be missing" away for everyone; brief shows the ids
-                            (a program has to set AGENTMESH_AGENT to its own name for these five)
+                            (a program has to set AGENTMESH_AGENT to its own name for these five,
+                            or to "auto" to use the name it was found under)
 
 Started by agents, not by you
   mcp                       MCP over stdio, as AGENTMESH_AGENT
@@ -66,31 +71,83 @@ const home = meshHome(), self = fileURLToPath(import.meta.url), print = text => 
 const remoteFile = join(home, 'remote.json');
 const listening = server => new Promise((done, fail) => { server.once('listening', done); server.once('error', fail); });
 
-async function start() {
+/** Creates what is missing in the settings folder and leaves the rest alone. True when there were no settings yet. */
+function prepare() {
+  for (const folder of ['', 'sensors', 'drivers']) mkdirSync(join(home, folder), { recursive: true, mode: 0o700 });
+  const file = join(home, 'mesh.yaml'), fresh = !existsSync(file);
+  if (fresh) writeFileSync(file, TEMPLATE);
+  return fresh;
+}
+const seeker = (db, config) => discovery(db, { config, sensors: loadSensors(home).sensors, tokens: Object.keys(loadTokens(home)) });
+
+function openBoard(port) {
+  const url = `http://localhost:${port}/`, [command, args] = { win32: ['explorer.exe', [url]], darwin: ['open', [url]] }[process.platform] ?? ['xdg-open', [url]];
+  spawn(command, args, { stdio: 'ignore', detached: true }).on('error', error => console.error(`Could not open a browser (${error.message}); open the address yourself.`)).unref();
+  return url;
+}
+
+async function start(args) {
+  const { values: { open } } = parseArgs({ args, options: { open: { type: 'boolean' } } });
+  if (prepare()) print(`Created your settings in ${home}`);
   const config = loadConfig(home), db = openDb(), context = { db, repos: config.repos }, ends = [() => db.close()];
   const end = async () => { for (const step of ends.splice(0).reverse()) await step(); };
   const starts = Object.entries(config.agents).filter(([, a]) => a.wake && a.driver && a.driver !== 'remote-a2a').map(([name]) => name);
-  let hub, board, watching;
+  let hub, board, watching, finder;
   try {
     applyConfig(db, config);
-    hub = serveHub(context, { tokens: loadTokens(home), ...config.hub }); board = serveBoard({ ...context, starts }, config.board);
+    finder = seeker(db, config);
+    hub = serveHub(context, { tokens: loadTokens(home), ...config.hub }); board = serveBoard({ ...context, starts, discovery: finder }, config.board);
     for (const server of [hub, board]) ends.push(() => { server.close(); server.closeAllConnections(); });
     await Promise.all([listening(hub), listening(board)]);
     for (const [agent, { path }] of Object.entries(config.folders)) ends.push(startFolderDrop(db, { path, agent }, { repos: config.repos }));
     const { sensors, broken } = loadSensors(home);
     broken.forEach(({ name, message }) => console.error(`agentmesh: sensor ${name} is off: ${message}`));
     watching = startSensors(db, sensors, { repos: config.repos, broken: broken.map(b => b.name) });
-    ends.push(() => watching.stop(), startReconciler(db));
+    ends.push(() => watching.stop(), startReconciler(db), finder.start());
   } catch (error) {
     await end(); // Otherwise the parts that did start would keep running without the rest.
     if (error.code !== 'EADDRINUSE') throw error;
     throw new Error(`Port ${error.port} is already in use. Stop the other program, or set another port in ${join(home, 'mesh.yaml')} (hub.port or board.port).`);
   }
   print([`Board: http://localhost:${board.address().port}/ (this machine only)`, `Hub:   http://${config.hub.host}:${hub.address().port}/mcp`,
-    watching.running && `Sensors: ${watching.running} running`, Object.keys(config.folders).length && `Synced folders: ${Object.keys(config.folders).join(', ')}`].filter(Boolean).join('\n'));
+    config.discovery.auto && 'Agents that run on this computer join the board by themselves (discovery in mesh.yaml)', watching.running && `Sensors: ${watching.running} running`, Object.keys(config.folders).length && `Synced folders: ${Object.keys(config.folders).join(', ')}`].filter(Boolean).join('\n'));
   if (!['127.0.0.1', '::1', 'localhost'].includes(config.hub.host)) console.error('Warning: the hub is reachable from the network over plain HTTP, so tokens can be read in transit. Prefer a tunnel or an HTTPS proxy.');
+  if (open) openBoard(board.address().port);
   const stop = () => end().catch(error => console.error('agentmesh: stopping failed:', error)).finally(() => process.exit(0));
   process.once('SIGINT', stop); process.once('SIGTERM', stop);
+}
+
+const age = since => { const minutes = Math.max(0, Math.round((Date.now() - Date.parse(since)) / 60_000)); return minutes < 90 ? `${minutes} min` : minutes < 48 * 60 ? `${Math.round(minutes / 60)} h` : `${Math.round(minutes / 1440)} days`; };
+
+/** Works with and without a running hub. Private projects are only named to a person at a terminal. */
+async function discover(args) {
+  const { values } = parseArgs({ args, options: { 'dry-run': { type: 'boolean' }, json: { type: 'boolean' } } }), dry = values['dry-run'], person = !process.env.AGENTMESH_AGENT && process.stdin.isTTY;
+  prepare();
+  const db = openDb();
+  try {
+    const config = loadConfig(home);
+    applyConfig(db, config);
+    const finder = seeker(db, config), result = dry ? await finder.preview() : await finder.look({ all: true }), joined = new Set(result.joined);
+    const agents = (result.agents ?? finder.details().agents).map(a => ({ ...a, project: a.private && !person ? null : a.project, status: a.ignored ? 'ignored' : joined.has(a.name) ? 'new' : a.name ? 'known' : 'unsure' }));
+    if (values.json) return print(JSON.stringify({ dry_run: Boolean(dry), agents, left: result.left }, null, 2));
+    if (!agents.length) return print('No agent that AgentMesh knows is running on this computer. Start one and try again.');
+    const told = { new: dry ? 'would join the board' : 'joined the board', known: 'already on the board', unsure: 'uses an MCP server, but may not be an agent. Add it on the board if it is', ignored: 'you left it off the board' };
+    const rows = agents.map(a => [a.name ?? '-', a.program, a.project ?? (a.private ? '(private)' : '-'), age(a.since), told[a.status]]), wide = [0, 1, 2, 3].map(i => Math.max(...[['NAME', 'PROGRAM', 'PROJECT', 'RUNNING'], ...rows].map(row => row[i].length)));
+    print([['NAME', 'PROGRAM', 'PROJECT', 'RUNNING', ''], ...rows].map(row => row.map((cell, i) => i < 4 ? cell.padEnd(wide[i]) : cell).join('  ').trimEnd()).join('\n'));
+    const count = n => `${n} agent${n === 1 ? '' : 's'}`;
+    print(`\n${dry ? `${count(joined.size)} would join. Nothing was saved.` : `${count(joined.size)} joined, at tier 0: they can read and discuss. To give one more, set its tier in ${join(home, 'mesh.yaml')}.`}${result.left.length ? `\nLeft the board: ${result.left.join(', ')}.` : ''}`);
+    if (!dry) print('While "agentmesh start" runs, the board keeps this list up to date. An agent can read its messages once it is connected: agentmesh connect <name>');
+  } finally { db.close(); }
+}
+
+/** For AGENTMESH_AGENT=auto: the name of the agent that started this command. */
+async function ownName() {
+  const db = openDb();
+  try {
+    const name = await seeker(db, loadConfig(home)).nameOf(process.pid);
+    if (!name) throw new Error('AGENTMESH_AGENT is "auto", but this was not started by an agent that AgentMesh knows. Set it to a name of your choice');
+    return name;
+  } finally { db.close(); }
 }
 
 function connect(args) {
@@ -268,13 +325,12 @@ const withDb = run => { const db = openDb(); try { return run(db); } finally { d
 const caller = () => callerOf(process.env.AGENTMESH_AGENT, process.stdin.isTTY);
 const commands = {
   init() {
-    for (const folder of ['', 'sensors', 'drivers']) mkdirSync(join(home, folder), { recursive: true, mode: 0o700 });
-    const file = join(home, 'mesh.yaml');
-    if (!existsSync(file)) writeFileSync(file, TEMPLATE);
+    prepare();
     withDb(db => applyConfig(db, loadConfig(home)));
-    print(`Ready in ${home}\nNext: agentmesh start, then agentmesh connect <agent>`);
+    print(`Ready in ${home}\nNext: agentmesh start, then agentmesh discover`);
   },
   start,
+  discover,
   worker,
   connect,
   checkin,
@@ -283,9 +339,7 @@ const commands = {
   join: join_,
   doctor,
   ui() {
-    const url = `http://localhost:${loadConfig(home).board.port}/`, [command, args] = { win32: ['explorer.exe', [url]], darwin: ['open', [url]] }[process.platform] ?? ['xdg-open', [url]];
-    print(url);
-    spawn(command, args, { stdio: 'ignore', detached: true }).on('error', error => console.error(`Could not open a browser (${error.message}); open the address yourself.`)).unref();
+    print(openBoard(loadConfig(home).board.port));
   },
   send(args) {
     const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { to: { type: 'string' }, community: { type: 'string' }, title: { type: 'string' }, re: { type: 'string' } } });
@@ -322,6 +376,7 @@ const commands = {
 
 const [command, ...args] = process.argv.slice(2);
 try {
+  if (process.env.AGENTMESH_AGENT === 'auto' && ['mcp', 'send', 'brief', 'inbox', 'read', 'ack'].includes(command)) process.env.AGENTMESH_AGENT = await ownName();
   if (Object.hasOwn(commands, command ?? '')) await commands[command](args);
   else { print(USAGE); if (command && !['help', '--help', '-h'].includes(command)) process.exitCode = 1; }
 } catch (error) { console.error(`agentmesh: ${error.message}`); process.exitCode = 1; }

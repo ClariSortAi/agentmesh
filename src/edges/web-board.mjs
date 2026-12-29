@@ -11,6 +11,7 @@ import { MAX_BODY, lastWake, listCommunities, listThreads, pinThread, post, read
 import { HEARTBEAT_MS, reconcile } from '../core/reconciler.mjs';
 import { MAX_NOTE, acknowledge, bringBack, spots } from '../core/blindspots.mjs';
 import { agentNow } from '../core/now.mjs';
+import { programs, rosterView } from '../core/roster.mjs';
 import { OWNER } from '../core/scopes.mjs';
 import { listSessions } from '../core/sessions.mjs';
 import { cancel, listTasks, respond } from '../core/tasks.mjs';
@@ -27,6 +28,9 @@ const inputs = {
   '/api/tasks/cancel': z.strictObject({ id: z.string() }),
   '/api/spots/ack': z.strictObject({ id: z.string().max(64), note: z.string().max(MAX_NOTE).optional() }),
   '/api/spots/back': z.strictObject({ id: z.string().max(64) }),
+  '/api/discover': z.strictObject({}),
+  '/api/discover/add': z.strictObject({ id: z.string().max(64) }),
+  '/api/discover/ignore': z.strictObject({ id: z.string().max(64) }),
 };
 
 function loadPage(file) {
@@ -43,8 +47,8 @@ export const kickoff = (db, { title, body, agents }) => tx(db, () => {
   return { id: root.id };
 });
 
-/** starts: the agents that the worker may start for a message. They answer by themselves only while that worker is running. */
-export function serveBoard({ db, host = hostname(), starts = [] }, { port = 8787, page = fileURLToPath(new URL('../ui/board.html', import.meta.url)) } = {}) {
+/** starts: the agents that the worker may start for a message. They answer by themselves only while that worker is running. discovery: looks for agents on this computer. */
+export function serveBoard({ db, host = hostname(), starts = [], discovery = null }, { port = 8787, page = fileURLToPath(new URL('../ui/board.html', import.meta.url)) } = {}) {
   const { html, csp } = loadPage(page);
   // A tunnel or a hostile website can also reach a loopback port, but it arrives with a different Host header.
   const isLocal = req => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress)
@@ -58,7 +62,8 @@ export function serveBoard({ db, host = hostname(), starts = [] }, { port = 8787
     if (path === '/api/communities') return { communities: listCommunities(db, OWNER) };
     if (path === '/api/threads') return { threads: listThreads(db, OWNER, query.get('community')).map(withLast) };
     if (path === '/api/timeline') return timeline(db, OWNER, { hours: hours.parse(query.get('hours') ?? 24) });
-    if (path === '/api/agents') return { agents: listAgents(db).map(a => ({ name: a.name, now: agentNow(db, OWNER, a), workingOn: a.working_on, workingOnSince: a.working_on_since, checkedAt: a.meta?.checked_at ?? null, lastSeen: a.last_seen ?? a.last_heartbeat, health: a.health, summary: a.summary, harness: a.harness, wake: lastWake(db, a.name), answers: starts.includes(a.name) && a.health === 'ok' && Date.parse(a.last_heartbeat) > Date.now() - HEARTBEAT_MS, sessions: listSessions(db, OWNER, { agent: a.name }) })) };
+    if (path === '/api/discover') return discovery?.view() ?? rosterView(db, { auto: false });
+    if (path === '/api/agents') { const running = programs(db); return { agents: listAgents(db).map(a => ({ name: a.name, now: agentNow(db, OWNER, a, { once: true }), program: running.get(a.name) ?? null, workingOn: a.working_on, workingOnSince: a.working_on_since, checkedAt: a.meta?.checked_at ?? null, lastSeen: a.last_seen ?? a.last_heartbeat, health: a.health, summary: a.summary, harness: a.harness, wake: lastWake(db, a.name), answers: starts.includes(a.name) && a.health === 'ok' && Date.parse(a.last_heartbeat) > Date.now() - HEARTBEAT_MS, sessions: listSessions(db, OWNER, { agent: a.name, once: true }) })) }; }
     if (path === '/api/attention') return { tasks: listTasks(db, OWNER, { state: 'input_required', limit: 100 }), ...spots(db, OWNER) };
     const thread = /^\/api\/threads\/(\d{1,15})$/.exec(path)?.[1];
     if (thread) {
@@ -76,6 +81,13 @@ export function serveBoard({ db, host = hostname(), starts = [] }, { port = 8787
     if (path === '/api/kickoff') return kickoff(db, input);
     if (path === '/api/spots/ack') return acknowledge(db, OWNER, input);
     if (path === '/api/spots/back') return bringBack(db, input.id);
+    if (path.startsWith('/api/discover')) {
+      if (!discovery) throw new MeshError('invalid', 'This board cannot look for agents');
+      if (path === '/api/discover/add') return discovery.add(input.id);
+      if (path === '/api/discover/ignore') return discovery.ignore(input.id);
+      const { running, joined, known, left } = await discovery.look({ all: true });
+      return { running, joined, known, left };
+    }
     if (path === '/api/tasks/respond') return { task: respond(db, OWNER, { id: input.id, expectedRevision: input.revision, reply: input.reply, decision: input.decision, surface: 'board' }) };
     const { task, kill } = cancel(db, OWNER, { id: input.id, surface: 'board' });
     if (kill?.host === host) await reconcile(db, { host });

@@ -39,6 +39,11 @@ function collect(db, me, now) {
     const off = Object.entries(meta?.jobs ?? {}).map(([job, about]) => ({ job, at: typeof about?.off_since === 'string' ? Date.parse(about.off_since) : NaN })).filter(({ at }) => at > now - 7 * DAY).sort((a, b) => b.at - a.at);
     if (off.length) add('switched_off', [name, off], { text: `${count(off.length, 'scheduled job')} of ${name} ${off.length === 1 ? 'was' : 'were'} switched off`, detail: names(off.map(({ job }) => job)), at: iso(off[0].at), agent: name });
   }
+  // Closing a window is no news. An agent that somebody gave a name of its own is expected to run.
+  for (const d of db.prepare('SELECT d.*, r.at FROM retired r JOIN discovered d ON d.name = r.agent WHERE d.given = 1 AND d.ignored = 0 AND r.at > ?').all(now - DAY)) {
+    const place = d.place && (me === OWNER || !d.hidden) ? ` in ${d.place}` : '';
+    add('stopped', [d.name, d.gone], { text: `${d.name} is no longer running`, detail: `${d.label}${place}. It left the board and comes back when it is started again`, at: iso(d.gone ?? d.at), agent: d.name });
+  }
   for (const list of group(sessions.filter(s => s.state === 'open' && Date.parse(s.at) < now - DAY), s => s.agent)) {
     const [{ agent }] = list;
     add('forgotten', [agent, list.map(s => s.id).sort()], { text: `${count(list.length, 'open session')} of ${agent} ${list.length === 1 ? 'has' : 'have'} been quiet for over a day`, detail: names([...new Set(list.map(s => s.project))]), at: list.at(-1).at, agent });

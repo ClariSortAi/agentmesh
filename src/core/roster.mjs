@@ -1,0 +1,141 @@
+// Who is on the board. Agents that were found running join under a name of their own, and leave when they have stopped. What they wrote stays.
+import { MeshError, tx } from './db.mjs';
+import { register } from './forum.mjs';
+import { HEARTBEAT_MS } from './reconciler.mjs';
+import { OWNER, SYSTEM } from './scopes.mjs';
+
+const MINUTE = 60_000, DAY = 86_400_000, SAME_START = 5000;
+const iso = ms => new Date(ms).toISOString();
+/** SQL condition for agents that are on the board now. */
+export const active = column => `${column} NOT IN (SELECT agent FROM retired)`;
+
+const isSame = (row, agent) => row.gone === null && row.pid === agent.pid && Math.abs(row.started - agent.started) < SAME_START;
+
+/** The first name that fits. A name somebody chose may be on the board already, because then it is the same agent. A made-up one has to be new, so that it never gets the rights of another agent. */
+function nameFor(db, agent, reserved) {
+  const held = db.prepare('SELECT 1 FROM discovered WHERE name = ?'), known = db.prepare('SELECT 1 FROM agents WHERE name = :name UNION SELECT 1 FROM agent_cards WHERE name = :name');
+  const chosen = agent.wanted.find(({ name }) => !held.get(name));
+  if (chosen) return chosen;
+  const base = agent.base.join('-');
+  for (let n = 1; ; n++) {
+    const end = n > 1 ? `-${n}` : '', name = `${base.slice(0, 32 - end.length).replace(/-+$/, '')}${end}`;
+    if (!held.get(name) && !known.get({ name }) && !reserved.has(name) && ![OWNER, SYSTEM, 'auto'].includes(name)) return { name };
+  }
+}
+
+/** The card of an agent that nothing else reports on. Every agent can read a card, so it does not name a private project. */
+function writeCard(db, row, host, now, every) {
+  const where = row.place ? ` in ${row.hidden ? 'a private project' : row.place}` : '', ended = row.gone !== null;
+  const doing = ended ? 'Its program was closed' : { working: `Working${where}`, waiting: `Waiting for an answer${where}` }[row.state] ?? `Open${where}`;
+  const meta = { watched: true, now: { state: ended ? 'ended' : row.state, doing, at: iso(ended ? row.gone : row.state_at) }, running_since: iso(row.started), checked_at: iso(now), expected_by: iso(now + 3 * every) };
+  db.prepare(`INSERT INTO agent_cards (name, host, harness, health, summary, meta_json) VALUES (:name, :host, :harness, 'ok', :summary, :meta) ON CONFLICT(name) DO UPDATE SET host = excluded.host, harness = CASE WHEN last_heartbeat > :fresh THEN harness ELSE excluded.harness END,
+    summary = excluded.summary, meta_json = excluded.meta_json, health = CASE WHEN last_heartbeat > :fresh THEN health ELSE 'ok' END
+    WHERE json_extract(meta_json, '$.watched') = 1 OR COALESCE(json_extract(meta_json, '$.expected_by'), '') < :now`) // The report of a sensor says more, so it stays for as long as there are new ones.
+    .run({ name: row.name, host, harness: row.label, summary: `${row.label}${where}`, meta: JSON.stringify(meta), fresh: now - HEARTBEAT_MS, now: iso(now) });
+}
+
+/**
+ * Brings the list up to date with what runs now, in one transaction. `found` comes from scan(), and has to be complete.
+ * all: every agent joins at once. Otherwise only those that have run for joinAfter, or none without auto. only: the process id of one that joins at once.
+ * Returns { joined, known, waiting }, the first two as names.
+ */
+export function syncRoster(db, found, { now = Date.now(), host = null, joinAfter = 2 * MINUTE, every = MINUTE, auto = true, all = false, only = null, reserved = new Set() } = {}) {
+  return tx(db, () => {
+    const rows = db.prepare('SELECT * FROM discovered ORDER BY slot').all(), rowOf = new Map(), result = { joined: [], known: [], waiting: 0 };
+    for (const agent of found) { const row = rows.find(r => isSame(r, agent)); if (row) rowOf.set(agent, row); }
+    const free = new Set(rows.filter(row => ![...rowOf.values()].includes(row)));
+    for (const agent of found.filter(a => !rowOf.has(a)).sort((a, b) => a.started - b.started)) { // A new process where one has ended is the same agent again.
+      const own = [...free].filter(row => row.spot === agent.spot), row = own.find(r => agent.session && r.session === agent.session) ?? own[0];
+      if (row) { free.delete(row); rowOf.set(agent, row); continue; }
+      const used = new Set(db.prepare('SELECT slot FROM discovered WHERE spot = ?').all(agent.spot).map(r => r.slot));
+      let slot = 1;
+      while (used.has(slot)) slot++;
+      const id = `${agent.spot}-${slot}`;
+      db.prepare('INSERT INTO discovered (id, spot, slot, harness, label, pid, started, first_seen, seen) VALUES (:id, :spot, :slot, :harness, :label, :pid, :started, :now, :now)').run({ id, spot: agent.spot, slot, harness: agent.harness, label: agent.label, pid: agent.pid, started: agent.started, now });
+      rowOf.set(agent, { id, name: null, ignored: 0 });
+    }
+    const save = db.prepare(`UPDATE discovered SET label = :label, place = :place, hidden = :hidden, session = :session, pid = :pid, started = :started, state = :state, state_at = :at, sure = :sure, seen = :now, gone = NULL WHERE id = :id`);
+    const read = db.prepare('SELECT * FROM discovered WHERE id = ?'), away = db.prepare('SELECT 1 FROM retired WHERE agent = ?');
+    for (const [agent, before] of [...rowOf].sort(([a], [b]) => a.started - b.started)) {
+      save.run({ id: before.id, label: agent.label, place: agent.place ?? null, hidden: agent.hidden ? 1 : 0, session: agent.session ?? null, pid: agent.pid, started: agent.started, state: agent.state, at: agent.at, sure: agent.sure ? 1 : 0, now });
+      const wasHere = Boolean(before.name) && !away.get(before.name), due = agent.sure && (all || auto && now - agent.started >= joinAfter);
+      if (before.ignored && agent.pid !== only) continue;
+      if (!wasHere && !due && agent.pid !== only) { result.waiting++; continue; }
+      const name = wasHere ? before.name : join(db, before.id, agent, reserved).name;
+      result[wasHere ? 'known' : 'joined'].push(name);
+      writeCard(db, read.get(before.id), host, now, every);
+    }
+    for (const row of free) {
+      if (!row.name && !row.ignored) { db.prepare('DELETE FROM discovered WHERE id = ?').run(row.id); continue; } // It was never on the board, so there is nothing to keep.
+      if (row.gone === null) db.prepare('UPDATE discovered SET gone = ? WHERE id = ?').run(now, row.id);
+      if (row.name && !away.get(row.name)) writeCard(db, { ...row, gone: row.gone ?? now }, host, now, every);
+    }
+    db.prepare("INSERT INTO ingested_keys (key, source, at) VALUES ('discovery', 'discovery', :now) ON CONFLICT(key) DO UPDATE SET at = excluded.at").run({ now });
+    return result;
+  });
+}
+
+/** Puts one on the board, at tier 0 unless the owner's settings give its name a higher one. */
+function join(db, id, agent, reserved) {
+  const row = db.prepare('SELECT * FROM discovered WHERE id = ?').get(id), { name, given = false } = row.name ? { name: row.name, given: row.given } : nameFor(db, agent, reserved);
+  register(db, name);
+  db.prepare('UPDATE discovered SET name = ?, given = ?, ignored = 0 WHERE id = ?').run(name, given ? 1 : 0, id);
+  db.prepare('DELETE FROM retired WHERE agent = ?').run(name);
+  return { name };
+}
+
+const find = (db, id) => {
+  const row = db.prepare('SELECT * FROM discovered WHERE id = ?').get(id);
+  if (!row) throw new MeshError('not_found', 'That program is no longer running');
+  return row;
+};
+
+/** The owner adds one by hand, also one that AgentMesh was not sure about. */
+export function addFound(db, id, { found, now = Date.now(), host = null, every = MINUTE, reserved = new Set() }) {
+  return tx(db, () => {
+    const row = find(db, id), agent = found.find(a => a.pid === row.pid && Math.abs(a.started - row.started) < SAME_START);
+    if (!agent || row.gone !== null) throw new MeshError('not_found', 'That program is no longer running');
+    const joined = join(db, id, agent, reserved);
+    writeCard(db, find(db, id), host, now, every);
+    return joined;
+  });
+}
+
+/** Leaves one off the board until the owner adds it again. */
+export function ignoreFound(db, id, now = Date.now()) {
+  return tx(db, () => {
+    const { name } = find(db, id);
+    db.prepare('UPDATE discovered SET ignored = 1 WHERE id = ?').run(id);
+    if (name) retire(db, name, 'You took it off the board', now);
+    return { ok: true };
+  });
+}
+
+const retire = (db, name, why, now) => db.prepare('INSERT OR IGNORE INTO retired (agent, at, why) VALUES (?, ?, ?)').run(name, now, why).changes > 0;
+
+/**
+ * Takes agents off the board that have stopped: `after` the program of one ended, or after `quiet` without a sign of life from one whose program nobody can see.
+ * keep: names that stay in any case. known: names from the settings, which only leave when their program was seen to end. Returns the names that left.
+ */
+export function retireStopped(db, { now = Date.now(), after = 15 * MINUTE, quiet = 7 * DAY, keep = new Set(), known = new Set() } = {}) {
+  return tx(db, () => db.prepare(`SELECT n.name, a.at, c.last_heartbeat AS beat, json_extract(c.meta_json, '$.checked_at') AS checked, d.id, d.gone FROM (SELECT name FROM agents UNION SELECT name FROM agent_cards) n
+    LEFT JOIN agents a ON a.name = n.name LEFT JOIN agent_cards c ON c.name = n.name LEFT JOIN discovered d ON d.name = n.name
+    WHERE n.name NOT IN ('${OWNER}', '${SYSTEM}') AND ${active('n.name')} AND NOT EXISTS (SELECT 1 FROM tasks WHERE target = n.name AND state IN ('working', 'input_required'))`).all().filter(({ name, at, beat, checked, id, gone }) => {
+    if (keep.has(name) || id && gone === null || !id && known.has(name)) return false;
+    const life = Math.max(at ?? 0, beat ?? 0, id ? gone : Date.parse(checked) || 0); // A sensor can read the files of a program that is closed, so its report is no sign of life for one we can see.
+    return life > 0 && now - life >= (id ? after : quiet) && retire(db, name, id ? 'Its program was closed' : `Nothing was heard from it for ${Math.round(quiet / DAY)} days`, now);
+  }).map(({ name }) => name));
+}
+
+/** For the owner's board: what runs here without being on the board, and who has left it. The projects are named, so no agent may get this. */
+export function rosterView(db, { now = Date.now(), joinAfter = 2 * MINUTE, auto = true } = {}) {
+  const at = db.prepare("SELECT at FROM ingested_keys WHERE key = 'discovery'").get()?.at;
+  const running = db.prepare(`SELECT d.*, r.agent AS away FROM discovered d LEFT JOIN retired r ON r.agent = d.name WHERE d.gone IS NULL AND (d.name IS NULL OR r.agent IS NOT NULL) ORDER BY d.ignored, d.sure DESC, d.started`).all()
+    .map(d => ({ id: d.id, label: d.label, place: d.place, since: iso(d.started), sure: Boolean(d.sure), ignored: Boolean(d.ignored), ...(auto && d.sure && !d.ignored && { joins_at: iso(Math.max(now, d.started + joinAfter)) }) }));
+  const left = db.prepare('SELECT r.*, d.label, d.place FROM retired r LEFT JOIN discovered d ON d.name = r.agent ORDER BY r.at DESC LIMIT 50').all().map(r => ({ name: r.agent, at: iso(r.at), why: r.why, label: r.label, place: r.place }));
+  return { checked_at: at ? iso(at) : null, auto, running, left };
+}
+
+/** What the owner's board adds to an agent that was found running. `connected` means that it has been in touch since it was started, so it can read its messages. */
+export const programs = db => new Map(db.prepare('SELECT d.*, a.at AS contact FROM discovered d LEFT JOIN agents a ON a.name = d.name WHERE d.name IS NOT NULL').all()
+  .map(d => [d.name, { id: d.id, label: d.label, place: d.place, since: iso(d.started), ended: d.gone === null ? null : iso(d.gone), connected: d.contact >= d.started }]));

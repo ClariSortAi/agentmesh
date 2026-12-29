@@ -57,6 +57,37 @@ export async function commandLines() {
   return (await run(command, args, { windowsHide: true, timeout: 30_000, maxBuffer: 64 * 1024 * 1024 })).stdout.split(/\r?\n/);
 }
 
+const WINDOWS_LIST = `[Console]::OutputEncoding = [Text.Encoding]::UTF8
+Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, Name, ExecutablePath, CommandLine, CreationDate -ErrorAction Stop | ForEach-Object { [pscustomobject]@{
+  pid = $_.ProcessId; ppid = $_.ParentProcessId; name = $_.Name; path = $_.ExecutablePath; command = $_.CommandLine
+  started = if ($_.CreationDate) { ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() } else { 0 } } } | ConvertTo-Json -Compress`;
+
+/** Puts two outputs of ps together. The program's path comes on its own, because it can contain spaces. */
+export function parsePs(rows, paths) {
+  const pathOf = new Map(paths.split('\n').map(line => /^\s*(\d+)\s+(.+?)\s*$/.exec(line)).filter(Boolean).map(([, pid, path]) => [Number(pid), path]));
+  return rows.split('\n').map(line => /^\s*(\d+)\s+(\d+)\s+(\w{3}\s+\w{3}\s+\d+\s+[\d:]+\s+\d{4})\s?(.*)$/.exec(line)).filter(Boolean).map(([, pid, ppid, at, command]) => {
+    const path = pathOf.get(Number(pid)) ?? '';
+    return { pid: Number(pid), ppid: Number(ppid), name: path.split('/').at(-1), path, command, started: Date.parse(at) || 0 };
+  });
+}
+
+/**
+ * Every process this user can see: [{ pid, ppid, name, path, command, started }]. A command line can hold a secret, so it is only compared
+ * in memory and never stored, shown or logged. Throws when the list is not complete, so that nobody takes a missing program for a closed one.
+ */
+export async function listProcesses() {
+  const options = { windowsHide: true, timeout: 30_000, maxBuffer: 64 * 1024 * 1024 };
+  let list;
+  if (windows) list = JSON.parse((await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_LIST], options)).stdout).map(p => ({ ...p, name: p.name ?? '', path: p.path ?? '', command: p.command ?? '' }));
+  else {
+    const ps = columns => run('ps', ['-axww', ...columns.flatMap(column => ['-o', `${column}=`])], { ...options, env: { ...process.env, LC_ALL: 'C' } }); // One -o each: macOS reads a comma after "=" as part of the title.
+    const [rows, paths] = await Promise.all([ps(['pid', 'ppid', 'lstart', 'args']), ps(['pid', 'comm'])]);
+    list = parsePs(rows.stdout, paths.stdout);
+  }
+  if (!list.some(p => p.pid === process.pid)) throw new Error('The list of processes is not complete');
+  return list;
+}
+
 /** A value that stays the same for one process and differs if its id is reused. Null when the process is gone or cannot be read. */
 export async function processStamp(pid) {
   if (!isAlive(pid)) return null;
