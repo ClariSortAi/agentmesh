@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,7 +11,7 @@ import { openDb } from '../src/core/db.mjs';
 import { history, post, status } from '../src/core/forum.mjs';
 import { OWNER } from '../src/core/scopes.mjs';
 import { claim, delegate, finish, getTask, pause, respond } from '../src/core/tasks.mjs';
-import { serveHub } from '../src/protocols/http.mjs';
+import { listening, serveHub } from '../src/protocols/http.mjs';
 import { meshServer } from '../src/protocols/mcp.mjs';
 import { checkHubUrl, connectRemote } from '../src/protocols/remote.mjs';
 import { softKey } from './helpers/passkey.mjs';
@@ -37,7 +36,7 @@ const mesh = t => {
 };
 const hub = async (t, db) => {
   const server = serveHub({ db, repos: [], host: HOST }, { tokens: TOKENS, port: 0 });
-  await once(server, 'listening');
+  await listening(server);
   t.after(() => { server.closeAllConnections(); return new Promise(done => server.close(done)); });
   return `http://127.0.0.1:${server.address().port}`;
 };

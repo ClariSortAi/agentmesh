@@ -8,7 +8,8 @@ import { ALGORITHMS, RP_ID, addPasskey, challengeOf, checkProof, hasPasskey, mar
 import { OWNER, SYSTEM } from '../core/scopes.mjs';
 import { textToApprove } from '../core/tasks.mjs';
 
-const SESSION_MS = 12 * 3_600_000, ANSWER_MS = 3 * 60_000, MAX_WAITING = 100;
+const SESSION_MS = 12 * 3_600_000, ANSWER_MS = 3 * 60_000, MINUTE = 60_000;
+export const MAX_QUESTIONS = 30; // In a minute.
 const encoded = max => z.string().regex(/^[A-Za-z0-9_-]+$/, 'must be base64url').max(max);
 export const proof = z.strictObject({ id: encoded(2000), authenticatorData: encoded(4000), clientDataJSON: encoded(4000), signature: encoded(8000) });
 const credential = z.strictObject({ id: encoded(2000), authenticatorData: encoded(8000), clientDataJSON: encoded(4000), publicKey: encoded(4000), publicKeyAlgorithm: z.number().int(), transports: z.array(z.string().max(32)).max(10).optional() });
@@ -16,19 +17,24 @@ export const signInInputs = {
   '/api/owner/options': z.discriminatedUnion('for', [z.strictObject({ for: z.literal('sign-in') }), z.strictObject({ for: z.literal('add') }),
     z.strictObject({ for: z.literal('approve'), id: z.string().max(64), revision: z.number().int().positive(), reply: z.string().max(8000).optional() })]),
   '/api/owner/sign-in': z.strictObject({ proof }),
-  '/api/owner/passkeys': z.strictObject({ code: z.string().max(20), label: z.string().trim().min(1).max(80), credential, proof: proof.optional() }),
+  '/api/owner/passkeys': z.strictObject({ code: z.string().max(20).default(''), label: z.string().trim().min(1).max(80), credential, proof: proof.optional() }),
 };
 
 const digest = value => createHash('sha256').update(String(value)).digest('hex');
 
 /** origin(): the address of the board, which only the running server knows. */
 export function signIn(db, origin) {
-  const waiting = new Map(), sessions = new Map();
+  const waiting = new Map(), sessions = new Map(), asked = { in: [], out: [] };
   const tidy = map => { for (const [key, { until }] of map) if (until <= Date.now()) map.delete(key); };
 
+  /** Anybody may ask for a question, because that is how a sign-in begins. So there is a limit, and one of its own for whoever is signed in, which no other program can use up. */
+  const limit = who => {
+    const now = Date.now(), recent = asked[who].filter(at => Math.abs(now - at) < MINUTE); // The clock can be set back.
+    if (recent.length >= MAX_QUESTIONS) throw new MeshError('rate_limited', 'The board was asked for too many passkey questions. Wait a minute and try again');
+    asked[who] = [...recent, now];
+  };
   const ask = (purpose, text, mark) => {
     tidy(waiting);
-    if (waiting.size >= MAX_WAITING) waiting.delete(waiting.keys().next().value);
     const challenge = challengeOf(text);
     waiting.set(challenge, { purpose, nonce: mark, until: Date.now() + ANSWER_MS });
     return challenge;
@@ -57,7 +63,7 @@ export function signIn(db, origin) {
     view: session => ({ signed_in: Boolean(session) && sessions.has(digest(session)), address: origin(), passkeys: passkeys(db).map(k => ({ label: k.label, added: new Date(k.added_at).toISOString(), used: k.used_at && new Date(k.used_at).toISOString() })) }),
     /** The proof that belongs to an approval, with the mark that makes it unique. The task core checks the signature. */
     approval: answer => ({ ...answer, nonce: take(answer, 'approve').nonce }),
-    act(path, input) {
+    act(path, input, signedIn) {
       if (path === '/api/owner/sign-in') { prove(input.proof, 'sign-in'); return open(); }
       if (path === '/api/owner/passkeys') {
         const { challenge } = take(input.credential, 'add');
@@ -66,6 +72,7 @@ export function signIn(db, origin) {
         insertMessage(db, { sender: SYSTEM, recipient: OWNER, community: 'general', title: 'A passkey was added', body: `"${label}" can now approve work on this board. If that was not you, stop the hub, run "agentmesh passkey --reset" in a terminal and find out which program did it.`, trust: 'peer_agent' });
         return open();
       }
+      limit(signedIn ? 'in' : 'out');
       const mark = nonce();
       if (input.for === 'add') {
         const create = { challenge: ask('add', JSON.stringify(['agentmesh new passkey 1', mark]), mark), rp: { id: RP_ID, name: 'AgentMesh' }, user: { id: randomBytes(16).toString('base64url'), name: 'owner', displayName: 'AgentMesh owner' }, timeout: ANSWER_MS, attestation: 'none',

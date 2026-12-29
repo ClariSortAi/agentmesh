@@ -17,7 +17,7 @@ import { cancel, delegate, getTask, respond } from '../src/core/tasks.mjs';
 import { parseDriver } from '../src/drivers/generic-cli.mjs';
 import { readAnswer } from '../src/drivers/interface.mjs';
 import { loadDrivers, startWorker } from '../src/drivers/worker.mjs';
-import { serveHub } from '../src/protocols/http.mjs';
+import { listening, serveHub } from '../src/protocols/http.mjs';
 import { meshServer } from '../src/protocols/mcp.mjs';
 import { softKey } from './helpers/passkey.mjs';
 
@@ -245,7 +245,7 @@ test('any command-line agent works from a YAML file', async t => {
 test('tasks can run on another hub, without leaking restricted ones', async t => {
   const far = mesh(t, { helper: { driver: 'claude-code', fake: 'claude' } }), token = 'p'.repeat(40);
   applyConfig(far.db, parseConfig(JSON.stringify({ agents: { helper: { driver: 'claude-code' }, 'near-hub': {} } })));
-  const server = serveHub({ db: far.db, host: 'test-host' }, { tokens: { 'near-hub': token }, port: 0 }); await new Promise(done => server.once('listening', done));
+  const server = serveHub({ db: far.db, host: 'test-host' }, { tokens: { 'near-hub': token }, port: 0 }); await listening(server);
   t.after(() => { server.close(); server.closeAllConnections(); });
   const near = mesh(t, { away: { driver: 'remote-a2a', peer: 'office', remote_agent: 'helper' } }, { yaml: { peers: { office: { url: `http://127.0.0.1:${server.address().port}` } }, communities: [{ name: 'work-private', restricted: true, members: ['alpha', 'away'] }] }, tokens: { office: token } });
   const task = near.ask('away', 'ASK_ME'), paused = await reached(near, task, 'input_required'); assert.match(paused.waiting_for.prompt, /Which one\?/);

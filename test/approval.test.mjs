@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { once } from 'node:events';
 import { mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,8 +12,10 @@ import { syncRoster } from '../src/core/roster.mjs';
 import { OWNER, SYSTEM, grantTier, maxTier } from '../src/core/scopes.mjs';
 import { addEvent, claim, delegate, getTask, respond } from '../src/core/tasks.mjs';
 import { startFolderDrop } from '../src/edges/folder-drop.mjs';
-import { serveHub } from '../src/protocols/http.mjs';
+import { listening, serveHub } from '../src/protocols/http.mjs';
+import { MAX_QUESTIONS } from '../src/edges/sign-in.mjs';
 import { inputs, serveBoard } from '../src/edges/web-board.mjs';
+import { addressOf } from './helpers/localhost.mjs';
 import { softKey } from './helpers/passkey.mjs';
 
 const CLI = fileURLToPath(new URL('../bin/agentmesh.mjs', import.meta.url));
@@ -24,11 +25,9 @@ console.error = (...words) => { LOG.push(words.join(' ')); }; // Every refusal h
 
 /** A board on a throwaway database. send() is a program that sends whatever it likes, with the headers of the page. */
 async function board(t) {
-  const dir = mkdtempSync(join(tmpdir(), 'mesh-')), db = openDb(join(dir, 'mesh.db')), server = serveBoard({ db, host: 'test-host' }, { port: 0 });
-  await once(server, 'listening');
+  const dir = mkdtempSync(join(tmpdir(), 'mesh-')), db = openDb(join(dir, 'mesh.db')), server = serveBoard({ db, host: 'test-host' }, { port: 0 }), base = await addressOf(server);
   t.after(async () => { server.closeAllConnections(); await new Promise(done => server.close(done)); db.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); });
   grantTier(db, 'alpha', 2); grantTier(db, 'beta', 0); status(db, 'alpha', 'Working'); status(db, 'beta', 'Waiting');
-  const base = `http://localhost:${server.address().port}`;
   const send = async (path, body, headers = {}) => { const r = await fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json', origin: base, ...headers }, body: JSON.stringify(body) }); return { status: r.status, ...await r.json() }; };
   /** Adds a passkey on the board like the page does. */
   const enroll = async (key, { code: typed = newCode(db), helper } = {}) => { const { create, prove } = await send('/api/owner/options', { for: 'add' }); return send('/api/owner/passkeys', { code: typed, label: 'Test key', credential: key.create(create), ...(helper && prove && { proof: helper.get(prove) }) }); };
@@ -119,8 +118,10 @@ test('once there is a passkey, nobody speaks for the owner without a sign-in', a
   assert.deepEqual(inbox(db, 'beta').map(m => [m.from, m.trust]), [[OWNER, 'owner_unverified']], 'but nobody takes it for the owner\'s word');
   const { session } = await enroll(mine), task = wipe(), mark = { 'x-agentmesh-session': session };
   const spot = { id: 'x' }, writes = { '/api/posts': hello, '/api/pin': { id: 1, pinned: true }, '/api/kickoff': { ...hello, agents: ['beta'] }, '/api/tasks/respond': { id: task.task_id, revision: task.revision, decision: 'decline' }, '/api/tasks/cancel': { id: task.task_id },
-    '/api/spots/ack': spot, '/api/spots/back': spot, '/api/discover/add': spot, '/api/discover/ignore': spot, '/api/discover/connect': spot }, before = history(db, OWNER).length;
-  assert.deepEqual(Object.keys(inputs).filter(path => !Object.hasOwn(writes, path)).sort(), ['/api/discover', '/api/owner/options', '/api/owner/passkeys', '/api/owner/sign-in'], 'a new route is tried here, or it is one of those that need no sign-in');
+    '/api/spots/ack': spot, '/api/spots/back': spot, '/api/discover': {}, '/api/discover/add': spot, '/api/discover/ignore': spot, '/api/discover/connect': spot }, before = history(db, OWNER).length;
+  // On purpose, these three work without a sign-in. The last two want an answer of the passkey itself. /api/owner/options only hands out the question for it, because that is how
+  // a sign-in begins. The question gives no rights, works once, expires after three minutes, and there is a limit on how many are given out. The next test checks that.
+  assert.deepEqual(Object.keys(inputs).filter(path => !Object.hasOwn(writes, path)).sort(), ['/api/owner/options', '/api/owner/passkeys', '/api/owner/sign-in'], 'a new route is tried here, or it is one of those that need no sign-in');
   for (const [path, body] of Object.entries(writes)) for (const headers of [{}, { 'x-agentmesh-session': 'A'.repeat(43) }]) { const seen = LOG.length, got = await send(path, body, headers); assert.deepEqual([path, got.status, got.code, LOG.slice(seen).some(line => line.includes(`refused POST ${path}`))], [path, 401, 'sign_in', true]); }
   assert.deepEqual([history(db, OWNER).length, waits(task)], [before, true], 'none of them did anything');
   assert.throws(() => post(db, OWNER, { body: 'x', title: 'x' }), code('forbidden'), 'a program that uses the code directly is refused too');
@@ -138,10 +139,37 @@ test('once there is a passkey, nobody speaks for the owner without a sign-in', a
   t.mock.timers.reset();
 });
 
+test('asking for a passkey question without a sign-in gives no rights, works once, expires and has a limit', async t => {
+  const { db, send, enroll, wipe, key, waits } = await board(t), mine = key(), task = wipe(), { session } = await enroll(mine), ask = (what, headers) => send('/api/owner/options', what, headers);
+  const questions = [{ for: 'sign-in' }, { for: 'add' }, { for: 'approve', id: task.task_id, revision: task.revision }], tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all();
+  const all = () => tables.map(({ name }) => [name, db.prepare(`SELECT * FROM "${name}"`).all()]), before = all();
+  for (const what of questions) { const { status: code, ...got } = await ask(what); assert.deepEqual([code, Object.keys(got).filter(k => !['prove', 'create'].includes(k))], [200, []], 'only a question, no session'); }
+  assert.deepEqual(all(), before, 'nothing in the database has changed');
+
+  const { prove } = await ask({ for: 'sign-in' }), used = mine.get(prove), signIn = proof => send('/api/owner/sign-in', { proof }).then(r => r.status);
+  assert.deepEqual([await signIn(used), await signIn(mine.get(prove))], [200, 403], 'once, also for a new answer to the same question');
+  const { create } = await ask({ for: 'add' }), late = (await ask({ for: 'sign-in' })).prove;
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 3 * 60_000 + 1 });
+  assert.equal(await signIn(mine.get(late)), 403, 'not after three minutes');
+  assert.equal((await send('/api/owner/passkeys', { code: newCode(db), label: 'x', credential: key().create(create) })).status, 403);
+
+  const seen = LOG.length, answers = [];
+  for (let i = 0; i <= MAX_QUESTIONS; i++) answers.push(await ask({ for: 'sign-in' }));
+  assert.deepEqual([answers.filter(r => r.status === 200).length, answers.at(-1).status, answers.at(-1).code], [MAX_QUESTIONS, 429, 'rate_limited']);
+  assert.ok(LOG.slice(seen).some(line => line.includes('refused POST /api/owner/options: The board was asked for too many')));
+  assert.equal((await ask(questions[2], { 'x-agentmesh-session': session })).status, 200, 'an owner who is signed in can still approve');
+  t.mock.timers.setTime(Date.now() + 60_001);
+  assert.equal((await ask({ for: 'sign-in' })).status, 200, 'a minute later it works again');
+  t.mock.timers.reset();
+  assert.deepEqual([passkeys(db).length, waits(task)], [1, true]);
+});
+
 test('a program cannot add a passkey of its own', async t => {
   const { db, send, enroll, key } = await board(t), mine = key(), intruder = key();
   assert.equal((await enroll(intruder, { code: 'AAAA-AAAA' })).status, 403, 'not without a code');
   assert.ok(LOG.some(line => line.includes('refused POST /api/owner/passkeys')), 'and the attempt is in the log');
+  const { create } = await send('/api/owner/options', { for: 'add' }), none = await send('/api/owner/passkeys', { label: 'x', credential: intruder.create(create) });
+  assert.deepEqual([none.status, none.code], [403, 'forbidden'], 'leaving the code out is the same as a wrong one');
   newCode(db);
   for (let i = 0; i < 5; i++) assert.equal((await enroll(intruder, { code: `AAAA-AAA${i}` })).status, 403);
   assert.equal(db.prepare('SELECT count(*) AS n FROM passkey_codes').get().n, 0, 'guessing ends the code');
@@ -159,7 +187,7 @@ test('a program cannot add a passkey of its own', async t => {
 
 test('no other way into the mesh approves a task or speaks for the owner', async t => {
   const { db, dir, wipe, waits } = await board(t), token = 'b'.repeat(40), tokens = { beta: token }, hub = serveHub({ db, repos: [] }, { tokens, port: 0 }), task = wipe();
-  await once(hub, 'listening');
+  await listening(hub);
   const drop = startFolderDrop(db, { path: join(dir, 'drop'), agent: 'gamma' }, { pollMs: 20 });
   t.after(async () => { await drop(); hub.closeAllConnections(); hub.close(); });
   const call = (path, body, bearer = token) => fetch(`http://127.0.0.1:${hub.address().port}${path}`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${bearer}`, 'x-agentmesh-agent': OWNER, 'x-agentmesh-session': 'owner', origin: 'http://localhost:8787' }, body: JSON.stringify(body) }).then(async r => ({ status: r.status, text: await r.text() }));

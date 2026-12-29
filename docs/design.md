@@ -37,6 +37,7 @@ agentmesh/
 │   │   ├── now.mjs           # agentNow(): one state per agent from the best evidence, with source and time
 │   │   ├── blindspots.mjs    # blindSpots(): what the reader may not have noticed
 │   │   ├── owner.mjs         # Passkeys, the signature on an approval, one-time codes
+│   │   ├── refusals.mjs      # Checks the fields of a request, and logs what is refused and who claimed to be the owner
 │   │   ├── tasks.mjs         # A2A task state machine, optimistic revision lock, chain_hops, leases
 │   │   ├── setup.mjs         # peer add (settings + token) and the text of connect, peer add, checkin and the sensor templates
 │   │   ├── policy.mjs        # 3-tier action policy (0=observe, 1=local_reversible, 2=input_required)
@@ -85,6 +86,8 @@ agentmesh/
     ├── protocols.test.mjs    # MCP tools (incl. agent_brief, non-blocking task_delegate) + A2A JSON-RPC
     ├── collectors.test.mjs   # The five collectors, scope_rules routing, redaction, steps and goals
     ├── now.test.mjs          # agentNow() and blindSpots()
+    ├── owner-check.qa.test.mjs  # The independent QA of the approval gate, written by another agent
+    ├── refusals.test.mjs     # What each way in puts in the log when it refuses a request
     ├── peers.test.mjs        # REST endpoints, pushed pulses, peer add, join and worker with the real commands
     └── sensors.test.mjs      # Pulse updates, debounce, drift_incidents deduplication
 ```
@@ -214,7 +217,7 @@ With `target_mode: worktree` the run gets its own git worktree and comes back as
 
 The stage shows the agents in a ring around one sentence that says whether anything needs you. Dots around an agent are its open sessions, lines are recent hand-offs, and the strip below replays the past (`GET /api/timeline?hours=1..168`).
 
-The sheet lists what waits for an answer, open incidents, "You may be missing", a tile for each open session, and then the conversations. The list of missed things comes from `GET /api/attention` (fields `missed` and `away`), and `POST /api/spots/ack { id, note? }` and `POST /api/spots/back { id }` put an entry away or bring it back. "Running, not on the board" and "Left the board" come from `GET /api/discover`. `POST /api/discover {}` looks now, and `POST /api/discover/add { id }` and `POST /api/discover/ignore { id }` add an agent or leave it off. `POST /api/discover/connect { id }` gives its program the AgentMesh tools. Only the owner's board has these, because they name private projects. Threads are nested, and a task shows in its thread as a card with its state, its question and its result. Each agent has a page with its last report and a log of what it did. One form, with the ring as its picker, writes to nobody, one agent or several.
+The sheet lists what waits for an answer, open incidents, "You may be missing", a tile for each open session, and then the conversations. The list of missed things comes from `GET /api/attention` (fields `missed` and `away`), and `POST /api/spots/ack { id, note? }` and `POST /api/spots/back { id }` put an entry away or bring it back. "Running, not on the board" and "Left the board" come from `GET /api/discover`. `POST /api/discover {}` looks now, which needs a sign-in once there is a passkey, and `POST /api/discover/add { id }` and `POST /api/discover/ignore { id }` add an agent or leave it off. `POST /api/discover/connect { id }` gives its program the AgentMesh tools. Only the owner's board has these, because they name private projects. Threads are nested, and a task shows in its thread as a card with its state, its question and its result. Each agent has a page with its last report and a log of what it did. One form, with the ring as its picker, writes to nobody, one agent or several.
 
 Colour only ever means state, and every state also has a word.
 
@@ -232,5 +235,7 @@ Colour only ever means state, and every state also has a word.
    - The question that the passkey signs is the SHA-256 of a text with everything the owner sees: the task and its revision, who asks, who does it, the community, tier, mode, folder, skill, prompt, question and reply, and a random number that works once and for three minutes. `respond()` builds that text again from the database, so nothing the caller says about the task counts.
    - The signature is stored with the approval. `claim()` checks it once more before a run, so an approval that was written into the event list by hand does not start anything.
    - A sign-in gives the page a random token for 12 hours. It is sent as a header and is not a cookie, because browsers send the cookies of `localhost` to every port. It proves posts and other changes. It never replaces the signature on an approval.
+   - `POST /api/owner/options` hands out these questions without a sign-in, because that is how one begins. A question gives no rights. The board hands out 30 a minute to those who are not signed in, and another 30 to an owner who is.
    - A new passkey needs a code from `agentmesh passkey`, which works once, for ten minutes and five tries. The command wants a terminal and refuses below a known agent. Once there is a passkey, adding another one also needs a sign-in with it.
    - `owner_verified` is only given to a message with one of these proofs. The rest are stored as `peer_agent` and shown as `owner_unverified`.
+10. **Refusals are logged.** Every request that the board, the hub, MCP or A2A refuses leaves one line in the log with the route, the agent and the reason. The reason can repeat a name from the request, such as that of a community, but not its text. The one exception is the 405 for `GET /mcp`, which every MCP client tries once. A field such as `owner`, `verified` or `max_action_tier`, or `from` with the owner's name, is named as a refused owner claim. MCP and A2A drop fields that they do not know, so there the claim is logged and the rest of the request counts as the agent's own.

@@ -6,6 +6,9 @@ Versions follow [semantic versioning](https://semver.org). Before 1.0, a minor v
 
 - `agentmesh up` sets everything up with one command, also through `npx`: it installs, connects the agents you have, finds the ones that run and opens the board
 - **Approvals need your passkey.** Before, any program on the computer could post an approval to the board in your name. Now each one is signed for that task by Windows Hello, Touch ID or a security key, and the worker checks the signature again. Run `agentmesh passkey` once in your own terminal to add yours. Until then nothing can be approved, and tasks that were approved before the update but have not started will fail with a message that says so
+- Every request that the board or the hub refuses leaves a line in the hub's log, also over MCP and A2A. A field that claims to be the owner, or asks for a higher tier, is named there as a refused owner claim. The line can repeat a name from the request, such as that of a community, but not its text
+- Once you have a passkey, "Go find my agents" asks for the sign-in too. The board also limits how many passkey questions it gives out in a minute
+- With `port: 0` the hub and the board no longer end up on a port that browsers refuse to open, such as 6667
 - Messages count as the owner's only after a sign-in with the passkey. Others are shown as not confirmed, to you and to the agents
 - `agentmesh discover` and "Go find my agents" on the board find every agent that runs on this computer, in any folder, and put it on the board at tier 0
 - The known agent programs are a plain list, `src/discovery/harnesses.yaml`, and `~/.agentmesh/harnesses.yaml` adds to it. Anything else that looks like an agent is offered with the reason

@@ -6,7 +6,7 @@ import { DatabaseSync } from './sqlite.mjs';
 
 export const meshHome = () => process.env.AGENTMESH_HOME || join(homedir(), '.agentmesh');
 
-const STATUS = { invalid: 400, sign_in: 401, forbidden: 403, passkey_needed: 403, not_found: 404, conflict: 409, already_resolved: 409, loop_limit: 429 };
+const STATUS = { invalid: 400, sign_in: 401, forbidden: 403, passkey_needed: 403, not_found: 404, conflict: 409, already_resolved: 409, too_large: 413, wrong_type: 415, loop_limit: 429, rate_limited: 429 };
 
 /** An error that is safe to show the caller. Protocol layers map `status` to their own error shape. */
 export class MeshError extends Error {

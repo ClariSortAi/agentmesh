@@ -16,6 +16,7 @@ import { claimWake, history, inbox, listThreads, markMail, post, status } from '
 import { OWNER, SYSTEM, defineCommunity, grantTier } from '../src/core/scopes.mjs';
 import { claim, delegate, finish, pause } from '../src/core/tasks.mjs';
 import { kickoff, serveBoard } from '../src/edges/web-board.mjs';
+import { addressOf } from './helpers/localhost.mjs';
 import { softKey } from './helpers/passkey.mjs';
 
 const CLI = fileURLToPath(new URL('../bin/agentmesh.mjs', import.meta.url));
@@ -23,10 +24,9 @@ const CLI = fileURLToPath(new URL('../bin/agentmesh.mjs', import.meta.url));
 const board = async (t, starts = []) => {
   const dir = mkdtempSync(join(tmpdir(), 'mesh-')), db = openDb(join(dir, 'mesh.db'));
   grantTier(db, 'alpha', 2); status(db, 'beta', 'Indexing');
-  const server = serveBoard({ db, host: 'test-host', starts }, { port: 0 });
-  await once(server, 'listening');
+  const server = serveBoard({ db, host: 'test-host', starts }, { port: 0 }), base = await addressOf(server);
   t.after(async () => { server.closeAllConnections(); await new Promise(done => server.close(done)); db.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); });
-  const base = `http://localhost:${server.address().port}`, key = softKey({ page: base });
+  const key = softKey({ page: base });
   let session = null;
   const get = async path => { const r = await fetch(base + path); return { status: r.status, ...await r.json() }; };
   const send = async (path, body, headers = {}) => { const r = await fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json', origin: base, ...(session && { 'x-agentmesh-session': session }), ...headers }, body: typeof body === 'string' ? body : JSON.stringify(body) }); return { status: r.status, ...await r.json() }; };

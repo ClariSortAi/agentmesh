@@ -18,6 +18,7 @@ import { cancel, claim, delegate, finish, getTask, listTasks, pause, respond } f
 import { isConflictCopy, startFolderDrop } from '../src/edges/folder-drop.mjs';
 import { runCheck } from '../src/sensors/builtins.mjs';
 import { alertsOf, loadSensors, parseSensor, record, retire, startSensors } from '../src/sensors/runner.mjs';
+import { listening } from '../src/protocols/http.mjs';
 import { softKey } from './helpers/passkey.mjs';
 
 const CLI = fileURLToPath(new URL('../bin/agentmesh.mjs', import.meta.url)), DAY = 86_400_000;
@@ -65,7 +66,7 @@ test('the built-in checks tell good from bad', async t => {
   const dir = tempDir(t), file = join(dir, 'app.log'), old = join(dir, 'old'); mkdirSync(old);
   writeFileSync(join(old, 'run-1.json'), '{}'); utimesSync(join(old, 'run-1.json'), new Date(Date.now() - 2 * DAY), new Date(Date.now() - 2 * DAY)); writeFileSync(join(old, 'other.txt'), 'new');
   const server = createServer((req, res) => { res.statusCode = req.url === '/bad' ? 500 : 200; res.end('ready'); }).listen(0, '127.0.0.1');
-  await once(server, 'listening'); t.after(() => server.close());
+  await listening(server); t.after(() => server.close());
   const url = path => `http://127.0.0.1:${server.address().port}${path}`, ok = async (...args) => (await check(...args)).ok;
   assert.deepEqual(await Promise.all([ok('http', { url: url('/') }), ok('http', { url: url('/bad') }), ok('http', { url: url('/'), contains: 'ready' }), ok('http', { url: url('/'), contains: 'absent' }), ok('http', { url: 'http://127.0.0.1:9/' })]), [true, false, true, false, false]);
   assert.deepEqual(await Promise.all([ok('disk', { path: dir, min_free_gb: 0 }), ok('disk', { path: dir, min_free_gb: 1e9 })]), [true, false]);

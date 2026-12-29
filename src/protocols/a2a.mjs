@@ -6,17 +6,19 @@ import { listAgents } from '../core/brief.mjs';
 import { MeshError } from '../core/db.mjs';
 import { touch } from '../core/forum.mjs';
 import { reconcile } from '../core/reconciler.mjs';
+import { check, ownerClaims, refused, unknownFields } from '../core/refusals.mjs';
 import { cancel, delegate, getTask, isSettled, respond, waitForTask } from '../core/tasks.mjs';
 import { MAX_WAIT_SECONDS, VERSION } from './mcp.mjs';
 
 const RPC = { invalid: -32602, forbidden: -32602, not_found: -32001, conflict: -32002, already_resolved: -32602, loop_limit: -32602 };
 class RpcError extends Error { constructor(code, message) { super(message); this.rpc = code; } }
 
+const metadata = z.object({ actionTier: z.number().int().min(0).max(2).optional(), targetMode: z.string().optional(), sessionId: z.string().optional(), workspace: z.string().optional(),
+  community: z.string().optional(), skill: z.string().optional(), expectedRevision: z.number().int().optional() });
 const message = z.object({
   messageId: z.string().min(1).max(200), role: z.literal('user'), taskId: z.string().optional(), contextId: z.string().max(200).optional(),
   parts: z.array(z.object({ kind: z.string(), text: z.string().optional() })).min(1),
-  metadata: z.object({ actionTier: z.number().int().min(0).max(2).optional(), targetMode: z.string().optional(), sessionId: z.string().optional(), workspace: z.string().optional(),
-    community: z.string().optional(), skill: z.string().optional(), expectedRevision: z.number().int().optional() }).optional(),
+  metadata: metadata.optional(),
 });
 const sendParams = z.object({ message, configuration: z.object({ blocking: z.boolean().optional() }).optional() });
 const taskParams = z.object({ id: z.string() });
@@ -72,10 +74,11 @@ export async function cancelTask({ db, host = hostname() }, me, target, id) {
 
 export const readTask = ({ db }, me, target, id) => wireTask(taskFor(db, me, target, id));
 
+/** The answer to a request that did not work, after a line in the log. */
 function rpcError(error, me, method) {
+  if (error instanceof RpcError || error instanceof MeshError) refused(`A2A ${method} refused for ${me}`, error.message);
   if (error instanceof RpcError) return { code: error.rpc, message: error.message };
   if (error instanceof MeshError) return { code: RPC[error.code] ?? -32603, message: error.message, data: { error: error.code, status: error.status } };
-  if (error instanceof z.ZodError) return { code: -32602, message: error.issues.map(i => `${i.path.join('.') || 'params'}: ${i.message}`).join('; ') };
   console.error('agentmesh: A2A %s failed for %s:', method, me, error);
   return { code: -32603, message: 'Internal error' };
 }
@@ -104,20 +107,23 @@ async function stream({ db }, me, res, rpcId, first) {
 /** Handles one JSON-RPC body for an agent and writes the answer to res. */
 export async function handleRpc(ctx, me, target, body, res) {
   const answer = payload => res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }).end(JSON.stringify({ jsonrpc: '2.0', ...payload }));
+  const refuse = (id, error, method) => answer({ id, error: rpcError(error, me, method) });
   let request;
-  try { request = JSON.parse(body); } catch (error) { console.error(`agentmesh: unreadable A2A request from ${me}: ${error.message}`); return answer({ id: null, error: { code: -32700, message: 'The request is not valid JSON' } }); }
+  try { request = JSON.parse(body); } catch { return refuse(null, new RpcError(-32700, 'The request is not valid JSON'), 'request'); } // Without the reason, because that quotes the body.
   const rpcId = ['string', 'number'].includes(typeof request?.id) ? request.id : null;
-  if (request?.jsonrpc !== '2.0' || typeof request.method !== 'string' || rpcId === null) return answer({ id: rpcId, error: { code: -32600, message: 'Send one JSON-RPC 2.0 request with an id' } });
+  if (request?.jsonrpc !== '2.0' || typeof request.method !== 'string' || rpcId === null) return refuse(rpcId, new RpcError(-32600, 'Send one JSON-RPC 2.0 request with an id'), 'request');
+  const { params } = request, claims = [[params, sendParams], [params?.message, message], [params?.message?.metadata, metadata]].flatMap(([value, { shape }]) => ownerClaims(unknownFields(value, shape)));
+  if (claims.length) refused(`A2A ${request.method} from ${me}`, `the rest counts as the words of ${me}`, claims); // A2A allows more fields than these, so they do not stop the request. They have no effect.
   try {
     touch(ctx.db, me);
     agentCard(ctx.db, '', target); // Refuses an unknown agent before anything else.
     if (request.method === 'message/send') {
-      const params = sendParams.parse(request.params), task = submit(ctx, me, target, params);
-      return answer({ id: rpcId, result: wireTask(params.configuration?.blocking ? await waitForTask(ctx.db, me, task.task_id, MAX_WAIT_SECONDS) : task) });
+      const wanted = check(sendParams, params, 'params'), task = submit(ctx, me, target, wanted);
+      return answer({ id: rpcId, result: wireTask(wanted.configuration?.blocking ? await waitForTask(ctx.db, me, task.task_id, MAX_WAIT_SECONDS) : task) });
     }
-    if (request.method === 'message/stream') return await stream(ctx, me, res, rpcId, submit(ctx, me, target, sendParams.parse(request.params)));
-    if (request.method === 'tasks/get') return answer({ id: rpcId, result: readTask(ctx, me, target, taskParams.parse(request.params).id) });
-    if (request.method === 'tasks/cancel') return answer({ id: rpcId, result: await cancelTask(ctx, me, target, taskParams.parse(request.params).id) });
-    return answer({ id: rpcId, error: { code: -32601, message: `Unknown method ${request.method}` } });
-  } catch (error) { return answer({ id: rpcId, error: rpcError(error, me, request.method) }); }
+    if (request.method === 'message/stream') return await stream(ctx, me, res, rpcId, submit(ctx, me, target, check(sendParams, params, 'params')));
+    if (request.method === 'tasks/get') return answer({ id: rpcId, result: readTask(ctx, me, target, check(taskParams, params, 'params').id) });
+    if (request.method === 'tasks/cancel') return answer({ id: rpcId, result: await cancelTask(ctx, me, target, check(taskParams, params, 'params').id) });
+    throw new RpcError(-32601, `Unknown method ${request.method}`);
+  } catch (error) { return refuse(rpcId, error, request.method); }
 }

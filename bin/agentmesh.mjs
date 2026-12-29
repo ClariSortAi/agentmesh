@@ -24,7 +24,7 @@ import { discovery } from '../src/discovery/index.mjs';
 import { loadDrivers, startWorker } from '../src/drivers/worker.mjs';
 import { startFolderDrop } from '../src/edges/folder-drop.mjs';
 import { serveBoard } from '../src/edges/web-board.mjs';
-import { serveHub } from '../src/protocols/http.mjs';
+import { listening, serveHub } from '../src/protocols/http.mjs';
 import { VERSION, meshServer } from '../src/protocols/mcp.mjs';
 import { checkHubUrl, connectRemote } from '../src/protocols/remote.mjs';
 import { assignSensors, startPushing } from '../src/sensors/push.mjs';
@@ -79,7 +79,6 @@ Started by agents, not by you
 const home = meshHome(), self = fileURLToPath(import.meta.url), print = text => console.log(text);
 const remoteFile = join(home, 'remote.json');
 const INSTALL = `npm install -g https://github.com/ClariSortAi/agentmesh/archive/refs/tags/v${VERSION}.tar.gz`; // Not "github:...", because npm on Windows then links the command to its own cache.
-const listening = server => new Promise((done, fail) => { server.once('listening', done); server.once('error', fail); });
 
 /** Creates what is missing in the settings folder and leaves the rest alone. True when there were no settings yet. */
 function prepare() {
@@ -163,7 +162,7 @@ async function start(args, { worker: withWorker = false } = {}) {
     finder = seeker(db, config);
     hub = serveHub(context, { tokens: loadTokens(home), ...config.hub }); board = serveBoard({ ...context, starts, discovery: finder }, config.board);
     for (const server of [hub, board]) ends.push(() => { server.close(); server.closeAllConnections(); });
-    await Promise.all([listening(hub), listening(board)]);
+    await Promise.all([listening(hub, config.hub.port), listening(board, config.board.port)]);
     for (const [agent, { path }] of Object.entries(config.folders)) ends.push(startFolderDrop(db, { path, agent }, { repos: config.repos }));
     const { sensors, broken } = loadSensors(home);
     broken.forEach(({ name, message }) => console.error(`agentmesh: sensor ${name} is off: ${message}`));

@@ -16,7 +16,7 @@ import { OWNER, SYSTEM } from '../src/core/scopes.mjs';
 import { listSessions } from '../src/core/sessions.mjs';
 import { HARNESS, addPeer, connectText, peerSetup, sensorFor, withPeer } from '../src/core/setup.mjs';
 import { delegate } from '../src/core/tasks.mjs';
-import { serveHub } from '../src/protocols/http.mjs';
+import { listening, serveHub } from '../src/protocols/http.mjs';
 import { assignSensors, reportsOf, startPushing } from '../src/sensors/push.mjs';
 import { parseSensor, receivePulse, retire } from '../src/sensors/runner.mjs';
 
@@ -28,7 +28,7 @@ const mesh = async t => {
   const ends = [], dir = tempDir(t, ends), db = openDb(join(dir, 'mesh.db'));
   applyConfig(db, parseConfig(SETTINGS));
   const server = serveHub({ db, repos: [] }, { tokens: TOKENS, port: 0 });
-  await once(server, 'listening');
+  await listening(server);
   ends.push(() => { server.closeAllConnections(); return new Promise(done => server.close(done)); }, () => db.close());
   const base = `http://127.0.0.1:${server.address().port}`;
   const call = me => async (path, body, method = body === undefined ? 'GET' : 'POST') => { const r = await fetch(base + path, { method, headers: me ? { Authorization: `Bearer ${TOKENS[me]}` } : {}, body: typeof body === 'string' || body === undefined ? body : JSON.stringify(body) }); const text = await r.text(); return { status: r.status, ...(text && JSON.parse(text)) }; };
@@ -192,7 +192,7 @@ test('what a worker sends says what is wrong, and leaves decisions about the hub
 test('a token is never sent on to another address or in clear text', async t => {
   const ends = [], home = tempDir(t, ends), seen = []; session(home, 'one', '/work/shop');
   const other = createServer((req, res) => { seen.push(req.headers.authorization); res.end('{}'); }).listen(0, '127.0.0.1'), hub = createServer((req, res) => { seen.push('hub'); res.writeHead(307, { location: `http://127.0.0.1:${other.address().port}/` }).end(); }).listen(0, '127.0.0.1');
-  await Promise.all([once(other, 'listening'), once(hub, 'listening')]); ends.push(() => other.close(), () => hub.close());
+  await Promise.all([listening(other), listening(hub)]); ends.push(() => other.close(), () => hub.close());
   const remote = { url: `http://127.0.0.1:${hub.address().port}/mcp`, agent: 'laptop', tokens: { laptop: TOKENS.laptop } };
   const running = startPushing(remote, assignSensors(remote, [codexSensor(home, {})]).usable); ends.unshift(() => running.stop());
   await until(() => seen.length); await new Promise(r => setTimeout(r, 100));

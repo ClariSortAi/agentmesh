@@ -8,6 +8,7 @@ import { agentBrief, listAgents } from '../core/brief.mjs';
 import { MeshError } from '../core/db.mjs';
 import { MAX_BODY, claimWake, history, inbox, peek, post, status, touch, wakeable } from '../core/forum.mjs';
 import { reconcile } from '../core/reconciler.mjs';
+import { ownerClaims, refused, unknownFields } from '../core/refusals.mjs';
 import { assertAgent } from '../core/scopes.mjs';
 import { cancel, delegate, getTask, listTasks, respond, waitForTask } from '../core/tasks.mjs';
 
@@ -42,18 +43,39 @@ function pushMail(server, db, me, pollMs) {
   server.server.onclose = () => clearInterval(timer);
 }
 
+/** The MCP library refuses some requests before they reach a tool, and drops the fields that a tool does not have. This puts both into the log, for every kind of connection. */
+function logRefusals(server, me, tools) {
+  const connect = server.connect.bind(server);
+  server.connect = transport => {
+    const send = transport.send.bind(transport);
+    transport.onmessage = ({ method, params }) => { // The library calls this one first, and then its own.
+      const claims = method === 'tools/call' && tools.has(params?.name) ? ownerClaims(unknownFields(params.arguments, tools.get(params.name))) : [];
+      if (claims.length) refused(`${params.name} from ${me}`, `the rest counts as the words of ${me}`, claims);
+    };
+    transport.send = (message, options) => {
+      const reason = message.error?.message ?? (message.result?.isError && message.result.content[0].text);
+      if (reason && !reason.startsWith('{')) refused(`MCP request refused for ${me}`, reason); // JSON is an answer of a tool below, which is in the log already.
+      return send(message, options);
+    };
+    return connect(transport);
+  };
+  server.server.onerror = error => refused(`MCP message refused for ${me}`, error instanceof SyntaxError ? 'It is not valid JSON' : error.message);
+}
+
 /** ctx: { db, repos }. `me` comes from a token or the local environment, never from a tool argument. */
 export function meshServer({ db, repos = [], host = hostname(), channel = false, pollMs = 3000 }, me) {
   assertAgent(me);
   const server = new McpServer({ name: 'agentmesh', version: VERSION }, { instructions: instructions(me), ...(channel && { capabilities: { experimental: { 'claude/channel': {} } } }) });
   if (channel) pushMail(server, db, me, pollMs);
-  const tool = (title, description, inputSchema, annotations, run) => server.registerTool(title, { description, inputSchema, annotations: { openWorldHint: false, ...annotations } }, async args => {
+  const tools = new Map();
+  logRefusals(server, me, tools);
+  const tool = (title, description, inputSchema, annotations, run) => tools.set(title, inputSchema) && server.registerTool(title, { description, inputSchema, annotations: { openWorldHint: false, ...annotations } }, async args => {
     const reply = (value, isError = false) => ({ ...(isError && { isError }), content: [{ type: 'text', text: JSON.stringify(value) }] });
     try {
       touch(db, me);
       return reply({ ...await run(args), ...peek(db, me) });
     } catch (error) {
-      if (error instanceof MeshError) { console.error(`agentmesh: ${title} refused for ${me}: ${error.message}`); return reply({ error: error.code, status: error.status, message: error.message }, true); }
+      if (error instanceof MeshError) { refused(`${title} refused for ${me}`, error.message); return reply({ error: error.code, status: error.status, message: error.message }, true); }
       console.error(`agentmesh: ${title} failed for ${me}:`, error);
       return reply({ error: 'internal', status: 500, message: 'The hub hit an internal error; its log has the details' }, true);
     }

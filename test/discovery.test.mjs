@@ -16,7 +16,7 @@ import { inbox, post, readThread, status, touch } from '../src/core/forum.mjs';
 import { agentNow } from '../src/core/now.mjs';
 import { commandLines, listProcesses, parsePs, withoutSecrets } from '../src/core/process.mjs';
 import { programs, retireStopped, rosterView, syncRoster } from '../src/core/roster.mjs';
-import { OWNER, defineCommunity, grantTier } from '../src/core/scopes.mjs';
+import { OWNER, defineCommunity, grantTier, maxTier } from '../src/core/scopes.mjs';
 import { listSessions, saveSessions } from '../src/core/sessions.mjs';
 import { connectText } from '../src/core/setup.mjs';
 import { claim, delegate, finish } from '../src/core/tasks.mjs';
@@ -29,6 +29,8 @@ import { BUILT_IN, readSignatures, signatures } from '../src/discovery/signature
 import { DatabaseSync } from '../src/core/sqlite.mjs';
 import { digest } from '../src/sensors/collectors/shared.mjs';
 import { serveBoard } from '../src/edges/web-board.mjs';
+import { addressOf } from './helpers/localhost.mjs';
+import { softKey } from './helpers/passkey.mjs';
 
 const CLI = fileURLToPath(new URL('../bin/agentmesh.mjs', import.meta.url));
 const MIN = 60_000, HOUR = 60 * MIN, T0 = Date.now() - 6 * HOUR;
@@ -93,10 +95,9 @@ test('a secret on the command line of a real program is not stored, shown or log
   await once(child.stdout, 'data');
   let command;
   const list = async () => { const all = await listProcesses(), p = all.find(p => p.pid === child.pid); command = p.command; return [{ ...p, ppid: 0 }]; }; // Whoever runs this test is an agent of its own, perhaps.
-  const finder = discovery(db, { config: config(), look: options => scan({ ...options, list, ports: async () => [], claudeHomes: [join(home, 'none')] }) }), server = serveBoard({ db, discovery: finder }, { port: 0 });
-  await once(server, 'listening');
+  const finder = discovery(db, { config: config(), look: options => scan({ ...options, list, ports: async () => [], claudeHomes: [join(home, 'none')] }) }), server = serveBoard({ db, discovery: finder }, { port: 0 }), base = await addressOf(server);
   t.after(() => { server.closeAllConnections(); server.close(); });
-  const base = `http://localhost:${server.address().port}`, texts = [await fetch(`${base}/api/discover`, { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: '{}' }), await fetch(`${base}/api/discover`)].map(r => r.text());
+  const texts = [await fetch(`${base}/api/discover`, { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: '{}' }), await fetch(`${base}/api/discover`)].map(r => r.text());
   const { running: [offer] } = JSON.parse(await texts[1]);
   assert.deepEqual([offer.label, offer.sure], ['Shop-agent', false], 'it is found');
   assert.ok(command.includes('serve') && !/hunter2-(?:one|two|three|four)/.test(command), 'known forms are gone from the list itself');
@@ -439,10 +440,9 @@ test('the settings keep agents with a driver or "keep", and give a found agent i
 
 test('the board looks, adds and leaves off, for the owner only', async t => {
   const { db } = mesh(t), all = [agent(1), agent(2, { spot: 'n', sure: false, harness: 'newbot', label: 'Newbot', place: null, base: ['newbot'] })];
-  const server = serveBoard({ db, discovery: discovery(db, { config: config(), look: async () => ({ agents: all, processes: [] }) }) }, { port: 0 });
-  await once(server, 'listening');
+  const server = serveBoard({ db, discovery: discovery(db, { config: config(), look: async () => ({ agents: all, processes: [] }) }) }, { port: 0 }), base = await addressOf(server);
   t.after(() => { server.closeAllConnections(); server.close(); });
-  const base = `http://localhost:${server.address().port}`, get = path => fetch(base + path).then(r => r.json());
+  const get = path => fetch(base + path).then(r => r.json());
   const send = (path, body, origin = base) => fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json', ...(origin && { origin }) }, body: JSON.stringify(body) }).then(async r => ({ status: r.status, ...await r.json() }));
   for (const origin of ['', 'https://evil.example']) for (const [path, body] of [['/api/discover', {}], ['/api/discover/add', { id: 'x' }], ['/api/discover/ignore', { id: 'x' }], ['/api/discover/connect', { id: 'x' }]]) assert.equal((await send(path, body, origin)).status, 403);
   assert.deepEqual(names(db), []);
@@ -459,6 +459,31 @@ test('the board looks, adds and leaves off, for the owner only', async t => {
   assert.deepEqual((await get('/api/discover')).left.map(a => [a.name, a.running]), [['claude-shop', true]]);
   assert.equal((await send('/api/discover/add', { id: shop.id })).name, 'claude-shop');
   assert.deepEqual(names(db), ['claude-shop', 'newbot']);
+});
+
+test('"Go find my agents" needs no sign-in until there is a passkey, and gives an agent nothing but a place on the board', async t => {
+  const { db } = mesh(t), all = [agent(1), agent(2, { spot: 'n', sure: false, harness: 'newbot', label: 'Newbot', place: null, base: ['newbot'] })], log = t.mock.method(console, 'error', () => {});
+  const server = serveBoard({ db, discovery: discovery(db, { config: config(), look: async () => ({ agents: all, processes: [] }) }) }, { port: 0 }), base = await addressOf(server), key = softKey({ page: base });
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const send = (path, body, session) => fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json', origin: base, ...(session && { 'x-agentmesh-session': session }) }, body: JSON.stringify(body) }).then(async r => ({ status: r.status, ...await r.json() }));
+  grantTier(db, 'asker', 2);
+  const task = delegate(db, 'asker', { target: 'asker', prompt: 'Delete the old backups', tier: 2 }), rows = sql => db.prepare(sql).all();
+  const rights = () => ({ approvals: rows("SELECT * FROM task_events WHERE kind = 'approved'"), tasks: rows('SELECT id, state, revision, action_tier FROM tasks'), messages: rows('SELECT id, sender, trust_level FROM messages'), keys: rows('SELECT * FROM passkeys'), codes: rows('SELECT * FROM passkey_codes'),
+    rooms: rows('SELECT * FROM agent_communities'), raised: rows("SELECT name FROM agent_cards WHERE max_action_tier > 0") }), before = rights();
+  const first = await send('/api/discover', {});
+  assert.deepEqual([first.status, first.joined], [200, ['claude-shop']], 'what is surely an agent gets a place on the board');
+  assert.deepEqual([rights(), maxTier(db, 'claude-shop'), before.raised.map(a => a.name), before.tasks[0].state], [before, 0, ['asker'], 'input_required'], 'at tier 0, with nothing approved, raised, posted or opened to it');
+  assert.throws(() => delegate(db, 'claude-shop', { target: 'asker', prompt: 'x', tier: 1 }), error => error.code === 'forbidden');
+  assert.deepEqual([first.known, names(db)], [[], ['asker', 'claude-shop']], 'what only may be an agent is listed, and does not join');
+
+  key.enroll(db);
+  all.push(agent(3, { spot: 'late', place: 'late', base: ['claude', 'late'] }));
+  const refused = await send('/api/discover', {});
+  assert.deepEqual([refused.status, refused.code, names(db)], [401, 'sign_in', ['asker', 'claude-shop']], 'with a passkey it wants a sign-in, and does nothing before that');
+  assert.ok(log.mock.calls.some(call => /the board refused POST \/api\/discover:/.test(call.arguments[0])));
+  const { session } = await send('/api/owner/sign-in', { proof: key.get((await send('/api/owner/options', { for: 'sign-in' })).prove) });
+  assert.deepEqual([(await send('/api/discover', {}, session)).joined, maxTier(db, 'claude-late')], [['claude-late'], 0]);
+  assert.deepEqual([rights().tasks, rights().approvals], [before.tasks, []]);
 });
 
 test('connect gives a program its own steps, and never the commands of another one', () => {

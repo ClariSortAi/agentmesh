@@ -13,6 +13,7 @@ import { MAX_NOTE, acknowledge, bringBack, spots } from '../core/blindspots.mjs'
 import { agentNow } from '../core/now.mjs';
 import { programs, rosterView } from '../core/roster.mjs';
 import { hasPasskey } from '../core/owner.mjs';
+import { check, checkJson, refused } from '../core/refusals.mjs';
 import { OWNER } from '../core/scopes.mjs';
 import { listSessions } from '../core/sessions.mjs';
 import { cancel, listTasks, respond } from '../core/tasks.mjs';
@@ -37,8 +38,8 @@ export const inputs = {
   '/api/discover/connect': z.strictObject({ id: z.string().max(64) }),
   ...signInInputs,
 };
-/** What needs no sign-in: looking for agents, the sign-in itself, and an approval, which carries a proof of its own. */
-const isFree = (path, input) => path === '/api/discover' || Object.hasOwn(signInInputs, path) || (path === '/api/tasks/respond' && input.decision === 'approve');
+/** What needs no sign-in once there is a passkey: the sign-in itself, and an approval, which carries a proof of its own. */
+const isFree = (path, input) => Object.hasOwn(signInInputs, path) || (path === '/api/tasks/respond' && input.decision === 'approve');
 
 function loadPage(file) {
   const html = readFileSync(file, 'utf8').replaceAll('\r\n', '\n'); // Browsers hash the text after this same normalization.
@@ -70,7 +71,7 @@ export function serveBoard({ db, host = hostname(), starts = [], discovery = nul
     if (path === '/api/owner') return owner.view(session);
     if (path === '/api/communities') return { communities: listCommunities(db, OWNER) };
     if (path === '/api/threads') return { threads: listThreads(db, OWNER, query.get('community')).map(withLast) };
-    if (path === '/api/timeline') return timeline(db, OWNER, { hours: hours.parse(query.get('hours') ?? 24) });
+    if (path === '/api/timeline') return timeline(db, OWNER, { hours: check(hours, query.get('hours') ?? 24, 'hours') });
     if (path === '/api/discover') return discovery?.view() ?? rosterView(db, { auto: false });
     if (path === '/api/agents') { const running = programs(db), programOf = name => { const p = running.get(name); return p ? { ...p, connects: discovery?.connects(p.harness) ?? false } : null; }; return { agents: listAgents(db).map(a => ({ name: a.name, now: agentNow(db, OWNER, a, { once: true }), program: programOf(a.name), workingOn: a.working_on, workingOnSince: a.working_on_since, checkedAt: a.meta?.checked_at ?? null, lastSeen: a.last_seen ?? a.last_heartbeat, health: a.health, summary: a.summary, harness: a.harness, wake: lastWake(db, a.name), answers: starts.includes(a.name) && a.health === 'ok' && Date.parse(a.last_heartbeat) > Date.now() - HEARTBEAT_MS, sessions: listSessions(db, OWNER, { agent: a.name, once: true }) })) }; }
     if (path === '/api/attention') return { tasks: listTasks(db, OWNER, { state: 'input_required', limit: 100 }), ...spots(db, OWNER) };
@@ -83,7 +84,7 @@ export function serveBoard({ db, host = hostname(), starts = [], discovery = nul
   };
   /** proven: the owner signed in with a passkey. */
   const write = async (path, input, proven) => {
-    if (Object.hasOwn(signInInputs, path)) return owner.act(path, input);
+    if (Object.hasOwn(signInInputs, path)) return owner.act(path, input, proven);
     if (path === '/api/posts') {
       if (input.re == null && !input.title) throw new MeshError('invalid', 'A new thread needs a title');
       return post(db, OWNER, { ...input, proven, to: input.to ?? /^@([a-z0-9][a-z0-9-]{0,31})(?![a-z0-9-])/.exec(input.body)?.[1] }); // Starting with "@name" addresses that agent.
@@ -107,30 +108,25 @@ export function serveBoard({ db, host = hostname(), starts = [], discovery = nul
   };
 
   const server = createServer(async (req, res) => {
-    /** A refused change goes into the log, so that an attempt to act as the owner does not stay unseen. */
-    const refuse = (status, error, code) => { console.error(`agentmesh: the board refused ${req.method} ${req.url.split('?')[0].slice(0, 80)}: ${error}`); return sendJson(res, status, { error, ...(code && { code }) }); };
+    const refuse = (reason, claims) => refused(`the board refused ${req.method} ${req.url.split('?')[0].slice(0, 80)}`, reason, claims);
     try {
-      if (!isLocal(req)) return res.writeHead(404).end();
+      if (!isLocal(req)) { refuse(`It was sent to "${req.headers.host}", which is not the address of the board`); return res.writeHead(404).end(); }
       const { pathname: path, searchParams } = new URL(req.url, 'http://localhost');
       if (req.method === 'GET' && path === '/') {
         return res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': csp, 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'cache-control': 'no-store' }).end(html);
       }
       if (req.method === 'GET') return sendJson(res, 200, read(path, searchParams, req.headers['x-agentmesh-session']));
-      if (req.method !== 'POST' || !Object.hasOwn(inputs, path)) return sendJson(res, 404, { error: 'Not found' });
+      if (req.method !== 'POST' || !Object.hasOwn(inputs, path)) throw new MeshError('not_found', 'Not found');
       // Another website cannot send JSON here without a permission check that this server never grants. Browsers always name the page a post comes
       // from, so a program that posts here by mistake, and would speak as the owner, is refused as well.
-      if (!/^application\/json\b/i.test(req.headers['content-type'] ?? '')) return sendJson(res, 415, { error: 'Send application/json' });
-      if (!req.headers.origin) return refuse(403, 'This page speaks for the owner. An agent uses its MCP tools, or "agentmesh send" with AGENTMESH_AGENT set to its own name');
-      if (req.headers.origin !== `http://${req.headers.host}`) return refuse(403, 'Cross-origin request refused');
-      const input = inputs[path].parse(JSON.parse(await readBody(req, 65_536))), proven = owner.has(req.headers['x-agentmesh-session']);
-      if (!proven && !isFree(path, input) && hasPasskey(db)) return refuse(401, 'Sign in with your passkey, so that the board knows it is you', 'sign_in');
+      if (!/^application\/json\b/i.test(req.headers['content-type'] ?? '')) throw new MeshError('wrong_type', 'Send application/json');
+      if (!req.headers.origin) throw new MeshError('forbidden', 'This page speaks for the owner. An agent uses its MCP tools, or "agentmesh send" with AGENTMESH_AGENT set to its own name');
+      if (req.headers.origin !== `http://${req.headers.host}`) throw new MeshError('forbidden', 'Cross-origin request refused');
+      const input = checkJson(inputs[path], await readBody(req, 65_536)), proven = owner.has(req.headers['x-agentmesh-session']);
+      if (!proven && !isFree(path, input) && hasPasskey(db)) throw new MeshError('sign_in', 'Sign in with your passkey, so that the board knows it is you');
       return sendJson(res, 200, await write(path, input, proven));
     } catch (error) {
-      if (error instanceof MeshError && req.method === 'POST' && ['forbidden', 'passkey_needed'].includes(error.code)) return refuse(error.status, error.message, error.code);
-      if (error instanceof MeshError) return sendJson(res, error.status, { error: error.message, code: error.code });
-      if (error instanceof z.ZodError) return sendJson(res, 400, { error: error.issues.map(i => `${i.path.join('.') || 'input'}: ${i.message}`).join('; ') });
-      if (error instanceof SyntaxError) return sendJson(res, 400, { error: 'The request is not valid JSON' });
-      if (error.status === 413) return sendJson(res, 413, { error: error.message });
+      if (error instanceof MeshError) { refuse(error.message, error.claims); return sendJson(res, error.status, { error: error.message, code: error.code }); }
       console.error('agentmesh: board request failed:', error);
       if (!res.headersSent) sendJson(res, 500, { error: 'The hub hit an internal error; its log has the details' });
     }
