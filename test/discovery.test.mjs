@@ -3,7 +3,7 @@ import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -432,6 +432,16 @@ test('a program without a command for it gets an entry in its settings, and noth
   await assert.rejects((await find('cursor'))[0].connect(), /has comments or a mistake in it, so it was left as it is/);
   assert.equal(readFileSync(file, 'utf8'), notes);
   log.mock.restore();
+  const dotfiles = join(home, 'dotfiles'), linked = join(home, '.qwen', 'settings.json');
+  mkdirSync(dotfiles); writeFileSync(join(dotfiles, 'settings.json'), '{}');
+  symlinkSync(dotfiles, join(home, '.qwen'), 'junction');
+  await (await find('qwen'))[0].connect();
+  assert.ok(realpathSync(linked).startsWith(realpathSync(dotfiles)) && JSON.parse(readFileSync(join(dotfiles, 'settings.json'), 'utf8')).mcpServers.agentmesh, 'a link stays a link');
+  if (process.platform !== 'win32') { // Links to files need special rights on Windows.
+    rmSync(join(home, '.qwen')); mkdirSync(join(home, '.qwen')); writeFileSync(join(dotfiles, 'settings.json'), '{}'); symlinkSync(join(dotfiles, 'settings.json'), linked);
+    await (await find('qwen'))[0].connect();
+    assert.ok(lstatSync(linked).isSymbolicLink() && JSON.parse(readFileSync(join(dotfiles, 'settings.json'), 'utf8')).mcpServers.agentmesh);
+  }
   mkdirSync(join(home, '.copilot'));
   await (await find('copilot'))[0].connect();
   assert.deepEqual(JSON.parse(readFileSync(join(home, '.copilot', 'mcp-config.json'), 'utf8')).mcpServers.agentmesh.tools, ['*'], 'a new file with what this program needs');

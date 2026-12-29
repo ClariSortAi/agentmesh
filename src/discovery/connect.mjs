@@ -1,6 +1,6 @@
 // Connects the agent programs that are installed here: with their own command where they have one, and otherwise in their settings file. harnesses.yaml says how.
 import { execFile } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
@@ -29,8 +29,9 @@ async function byCommand({ command, check, add }, { label, path, cwd, env, serve
 
 /** A program with a JSON file for its MCP servers. Its folder shows that it is installed. The first change keeps a copy of the file. */
 function byFile({ file: where, extra }, { env, server: [command, ...args], home }) {
-  const file = where.replace(/^~/, () => home), folder = join(home, where.split('/')[1]);
+  const named = where.replace(/^~/, () => home), folder = join(home, where.split('/')[1]);
   if (!existsSync(folder)) return null;
+  const file = existsSync(named) ? realpathSync(named) : named; // It may be a link into a folder with the owner's dotfiles, and has to stay one.
   const text = existsSync(file) ? readFileSync(file, 'utf8') : null, entry = { ...extra, command, args, env };
   let settings = null;
   try { settings = text?.trim() ? JSON.parse(text.replace(/^\uFEFF/, '')) : {}; } catch (error) { console.error(`agentmesh: ${where} is not plain JSON (${error.name})`); }
@@ -40,7 +41,7 @@ function byFile({ file: where, extra }, { env, server: [command, ...args], home 
     if (text !== null && !existsSync(`${file}.before-agentmesh`)) copyFileSync(file, `${file}.before-agentmesh`);
     mkdirSync(dirname(file), { recursive: true });
     const draft = `${file}.${process.pid}.tmp`;
-    writeFileSync(draft, `${JSON.stringify({ ...settings, mcpServers: { ...settings.mcpServers, agentmesh: entry } }, null, 2)}\n`, { mode: text === null ? 0o600 : statSync(file).mode });
+    writeFileSync(draft, `${JSON.stringify({ ...settings, mcpServers: { ...settings.mcpServers, agentmesh: entry } }, null, 2)}\n`, { mode: text === null ? 0o600 : statSync(file).mode & 0o777 });
     renameSync(draft, file);
   } };
 }
