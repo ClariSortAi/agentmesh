@@ -65,3 +65,45 @@ jobs:
       - name: Hub output
         if: always()
         run: cat hub.log
+
+  install:
+    name: One-line install (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: Pack what a release would have
+        run: |
+          mkdir -p "$HOME/clean"
+          mv "$(npm pack --silent)" "$HOME/clean/agentmesh.tgz"
+      - name: Install and run it from an empty folder, next to a program that has the name of an agent
+        run: |
+          case "$RUNNER_OS" in Windows) program="$HOME/clean/opencode.exe" ;; *) program="$HOME/clean/opencode" ;; esac
+          cp "$(command -v node)" "$program"
+          "$program" -e "setTimeout(() => {}, 300000)" &
+          cd "$HOME/clean"
+          npx --yes ./agentmesh.tgz up --yes --no-open > up.log 2>&1 &
+          curl --fail --silent --show-error --retry 60 --retry-delay 1 --retry-all-errors --output board.html http://localhost:8787/
+          grep -q AgentMesh board.html
+          agentmesh --version
+          agentmesh discover --json | tee found.json
+          grep -q '"name": "opencode"' found.json
+          agentmesh connect claude-code > steps.txt
+          grep -q 'AGENTMESH_AGENT=auto' steps.txt
+          if grep -q _npx steps.txt; then exit 1; fi
+          agentmesh doctor
+      - name: Output
+        if: always()
+        run: cat "$HOME/clean/up.log"

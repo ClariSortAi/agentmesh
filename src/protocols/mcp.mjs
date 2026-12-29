@@ -1,4 +1,5 @@
 // The MCP view of the mesh: the same tools over stdio and over HTTP.
+import { readFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
@@ -10,7 +11,7 @@ import { reconcile } from '../core/reconciler.mjs';
 import { assertAgent } from '../core/scopes.mjs';
 import { cancel, delegate, getTask, listTasks, respond, waitForTask } from '../core/tasks.mjs';
 
-export const VERSION = '0.1.0';
+export const { version: VERSION } = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
 export const MAX_WAIT_SECONDS = 15; // Remote MCP hosts often give up at 30s, so no call may come close to that.
 
 const name = z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/, 'Names are 1-32 lowercase letters, digits or hyphens');

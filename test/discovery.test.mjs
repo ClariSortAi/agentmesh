@@ -230,6 +230,14 @@ test('a session is shown once, under its own agent, and only to those who may se
 });
 
 const config = (more = {}) => parseConfig(JSON.stringify(more));
+test('sessions of one program see what the others do, in the rooms they may read', t => {
+  const { db } = mesh(t), row = (id, community) => ({ id, project: 'shop', state: 'open', at: new Date().toISOString(), community, private_step: { text: 'Plan', at: new Date().toISOString() } });
+  defineCommunity(db, { name: 'work-private', restricted: true, members: ['claude-code'] });
+  syncRoster(db, [agent(1), agent(2, { spot: 'g', harness: 'gemini', base: ['gemini'] })], { all: true });
+  saveSessions(db, { source: 'sensor', agent: 'claude-code' }, [row('aaa', 'activity'), row('bbb', 'work-private')], Date.now() + HOUR);
+  assert.deepEqual(['claude-shop', 'gemini'].map(me => listSessions(db, me, {}).map(s => [s.id, s.step])), [[['aaa', 'Plan']], [['aaa', undefined]]]);
+});
+
 test('a look that fails changes nothing, and the next one goes ahead', async t => {
   const { db } = mesh(t), good = async () => ({ agents: [agent(1)], processes: [] });
   let look = good;

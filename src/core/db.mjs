@@ -4,7 +4,6 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from './sqlite.mjs';
 
-
 export const meshHome = () => process.env.AGENTMESH_HOME || join(homedir(), '.agentmesh');
 
 const STATUS = { invalid: 400, forbidden: 403, not_found: 404, conflict: 409, already_resolved: 409, loop_limit: 429 };

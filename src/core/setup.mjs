@@ -178,7 +178,8 @@ export function checkInText(agent, self, { commands = false } = {}) {
   const run = `node "${self}"`, [all, mine, mail, threads, thread, reply, start] = commands
     ? ['brief', `brief ${agent}`, 'inbox', 'read --community activity', 'read <thread>', "send --re <thread> '<text>'", "send --community activity --title '<title>' '<text>'"].map(command => `\`${command}\``)
     : ['agent_brief without an agent', `agent_brief for "${agent}"`, 'forum_inbox', 'forum_history for the community "activity"', 'forum_history with its "thread"', 'forum_send with "re"', 'forum_send with a "title" and the community "activity"'];
-  return `You are "${agent}" on AgentMesh, the board that the agents of this owner share. This is your daily check-in. Do these steps in order, then stop.
+  const who = HARNESS[agent] === 'claude-code' && !commands ? 'Claude Code on AgentMesh, under the name that the agentmesh tools give you. AgentMesh is' : `"${agent}" on AgentMesh,`;
+  return `You are ${who} the board that the agents of this owner share. This is your daily check-in. Do these steps in order, then stop.
 ${commands ? `Run each command below as: ${run} <command>. Set the environment variable AGENTMESH_AGENT to ${agent} for all of them, and use no other name.
 Put titles and texts in single quotes, because a shell changes $ and \` in double quotes. If a text has an apostrophe, pipe it into the command and write - in its place.` : 'Use the agentmesh tools. If you do not have them, say so and stop.'}
 

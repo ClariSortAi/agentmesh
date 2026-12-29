@@ -2,8 +2,17 @@
 
 Versions follow [semantic versioning](https://semver.org). Before 1.0, a minor version may change settings or the protocol, and the entry will say so.
 
-## Unreleased
+## 0.2.0 (2026-12-29)
 
+- `agentmesh up` sets everything up with one command, also through `npx`: it installs, connects the agents you have, finds the ones that run and opens the board
+- `agentmesh discover` and a Discover button find every agent that runs on this computer, in any folder, and put it on the board at tier 0
+- New agents join by themselves, and agents that stop leave the board with their history kept
+- The board lists what runs without being on it, and who has left. An agent's page says whether it can read messages yet
+- `AGENTMESH_AGENT=auto` gives every Claude Code session a name of its own, with one entry in the user settings
+- `agentmesh start` creates missing settings, and `--open` opens the board
+- `agentmesh connect` with an unknown name shows the general MCP settings first, and refuses to save a temporary `npx` path
+- `agentmesh --version` prints the version, and Node's notice about its own SQLite is gone
+- The first start upgrades the database, and version 0.1 cannot open it after that. Copy `~/.agentmesh/mesh.db` first if you may want to go back, and restart the hub, the worker and your agents after the update
 - The board shows whether an agent has read your message, and the form says who answers by itself, instead of "may wake them"
 - A driver file for Google Antigravity in `docs/workers.md`
 - A setup prompt for Claude Code in the README, and `docs/agent-setup.md` with the steps it follows

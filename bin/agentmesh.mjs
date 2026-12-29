@@ -23,7 +23,7 @@ import { loadDrivers, startWorker } from '../src/drivers/worker.mjs';
 import { startFolderDrop } from '../src/edges/folder-drop.mjs';
 import { serveBoard } from '../src/edges/web-board.mjs';
 import { serveHub } from '../src/protocols/http.mjs';
-import { meshServer } from '../src/protocols/mcp.mjs';
+import { VERSION, meshServer } from '../src/protocols/mcp.mjs';
 import { checkHubUrl, connectRemote } from '../src/protocols/remote.mjs';
 import { assignSensors, startPushing } from '../src/sensors/push.mjs';
 import { runCheck } from '../src/sensors/builtins.mjs';
@@ -456,6 +456,6 @@ const [command, ...args] = process.argv.slice(2);
 try {
   if (process.env.AGENTMESH_AGENT === 'auto' && ['mcp', 'send', 'brief', 'inbox', 'read', 'ack'].includes(command)) process.env.AGENTMESH_AGENT = await ownName();
   if (Object.hasOwn(commands, command ?? '')) await commands[command](args);
-  else if (['version', '--version', '-v'].includes(command)) print(JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version);
+  else if (['version', '--version', '-v'].includes(command)) print(VERSION);
   else { print(USAGE); if (command && !['help', '--help', '-h'].includes(command)) process.exitCode = 1; }
 } catch (error) { console.error(`agentmesh: ${error.message}`); process.exitCode = 1; }

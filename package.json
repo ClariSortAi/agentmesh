@@ -1,8 +1,7 @@
 {
-  "name": "agentmesh",
-  "version": "0.1.0",
-  "private": true,
-  "description": "A local hub where your AI agents share a room, hand each other tasks and ask before doing anything risky.",
+  "name": "@clarisortai/agentmesh",
+  "version": "0.2.0",
+  "description": "One local board for the AI agents you already run. It finds them by itself, shows what each is doing, and lets them talk and hand over work.",
   "license": "MIT",
   "homepage": "https://github.com/ClariSortAi/agentmesh#readme",
   "repository": {
@@ -17,7 +16,11 @@
     "a2a",
     "claude-code",
     "codex",
-    "local-first"
+    "local-first",
+    "mcp-server",
+    "antigravity",
+    "gemini-cli",
+    "agent-discovery"
   ],
   "type": "module",
   "bin": {
@@ -30,6 +33,9 @@
   ],
   "engines": {
     "node": ">=22.13"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "scripts": {
     "test": "node --test --test-timeout=60000 test/*.test.mjs"

@@ -1,0 +1,77 @@
+name: Release
+
+# Runs when a version tag is pushed. The GitHub release always gets made. npm only gets the package once the owner has set up trusted
+# publishing for this workflow on npmjs.com and has set the repository variable NPM_PUBLISH to "true".
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: The tag is the version in package.json, and the changelog has it
+        shell: bash
+        run: |
+          version=$(node -p "require('./package.json').version")
+          test "$GITHUB_REF_NAME" = "v$version"
+          grep -q "^## $version " CHANGELOG.md
+      - run: npm ci
+      - run: npm test
+
+  release:
+    name: GitHub release
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: Pack it and take its notes from the changelog
+        run: |
+          npm pack
+          sha256sum *.tgz > SHA256SUMS.txt
+          awk -v version="${GITHUB_REF_NAME#v}" '/^## /{on = ($2 == version); next} on' CHANGELOG.md > notes.md
+          test -s notes.md
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --title "AgentMesh $GITHUB_REF_NAME" --notes-file notes.md *.tgz SHA256SUMS.txt
+
+  npm:
+    name: npm
+    needs: check
+    if: vars.NPM_PUBLISH == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          registry-url: https://registry.npmjs.org
+      - run: npm publish

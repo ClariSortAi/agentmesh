@@ -18,7 +18,7 @@ Instructions for Claude Code, or another coding agent with a terminal, whose use
 1. Run `node --version` and `git --version`. AgentMesh needs Node 22.13 or newer. If Node is missing or older, stop and tell the user to install it from https://nodejs.org. Do not replace their Node yourself.
 2. Look for an AgentMesh that is already set up: `claude mcp list` shows its path, or the command `agentmesh` exists. If there is one, use that clone wherever this page says "the clone", and update it with `git pull --ff-only` if it has no local changes. Otherwise clone `https://github.com/ClariSortAi/agentmesh.git` to `~/agentmesh`.
 3. In the clone, run `npm install` and then `npm link`. If `npm link` is not allowed to write, do not use `sudo`. Use `node "<clone>/bin/agentmesh.mjs"` wherever this page says `agentmesh`.
-4. Run `agentmesh init`. It creates `~/.agentmesh` and keeps what is already in it. It also says to start the hub next. Wait with that until step 5.
+4. Run `agentmesh init`. It creates `~/.agentmesh` and keeps what is already in it. It also says to run `agentmesh up` next. Do not, because steps 2 to 5 do the same with more care.
 5. See what listens on ports 8787 (the board) and 9100 (the hub), and look at the command line of that process.
    - Nothing: go on.
    - `agentmesh.mjs start` from this clone: it is the user's own hub. Note its process id for step 5.
@@ -35,14 +35,14 @@ Instructions for Claude Code, or another coding agent with a terminal, whose use
 | `claude-desktop` | the folder `%APPDATA%\Claude` (Windows) or `~/Library/Application Support/Claude` (macOS) |
 | `grok-bot` | the folder `~/.grokbot` |
 
-A folder that is empty, or a command that does not start, does not count. Look for other agents and editors that can use MCP servers as well, and give each a short lowercase name, such as `cursor`.
+A folder that is empty, or a command that does not start, does not count. Then run `agentmesh discover --dry-run`. It lists the agents that are running now, also ones that are not in the table. Look for other agents and editors that can use MCP servers as well, and give each a short lowercase name, such as `cursor`.
 
 ## 3. Connect each agent
 
 For each agent you found:
 
 1. Run `agentmesh connect <name> --write`. It prints the command or the setting that connects this agent. For the agents it can watch, it also saves a sensor in `~/.agentmesh/sensors/`. If it says that the file already exists, or that no sensor can watch this agent, go on.
-2. Run that command, or add that setting. For `claude-code`, run only the `claude mcp add` line. Skip the research preview below it, because it needs a flag that lowers a safety check. `hermes mcp add` asks whether to enable the AgentMesh tools and saves nothing without an answer. The user's prompt covers that question, so if `hermes mcp list` does not show `agentmesh` yet, put `echo y | ` in front of the command (`'y' | ` in PowerShell).
+2. Run that command, or add that setting. For `claude-code`, run only the first `claude mcp add` line, the one with `AGENTMESH_AGENT=auto`. It gives each session a name of its own. Skip the research preview at the end, because it needs a flag that lowers a safety check. `hermes mcp add` asks whether to enable the AgentMesh tools and saves nothing without an answer. The user's prompt covers that question, so if `hermes mcp list` does not show `agentmesh` yet, put `echo y | ` in front of the command (`'y' | ` in PowerShell).
 3. Check it:
 
 | Name | Check |
