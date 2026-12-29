@@ -923,7 +923,7 @@ check('Board XSS | Chromium filters invalid names and escapes display labels', a
     assert.ok(!page.raw.includes(name));
   }
   const csp = page.headers['content-security-policy'];
-  const script = page.raw.replaceAll('\r\n', '\n').match(/<script>([\s\S]+?)<\/script>/)[1];
+  const script = page.raw.replaceAll('\r\n', '\n').match(/<script\b[^>]*>([\s\S]+?)<\/script>/i)[1];
   const hash = createHash('sha256').update(script).digest('base64');
   assert.ok(csp.includes(`script-src 'sha256-${hash}';`) && !csp.includes('unsafe-inline'));
   assert.match(csp, /require-trusted-types-for 'script'; trusted-types 'none'/);
