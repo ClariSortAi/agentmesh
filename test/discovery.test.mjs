@@ -55,6 +55,12 @@ test('ps output becomes a list of processes, also when a path has spaces', () =>
   assert.deepEqual(findAgents(list).map(a => a.harness), ['grok-bot']);
 });
 
+test('a program that runs in Node is found on Linux, where Node 24 and later hide its name', () => {
+  const at = 'Mon Dec 28 09:05:07 2026', list = parsePs(`  10     1 ${at} node /usr/lib/node_modules/@google/gemini-cli/dist/index.js\n  11     1 ${at} /opt/node/bin/node /x/shop-agent.js serve\n  12     1 ${at} /home/me/bin/opencode\n`, '   10 MainThread\n   11 node-MainThread\n   12 MainThread\n');
+  assert.deepEqual(list.map(p => p.name), ['node', 'node', 'opencode']);
+  assert.deepEqual(findAgents(list).map(a => [a.harness, a.sure]), [['gemini', true], ['opencode', true], ['shop-agent', false]]);
+});
+
 test('the list of this computer has this process and the one that started it', async () => {
   const list = await listProcesses(), me = list.find(p => p.pid === process.pid);
   assert.equal(me.ppid, process.ppid);

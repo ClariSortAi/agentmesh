@@ -87,7 +87,7 @@ Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, Name, Execut
 export function parsePs(rows, paths) {
   const pathOf = new Map(paths.split('\n').map(line => /^\s*(\d+)\s+(.+?)\s*$/.exec(line)).filter(Boolean).map(([, pid, path]) => [Number(pid), path]));
   return rows.split('\n').map(line => /^\s*(\d+)\s+(\d+)\s+(\w{3}\s+\w{3}\s+\d+\s+[\d:]+\s+\d{4})\s?(.*)$/.exec(line)).filter(Boolean).map(([, pid, ppid, at, command]) => {
-    const path = pathOf.get(Number(pid)) ?? '';
+    const told = pathOf.get(Number(pid)) ?? '', path = /^(?:node-)?MainThread$/.test(told) ? command.split(' ', 1)[0] : told; // Since version 24, Node on Linux has the name of its main thread there.
     return { pid: Number(pid), ppid: Number(ppid), name: path.split('/').at(-1), path, command, started: Date.parse(at) || 0 };
   });
 }
