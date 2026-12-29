@@ -268,7 +268,9 @@ pre{max-block-size:26rem;overflow:auto;padding:.9rem 1.1rem;border-radius:.8rem;
 .agent-say{margin-block:1.6rem 1.4rem;font-size:1.1875rem;line-height:1.6}
 .agent-say>*+*{margin-block-start:.8rem}
 .agent-program{margin-block:0 1.4rem;font-size:.9375rem;line-height:1.55;color:var(--soft)}
-.agent-program code{color:var(--ink)}
+.agent-program code,#passkey-view code{color:var(--ink)}
+#passkey-view p{max-inline-size:60ch;margin-block:.6rem}
+#passkey-code{max-inline-size:14rem;font-family:var(--mono);letter-spacing:.06em}
 .agent-say>.source{margin-block-start:.1rem;font-size:.8125rem}
 h3.part{margin-block:2.75rem .4rem;font-size:1.0625rem;font-weight:650}
 .log li{display:grid;grid-template-columns:6rem minmax(0,1fr);gap:1rem;padding-block:.75rem;border-block-start:1px solid var(--line)}
@@ -361,6 +363,7 @@ body:not([data-view=home]) .sheet{border-radius:0;margin:0;min-block-size:100dvh
       <section id="sessions" aria-labelledby="sess-h" hidden><div class="list-head"><h2 id="sess-h">Open sessions</h2><button type="button" class="link" id="sess-all" aria-controls="sess-list" hidden></button></div><ul class="sess" id="sess-list"></ul></section>
       <section id="found" aria-labelledby="found-h" hidden><div class="list-head"><h2 id="found-h" tabindex="-1">Running, not on the board</h2></div><ul class="missed" id="found-list"></ul></section>
       <details id="gone" hidden><summary id="gone-h"></summary><ul class="missed" id="gone-list"></ul></details>
+      <p class="quiet" id="passkey-hint" hidden>Nothing can be approved yet. <a href="#/passkey">Add your passkey</a></p>
       <div class="list-head"><h2 id="list-h" tabindex="-1">Conversations</h2><button type="button" class="link" id="mark-read" hidden>Mark all read</button></div>
       <nav aria-label="Rooms"><ul class="rooms" id="rooms"></ul></nav>
       <p class="quiet" id="list-status">Loading conversations</p>
@@ -399,6 +402,21 @@ body:not([data-view=home]) .sheet{border-radius:0;margin:0;min-block-size:100dvh
         <div id="c-room-field"><label for="c-room">Room</label><select id="c-room"></select></div>
         <p class="error" id="c-error" role="alert" hidden></p>
         <div class="form-row"><button type="submit" class="btn main" id="c-submit" aria-keyshortcuts="Control+Enter" title="Ctrl+Enter">Post</button><button type="button" class="link" id="c-discard" hidden>Discard draft</button></div>
+      </form>
+    </section>
+    <section class="view" id="passkey-view" hidden>
+      <a class="back" href="#/">Back</a>
+      <h2 id="passkey-h" tabindex="-1">Your passkey</h2>
+      <p id="passkey-why"></p>
+      <ul class="missed" id="passkey-list" aria-labelledby="passkey-h" hidden></ul>
+      <p id="passkey-where" hidden></p>
+      <form id="passkey-form" novalidate>
+        <p id="passkey-how"></p>
+        <p><code>agentmesh passkey</code></p>
+        <label for="passkey-code">Code from the terminal</label>
+        <input type="text" id="passkey-code" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="20" enterkeyhint="go">
+        <p class="error" id="passkey-error" role="alert" hidden></p>
+        <div class="form-row"><button type="submit" class="btn main" id="passkey-add">Add a passkey</button></div>
       </form>
     </section>
   </div>
@@ -468,7 +486,7 @@ function save(key, value) {
 
 const storedSeen = load('board.seen', null), storedView = load('board.view', {});
 const S = {
-  route: null, room: null, token: 0, timer: 0, busy: false, again: false, online: true, failures: 0, ready: false,
+  owner: null, route: null, room: null, token: 0, timer: 0, busy: false, again: false, online: true, failures: 0, ready: false,
   at: null, // The moment being replayed; null means now.
   seen: storedSeen || {}, firstVisit: !storedSeen, drafts: load('board.drafts', {}), mine: new Set(), baseTitle: 'AgentMesh', missed: 0, homeScroll: 0, focusAfter: null,
   hours: RANGES.some(([n]) => n === storedView.hours) ? storedView.hours : 24, communities: [], agents: [], attention: [], timeline: null, spots: [], away: [], found: [], gone: [],
@@ -592,9 +610,51 @@ function renderBody(text) {
   return wrap;
 }
 
-async function api(path, body) {
+// The owner's passkey. The sign-in is kept for this tab only, and never in a cookie: those also go to every other program that serves a page on localhost.
+const SESSION = 'agentmesh-session';
+const session = () => { try { return sessionStorage.getItem(SESSION); } catch (error) { console.warn('board: could not read the sign-in', error); return null; } };
+const keepSession = value => { try { sessionStorage.setItem(SESSION, value); } catch (error) { console.warn('board: could not keep the sign-in', error); } };
+const toBytes = text => Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+const toText = buffer => btoa(String.fromCharCode(...new Uint8Array(buffer))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const keyList = list => list.map(k => ({ ...k, id: toBytes(k.id) }));
+const canPasskey = () => Boolean(window.isSecureContext && window.PublicKeyCredential && navigator.credentials);
+function passkeyError(error) {
+  console.warn('board: the passkey did not work', error);
+  return Object.assign(new Error({ NotAllowedError: 'Nothing was sent, because the passkey was not confirmed.', InvalidStateError: 'This passkey has already been added.', SecurityError: 'Passkeys do not work at this address.' }[error.name] ?? `The passkey did not work: ${error.message}`), { passkey: true });
+}
+/** Asks for a passkey the owner has already added. */
+async function askPasskey(options) {
+  if (!canPasskey()) throw new Error(`This page cannot use passkeys. Open ${S.owner?.address ?? 'the board on localhost'} in a browser that can.`);
+  let answer;
+  try { answer = await navigator.credentials.get({ publicKey: { ...options, challenge: toBytes(options.challenge), allowCredentials: keyList(options.allowCredentials) } }); } catch (error) { throw passkeyError(error); }
+  const { authenticatorData, clientDataJSON, signature } = answer.response;
+  return { id: answer.id, authenticatorData: toText(authenticatorData), clientDataJSON: toText(clientDataJSON), signature: toText(signature) };
+}
+let signing = null;
+/** One sign-in at a time, however many changes wait for it. */
+function signIn() {
+  signing ??= (async () => {
+    const { prove } = await api('/api/owner/options', { for: 'sign-in' });
+    keepSession((await api('/api/owner/sign-in', { proof: await askPasskey(prove) })).session);
+  })().finally(() => { signing = null; });
+  return signing;
+}
+async function newPasskey(code) {
+  const { create, prove } = await api('/api/owner/options', { for: 'add' });
+  const proof = prove && await askPasskey(prove);
+  let made;
+  try { made = await navigator.credentials.create({ publicKey: { ...create, challenge: toBytes(create.challenge), user: { ...create.user, id: toBytes(create.user.id) }, excludeCredentials: keyList(create.excludeCredentials) } }); } catch (error) { throw passkeyError(error); }
+  const r = made.response, credential = { id: made.id, authenticatorData: toText(r.getAuthenticatorData()), clientDataJSON: toText(r.clientDataJSON), publicKey: toText(r.getPublicKey()), publicKeyAlgorithm: r.getPublicKeyAlgorithm(), transports: r.getTransports?.() ?? [] };
+  const system = /Windows|Mac|iPhone|iPad|Android|Linux/.exec(navigator.userAgent)?.[0], label = `${made.authenticatorAttachment === 'platform' ? 'This device' : 'Phone or security key'}${system ? ` (${system})` : ''}`;
+  try { keepSession((await api('/api/owner/passkeys', { code, label, credential, ...(proof && { proof }) })).session); } catch (error) {
+    if (PublicKeyCredential.signalUnknownCredential) PublicKeyCredential.signalUnknownCredential({ rpId: create.rp.id, credentialId: made.id }).catch(e => console.warn('board: the unused passkey stays in your password manager', e)); // The hub does not know it, so it should not stay behind.
+    throw error;
+  }
+}
+
+async function api(path, body, retry = true) {
   // GETs time out so one hung request can't stall polling; POSTs don't, since aborting a saved post would invite a duplicate.
-  const init = body === undefined ? { cache: 'no-store', signal: AbortSignal.timeout(15000) } : { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+  const init = body === undefined ? { cache: 'no-store', signal: AbortSignal.timeout(15000) } : { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json', ...(session() && { 'X-AgentMesh-Session': session() }) }, body: JSON.stringify(body) };
   const offline = () => Object.assign(new Error("Can't reach the hub."), { offline: true });
   let res;
   try { res = await fetch(path, init); } catch (error) {
@@ -606,7 +666,8 @@ async function api(path, body) {
     console.warn('board: %s answered %d without JSON', path, res.status, error);
     if (error.name === 'TimeoutError' || error.name === 'AbortError') throw offline();
   }
-  if (!res.ok) throw Object.assign(new Error((data && typeof data.error === 'string' && data.error) || `The hub answered ${res.status}.`), { status: res.status });
+  if (res.status === 401 && data?.code === 'sign_in' && retry) { await signIn(); return api(path, body, false); } // The hub refused before it did anything, so sending it again is safe.
+  if (!res.ok) throw Object.assign(new Error((data && typeof data.error === 'string' && data.error) || `The hub answered ${res.status}.`), { status: res.status, code: data?.code });
   if (!data || typeof data !== 'object') throw Object.assign(new Error('The hub sent an unreadable answer.'), { status: res.status });
   return data;
 }
@@ -622,10 +683,11 @@ async function refresh() {
   S.busy = true;
   const token = S.token, route = S.route, room = S.room, hours = S.hours, thread = route.view === 'thread';
   const results = await Promise.allSettled([api('/api/communities'), api('/api/agents'), api('/api/attention'), api(`/api/timeline?hours=${hours}`),
-    api(room ? `/api/threads?community=${encodeURIComponent(room)}` : '/api/threads'), thread ? api(`/api/threads/${route.id}`) : null, api('/api/discover')]);
-  const [c, a, n, t, l, d, f] = results;
+    api(room ? `/api/threads?community=${encodeURIComponent(room)}` : '/api/threads'), thread ? api(`/api/threads/${route.id}`) : null, api('/api/discover'), api('/api/owner')]);
+  const [c, a, n, t, l, d, f, o] = results;
   try {
     if (c.status === 'fulfilled') applyRooms(c.value.communities);
+    if (o.status === 'fulfilled' && Array.isArray(o.value.passkeys)) { S.owner = o.value; drawPasskey(); } // Before the tasks, because an approval depends on it.
     if (n.status === 'fulfilled') { S.attention = (Array.isArray(n.value.tasks) ? n.value.tasks : []).filter(x => x && x.waiting_for); const entries = list => (Array.isArray(list) ? list : []).filter(x => x && typeof x.id === 'string' && typeof x.text === 'string'); S.spots = entries(n.value.missed); S.away = entries(n.value.away); }
     if (t.status === 'fulfilled' && hours === S.hours) S.timeline = cleanTimeline(t.value);
     if (a.status === 'fulfilled') S.agents = (Array.isArray(a.value.agents) ? a.value.agents : []).filter(x => x && typeof x.name === 'string' && SLUG.test(x.name) && x.name !== HUMAN && x.name !== HUB).sort((x, y) => x.name < y.name ? -1 : 1);
@@ -790,6 +852,35 @@ async function discover() {
   looking = false; button.removeAttribute('aria-disabled'); setText(button, 'Discover agents');
   refresh();
 }
+const passkeyForm = { code: $('passkey-code'), error: $('passkey-error'), add: $('passkey-add') };
+/** The page that adds a passkey. Without one, nobody can approve anything. */
+function drawPasskey() {
+  const { passkeys: mine, address } = S.owner, here = location.origin === new URL(address).origin, key = JSON.stringify([mine, here]), box = $('passkey-list');
+  for (const card of [...asks.values(), ...tickets.values()]) if (card.withKey !== undefined && card.withKey !== Boolean(mine.length)) card.revision = null; // Its button changes.
+  $('passkey-hint').hidden = Boolean(mine.length);
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  setText($('passkey-why'), mine.length ? 'Each approval asks for one of these. Other changes on this board ask once in 12 hours.' : 'Any program on this computer can open this board, so a click alone does not prove that it was you. A passkey does: your face, finger or PIN approves one task at a time. Until you add one, nothing can be approved.');
+  box.hidden = !mine.length;
+  box.replaceChildren(...mine.map(k => h('li', null, h('b', null, k.label), h('p', null, 'Added', timeEl(k.added, ' '), k.used ? timeEl(k.used, ', last used ') : ''))));
+  setText($('passkey-how'), `${mine.length ? 'To add another one' : 'To get a code'}, run this in a terminal of your own. It does not work in a terminal that an agent opened.`);
+  $('passkey-form').hidden = !here || !canPasskey(); $('passkey-where').hidden = here && canPasskey();
+  $('passkey-where').replaceChildren(...(here ? ['This browser cannot use passkeys. Open this page in another one.'] : ['Passkeys do not work at this address. Open ', h('a', { href: `${address}/#/passkey` }, address), ' instead.']));
+}
+$('passkey-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const { code, error, add } = passkeyForm;
+  if (add.getAttribute('aria-disabled')) return;
+  error.hidden = true; code.removeAttribute('aria-invalid');
+  if (code.value.replace(/[^a-z0-9]/gi, '').length !== 8) return showError(error, 'Type the 8 characters that the terminal shows.', code);
+  add.setAttribute('aria-disabled', 'true');
+  try {
+    await newPasskey(code.value.trim());
+    code.value = ''; notice('Your passkey is added. You can approve work now.');
+    await refresh(); location.hash = '#/';
+  } catch (problem) { showError(error, problem.message, problem.passkey ? add : code); }
+  add.removeAttribute('aria-disabled');
+});
 const said = a => (typeof a.workingOn === 'string' && a.workingOn.trim()) || (typeof a.summary === 'string' ? a.summary.trim() : '');
 
 function cleanTimeline(d) {
@@ -1250,6 +1341,7 @@ async function taskAction(card, path, payload, message) {
   card.busy = true; card.err.hidden = true;
   for (const b of card.el.querySelectorAll('button')) b.setAttribute('aria-disabled', 'true');
   try {
+    if (payload.decision === 'approve') payload = { ...payload, proof: await askPasskey((await api('/api/owner/options', { for: 'approve', id: payload.id, revision: payload.revision, ...(payload.reply && { reply: payload.reply }) })).prove) };
     await api(path, payload);
     setDraft(card.key, '');
     announce(message);
@@ -1278,7 +1370,7 @@ function taskControls(card, t) {
   };
   ta.addEventListener('keydown', event => { if (!approval && event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); send(null, 'Answer sent.'); } });
   return h('div', null, h('label', { for: id }, approval ? 'Anything it should know? (optional)' : 'Your answer'), ta, card.err, h('div', { class: 'form-row' }, ...(approval
-    ? [button('Approve', 'main', () => send('approve', 'Approved.')), button('Decline', 'stop', () => send('decline', 'Declined.'))]
+    ? [S.owner?.passkeys.length ? button('Approve with passkey', 'main', () => send('approve', 'Approved.')) : h('a', { class: 'btn main', href: '#/passkey' }, 'Add a passkey to approve'), button('Decline', 'stop', () => send('decline', 'Declined.'))]
     : [button('Send answer', 'main', () => send(null, 'Answer sent.')), button('Cancel task', 'stop', stop)]), card.home ? h('a', { class: 'link', href: `#/t/${Number(t.thread_id)}` }, 'Read the conversation') : ''));
 }
 function buildTicket(card, t) {
@@ -1296,7 +1388,7 @@ function buildTicket(card, t) {
     ...artifacts.map(a => h('details', null, h('summary', null, a.name || 'Result'), h('pre', { tabindex: '0' }, typeof a.text === 'string' ? a.text : JSON.stringify(a, null, 2)))),
     w ? null : card.err, open ? taskControls(card, t) : null);
   if (card.el) card.el.replaceWith(el);
-  card.el = el; card.revision = t.revision;
+  card.el = el; card.revision = t.revision; card.withKey = w?.kind === 'approval' ? Boolean(S.owner?.passkeys.length) : undefined;
   if (card.refocus) { card.refocus = false; requestAnimationFrame(() => el.focus({ preventScroll: true })); }
 }
 function applyTasks(list) {
@@ -1554,6 +1646,7 @@ function parseRoute() {
   m = /^\/a\/([a-z0-9][a-z0-9-]{0,31})\/?$/.exec(hash);
   if (m) return { view: 'agent', name: m[1] };
   if (/^\/new\/?$/.test(hash)) return { view: 'new' };
+  if (/^\/passkey\/?$/.test(hash)) return { view: 'passkey' };
   m = /^\/c\/([a-z0-9][a-z0-9-]{0,31})\/?$/.exec(hash);
   return { view: 'home', room: m ? m[1] : null };
 }
@@ -1575,7 +1668,7 @@ function onRoute() {
   S.route = r; S.token++;
   if (r.view === 'thread' && r.post) S.focusAfter = r.post;
   document.body.dataset.view = r.view;
-  for (const view of ['home', 'agent', 'thread', 'new']) $(`${view}-view`).hidden = r.view !== view;
+  for (const view of ['home', 'agent', 'thread', 'new', 'passkey']) $(`${view}-view`).hidden = r.view !== view;
   if (S.at != null && !R.timer) S.at = null; // Opening a page during a pause returns to now; a running replay plays on.
   if (r.view === 'home') setRoom(r.room); else if (S.list.room === undefined) setRoom(null);
   for (const a of document.querySelectorAll('.back')) a.setAttribute('href', S.room ? `#/c/${S.room}` : '#/');
@@ -1587,11 +1680,11 @@ function onRoute() {
     } else S.token++;
     S.thread.focusOnLoad = !!prev;
   } else if (S.thread.id != null) resetThread();
-  if (r.view !== 'thread') setBaseTitle(r.view === 'agent' ? `${r.name} · AgentMesh` : r.view === 'new' ? 'New post · AgentMesh' : r.room ? `${r.room} · AgentMesh` : 'AgentMesh');
+  if (r.view !== 'thread') setBaseTitle(r.view === 'agent' ? `${r.name} · AgentMesh` : r.view === 'new' ? 'New post · AgentMesh' : r.view === 'passkey' ? 'Your passkey · AgentMesh' : r.room ? `${r.room} · AgentMesh` : 'AgentMesh');
   agentKey = ''; drawAgent(); drawStage();
   if (prev) {
     pane().scrollTo(0, r.view === 'home' && prev.view !== 'home' ? S.homeScroll : r.view === 'home' ? pane().scrollTop : 0);
-    const row = r.view === 'home' && prev.view === 'thread' && S.list.items.get(prev.id), heading = { home: 'list-h', agent: 'agent-h', new: 'new-h' }[r.view];
+    const row = r.view === 'home' && prev.view === 'thread' && S.list.items.get(prev.id), heading = { home: 'list-h', agent: 'agent-h', new: 'new-h', passkey: 'passkey-h' }[r.view];
     if (row) row.a.focus({ preventScroll: true }); else if (r.view === 'new') C.title.focus({ preventScroll: true }); else if (heading && !(prev.view === 'home' && r.view === 'home')) $(heading).focus({ preventScroll: true });
   }
   refresh();
