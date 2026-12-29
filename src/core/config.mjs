@@ -65,7 +65,7 @@ export const TEMPLATE = `# AgentMesh settings. Restart the hub after changing th
 # The hub finds the agents that run on this computer and puts each on the board under its own name, at tier 0.
 # One that has stopped for 15 minutes leaves the board, and its history stays. keep: true under "agents" keeps one there.
 # discovery:
-#   auto: false                       # only look when you press Discover or run "agentmesh discover"
+#   auto: false                       # only look when you press the button on the board or run "agentmesh discover"
 #   names:                            # a name of your choice for the agent that works in a folder
 #     - { path: ~/code/shop, name: shop-bot }
 #   harnesses:                        # a program that AgentMesh does not know yet. match is compared with its command line

@@ -70,6 +70,8 @@ a{color:inherit}
 .say h1,.say .when{font-variant-numeric:lining-nums}
 .say p:not(.when){max-inline-size:21rem;padding:.1rem .5rem;background:var(--stage);white-space:pre-line;font-size:1rem;line-height:1.45;color:var(--on-soft);text-wrap:balance}
 .say p a{color:var(--on);text-underline-offset:.2em}
+.say .btn.main{border-color:var(--on);background:var(--on);color:var(--stage)}
+.say .btn.main:hover{background:color-mix(in srgb,var(--on) 88%,var(--stage))}
 .node{position:absolute;inline-size:var(--label);translate:-50% calc(var(--orb)/-2);transition:opacity .35s,left .7s var(--ease),top .7s var(--ease)}
 .node a{display:grid;justify-items:center;text-align:center;text-decoration:none;border-radius:1rem}
 .orb{display:grid;place-items:center;inline-size:var(--orb);block-size:var(--orb);border-radius:50%;background:var(--stage);transition:scale .45s var(--ease),background-color .35s,color .35s}
@@ -269,6 +271,7 @@ pre{max-block-size:26rem;overflow:auto;padding:.9rem 1.1rem;border-radius:.8rem;
 .agent-say>*+*{margin-block-start:.8rem}
 .agent-program{margin-block:0 1.4rem;font-size:.9375rem;line-height:1.55;color:var(--soft)}
 .agent-program code,#passkey-view code{color:var(--ink)}
+.agent-program .btn{margin-block:.7rem .2rem;margin-inline-end:1.1rem}
 #passkey-view p{max-inline-size:60ch;margin-block:.6rem}
 #passkey-code{max-inline-size:14rem;font-family:var(--mono);letter-spacing:.06em}
 .agent-say>.source{margin-block-start:.1rem;font-size:.8125rem}
@@ -339,10 +342,10 @@ body:not([data-view=home]) .sheet{border-radius:0;margin:0;min-block-size:100dvh
 <body data-view="home">
 <a class="skip" href="#pane" id="skip">Skip to conversations</a>
 <section class="stage" id="stage" aria-labelledby="verdict">
-  <div class="top"><a class="logo" href="#/"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="12" fill="none" stroke="currentColor" stroke-width="3.5" stroke-dasharray="17.6 7.53"/><circle cx="16" cy="16" r="4.2" fill="currentColor"/></svg>AgentMesh</a><p id="tally"></p><button type="button" class="btn" id="discover">Discover agents</button></div>
+  <div class="top"><a class="logo" href="#/"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="12" fill="none" stroke="currentColor" stroke-width="3.5" stroke-dasharray="17.6 7.53"/><circle cx="16" cy="16" r="4.2" fill="currentColor"/></svg>AgentMesh</a><p id="tally"></p><button type="button" class="btn" id="discover">Go find my agents</button></div>
   <div class="ring" id="ring">
     <svg id="wires" aria-hidden="true"></svg>
-    <div class="say" id="say"><h1 id="verdict">One moment.</h1><p class="when" id="when" hidden></p><p id="aside"></p></div>
+    <div class="say" id="say"><h1 id="verdict">One moment.</h1><p class="when" id="when" hidden></p><p id="aside"></p><button type="button" class="btn main" id="discover-first" hidden>Go find my agents</button></div>
     <ul id="nodes" aria-label="Agents"></ul>
   </div>
   <div class="replay" id="replay" role="group" aria-label="Replay what happened">
@@ -828,11 +831,11 @@ async function changeRoster(path, id, done) {
 }
 const addToBoard = id => changeRoster('/api/discover/add', id, r => `${r.name} is on the board.`), leaveOff = (id, what) => changeRoster('/api/discover/ignore', id, () => `${what} stays off the board until you add it again.`);
 function drawFound() {
-  const key = JSON.stringify(S.found), goneKey = JSON.stringify(S.gone), wait = x => x.sure ? x.joins_at ? 'It joins by itself in a moment' : 'Not on the board yet' : 'It uses an MCP server, so it may be an agent';
+  const key = JSON.stringify(S.found), goneKey = JSON.stringify(S.gone), wait = x => x.sure ? x.joins_at ? 'It joins by itself in a moment' : 'Not on the board yet' : x.why ?? 'It may be an agent', called = x => x.sure ? inPlace(x) : `Possible agent: ${inPlace(x)}`;
   $('found').hidden = !S.found.length; $('gone').hidden = !S.gone.length;
   if ($('found-list').dataset.key !== key) {
     $('found-list').dataset.key = key;
-    $('found-list').replaceChildren(...S.found.map(x => h('li', null, h('b', null, inPlace(x)), h('span', { class: 'acts' }, linkButton('Add', inPlace(x), () => addToBoard(x.id)), linkButton('Leave off', inPlace(x), () => leaveOff(x.id, inPlace(x)))), h('p', null, wait(x), timeEl(x.since, ', started ')))));
+    $('found-list').replaceChildren(...S.found.map(x => h('li', null, h('b', null, called(x)), h('span', { class: 'acts' }, linkButton('Add', inPlace(x), () => addToBoard(x.id)), linkButton('Leave off', inPlace(x), () => leaveOff(x.id, inPlace(x)))), h('p', null, wait(x), timeEl(x.since, ', started ')))));
   }
   if ($('gone-list').dataset.key === goneKey) return;
   $('gone-list').dataset.key = goneKey;
@@ -840,16 +843,27 @@ function drawFound() {
   $('gone-list').replaceChildren(...S.gone.map(x => h('li', null, x.name ? h('a', { href: `#/a/${x.name}` }, x.name) : h('b', null, inPlace(x)), x.running ? linkButton('Put back', x.name ?? inPlace(x), () => addToBoard(x.id)) : '',
     h('p', null, [x.name && inPlace(x), x.why].filter(Boolean).join('. '), x.at ? timeEl(x.at, ', ') : ''))));
 }
+/** Gives a program the AgentMesh tools, in its own settings. A session reads those when it starts. */
+async function connectProgram(button, p) {
+  if (button.getAttribute('aria-disabled')) return;
+  button.setAttribute('aria-disabled', 'true'); setText(button, 'Connecting...');
+  try {
+    const { label, already } = await api('/api/discover/connect', { id: p.id });
+    notice(`${label} ${already ? 'has the AgentMesh tools already' : 'is connected'}. A session that is open now can use them after a restart.`);
+  } catch (error) { console.warn('board: could not connect a program', error); notice(`That did not work: ${error.message}`); }
+  button.removeAttribute('aria-disabled'); setText(button, `Connect ${p.label}`);
+}
+function connectButton(p) { const b = h('button', { type: 'button', class: 'btn main' }, `Connect ${p.label}`); b.addEventListener('click', () => connectProgram(b, p)); return b; }
 let looking = false;
 async function discover() {
   if (looking) return;
-  const button = $('discover');
+  const button = $($('discover-first').hidden ? 'discover' : 'discover-first');
   looking = true; button.setAttribute('aria-disabled', 'true'); setText(button, 'Looking...'); // Not "disabled": that would drop the focus.
   try {
     const { known, joined, left } = await api('/api/discover', {});
     notice(joined.length ? `${plural(joined.length, 'agent')} joined the board: ${listOf(joined)}.` : `Nobody new. ${known.length ? `${known.length === 1 ? 'The one agent' : `All ${known.length} agents`} found on this computer ${known.length === 1 ? 'is' : 'are'} on the board already.` : 'No agent that AgentMesh knows runs on this computer right now.'}${left.length ? ` ${listOf(left)} left the board.` : ''}`);
   } catch (error) { console.warn('board: could not look for agents', error); notice(`Could not look for agents: ${error.message}`); }
-  looking = false; button.removeAttribute('aria-disabled'); setText(button, 'Discover agents');
+  looking = false; button.removeAttribute('aria-disabled'); setText(button, 'Go find my agents');
   refresh();
 }
 const passkeyForm = { code: $('passkey-code'), error: $('passkey-error'), add: $('passkey-add') };
@@ -1092,8 +1106,11 @@ function drawSay() {
     title = open.length === 1 ? `${open[0].target ?? open[0].sensor} has a problem.` : `${inWords(open.length)} problems are open.`;
     aside = open.length === 1 ? `${open[0].invariant}, since ${ago(open[0].first_seen)}` : `On ${listOf([...new Set(open.map(i => i.target ?? i.sensor))])}`;
   } else if (S.agents.length) { title = 'Nothing needs you.'; const spots = spotsNow().length; aside = `${busy.length ? `${listOf(busy)} ${busy.length === 1 ? 'is' : 'are'} working.` : 'All quiet.'}${spots ? `\n${spots === 1 ? 'One thing' : `${inWords(spots)} things`} you may be missing.` : ''}`; }
-  else if (S.ready) { title = 'No agents yet.'; aside = 'Discover finds the ones that run on this computer.'; }
+  else if (S.ready) { title = 'No agents yet.'; aside = 'I can look for the ones that run on this computer.'; }
   setText($('verdict'), title);
+  const first = S.ready && !S.agents.length && S.route?.view === 'home', held = document.activeElement === $('discover-first'); // One of the two buttons is enough, and the big one goes once there are agents.
+  $('discover').hidden = first; $('discover-first').hidden = !first;
+  if (held && !first) $('discover').focus({ preventScroll: true });
   const m = S.at == null ? null : momentAt(S.at), other = S.at != null ? new Date(S.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : S.route?.view === 'new' ? 'Who should answer?' : '';
   $('verdict').classList.toggle('sr-only', !!other); $('when').hidden = !other; setText($('when'), other);
   setText($('aside'), S.at != null ? `${m ? m.line : 'Before the first message'}${S.hours > 24 ? `, ${new Date(S.at).toLocaleDateString(undefined, { weekday: 'long' })}` : ''}` : S.route?.view === 'new' ? 'Pick from the ring, or nobody to simply post.' : aside);
@@ -1222,7 +1239,8 @@ function drawProgram(a, gone) {
   if (back) return box.replaceChildren(linkButton('Put it back on the board', null, () => addToBoard(gone.id)));
   if (!p) return box.replaceChildren();
   box.replaceChildren(h('p', null, inPlace(p), p.ended ? timeEl(p.ended, ', closed ') : timeEl(p.since, ', started ')),
-    ...(p.connected || p.ended ? [] : [h('p', null, 'It is here because it was found running. It cannot read messages until you connect it: ', h('code', null, `agentmesh connect ${a.name}`))]), linkButton('Take it off the board', null, () => leaveOff(p.id, a.name)));
+    ...(p.connected || p.ended ? [] : [h('p', null, 'It was found running, but it has not used the AgentMesh tools yet, so it cannot read messages.', ...(p.connects ? [] : [' To connect it: ', h('code', null, `agentmesh connect ${a.name}`)]))]),
+    p.connects && !p.connected && !p.ended ? connectButton(p) : '', linkButton('Take it off the board', null, () => leaveOff(p.id, a.name)));
 }
 function drawLog(name) {
   const d = S.timeline;
@@ -1477,7 +1495,7 @@ function syncWho() {
 // Only an agent that the worker may start answers by itself. The rest read it when they next look, so the form does not promise more.
 function whoAnswers(who) {
   const cut = who.filter(n => deaf(S.agents.find(a => a.name === n) ?? {}));
-  if (cut.length) return `${listOf(cut)} ${cut.length > 1 ? 'are' : 'is'} not connected yet, so ${cut.length > 1 ? 'they read' : 'it reads'} this once you run agentmesh connect.${who.length > cut.length ? ` ${whoAnswers(who.filter(n => !cut.includes(n)))}` : ''}`;
+  if (cut.length) return `${listOf(cut)} ${cut.length > 1 ? 'are' : 'is'} not connected yet, so ${cut.length > 1 ? 'they read' : 'it reads'} this once connected.${who.length > cut.length ? ` ${whoAnswers(who.filter(n => !cut.includes(n)))}` : ''}`;
   const alone = who.filter(n => S.agents.find(a => a.name === n)?.answers === true), rest = who.length - alone.length;
   if (!alone.length) return who.length > 1 ? 'They see it the next time they check the board.' : 'It sees it the next time it checks the board.';
   if (!rest) return who.length > 1 ? 'They answer by themselves.' : 'It answers by itself.';
@@ -1693,7 +1711,7 @@ function onRoute() {
 try { history.scrollRestoration = 'manual'; } catch (error) { console.warn('board: scroll restoration is not adjustable', error); }
 for (const a of document.querySelectorAll('.back')) a.prepend(icon('M15 5l-7 7 7 7'));
 $('skip').addEventListener('click', event => { event.preventDefault(); $('pane').focus(); $('pane').scrollIntoView(); });
-$('discover').addEventListener('click', discover);
+for (const id of ['discover', 'discover-first']) $(id).addEventListener('click', discover);
 $('retry').addEventListener('click', () => { setText($('banner-text'), 'Trying again'); refresh(); });
 $('kickoff-open').addEventListener('click', () => writeTo(S.agents.map(a => a.name), KICKOFF));
 $('agent-write').addEventListener('click', () => writeTo([S.route.name]));

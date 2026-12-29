@@ -1,0 +1,108 @@
+# The agent programs that AgentMesh knows. One entry per program, the most specific first. To add one on your own computer, put the same
+# format in ~/.agentmesh/harnesses.yaml; an entry there replaces the one with the same id. Pull requests with new entries are welcome.
+#
+#   id        a short name. It starts the names of its agents, unless prefix says otherwise
+#   label     what people call it
+#   program   file names of the program, without .exe. A * stands for anything
+#   package   names of its npm or Python package, for programs that run in Node or Python
+#   module    what comes after "python -m"
+#   path      a regular expression for the full path of the program, for desktop apps
+#   mac       the name of its app on macOS, such as "Claude" for Claude.app
+#   args      a regular expression that its arguments have to match
+#   not       first arguments of commands that are no session, such as "login"
+#   run       first arguments of a run without a window
+#   single    the name on the board, when the whole app is one agent
+#   group     entries of one group are one agent when one started the other (default: id)
+#   possible  why it may not be an agent. It is then offered to you, and does not join by itself
+#   port      the port it usually listens on, to find it in a container, in WSL or behind a tunnel
+#   files     folders that change while it works, for an agent inside an editor. {config} is the settings folder of the system
+#   host      the programs that such an agent runs in
+#   connect   how to give it the AgentMesh tools: command, check and add for a program that can do it itself, or file for JSON settings with
+#             "mcpServers", and extra for more fields in the entry. {server} becomes the command that starts the server. {env} becomes
+#             one NAME=value, together with the word before it as often as needed
+harnesses:
+  - { id: claude-desktop, label: Claude Desktop, single: claude-desktop, mac: Claude, path: '[\\/]WindowsApps[\\/]Claude_[^\\/]*[\\/]|[\\/]AnthropicClaude[\\/]' }
+  - id: claude-code
+    label: Claude Code
+    prefix: claude
+    program: claude
+    package: "@anthropic-ai/claude-code"
+    not: [mcp, update, upgrade, doctor, install, config, setup-token, auth, plugin, plugins]
+    connect: { command: claude, check: [mcp, get, agentmesh], add: [mcp, add, --scope, user, agentmesh, -e, "{env}", --, "{server}"] }
+  - { id: codex, label: Codex app, single: codex, mac: Codex, path: '[\\/]WindowsApps[\\/]OpenAI\.Codex_[^\\/]*[\\/]app[\\/][^\\/]+\.exe$' }
+  - id: codex-cli
+    label: Codex
+    prefix: codex
+    group: codex
+    program: [codex, codex-x86_64-*, codex-aarch64-*]
+    package: "@openai/codex"
+    not: [mcp, mcp-server, login, logout, sandbox, completion, apply, features]
+    run: [exec]
+    connect: { command: codex, check: [mcp, get, agentmesh], add: [mcp, add, agentmesh, --env, "{env}", --, "{server}"] }
+  - { id: antigravity, label: Google Antigravity, single: antigravity, program: antigravity, mac: Antigravity }
+  - id: agy
+    label: Antigravity CLI
+    group: antigravity
+    program: agy
+    not: [mcp, update, login, logout]
+    connect: { command: agy, check: [mcp, list], add: [mcp, add, --env, "{env}", agentmesh, --, "{server}"], label: Google Antigravity }
+  - { id: hermes, label: Hermes, single: hermes, program: hermes, module: [hermes_cli, hermes_cli.main], args: '\bgateway\b' }
+  - { id: hermes-cli, label: Hermes, prefix: hermes, group: hermes, program: hermes, module: [hermes_cli, hermes_cli.main], not: [mcp, cron, config, update, doctor, login, setup] }
+  - { id: muse, label: Muse, single: muse, mac: Muse, path: '[\\/]Facebook\.Muse_[^\\/]*[\\/]Muse\.Root\.exe$' }
+  - { id: grok-bot, label: Grok Bot, single: grok-bot, program: grok bot, mac: Grok Bot }
+  - { id: grok, label: Grok CLI, program: grok, not: [mcp, login, logout, update] }
+  - id: gemini
+    label: Gemini CLI
+    program: gemini
+    package: "@google/gemini-cli"
+    not: [mcp, extensions, update]
+    connect: { command: gemini, check: [mcp, list], add: [mcp, add, -e, "{env}", --scope, user, agentmesh, "{server}"] }
+  - id: opencode
+    label: OpenCode
+    program: opencode
+    package: [opencode-ai, "@opencode/cli"]
+    not: [mcp, auth, login, logout, upgrade, uninstall, models, stats, export, import, github, pr, debug, completion]
+    run: [run]
+    port: 4096
+    connect: { command: opencode, check: [mcp, list], add: [mcp, add, --global, --env, "{env}", agentmesh, --, "{server}"] }
+  - { id: pi, label: Pi, program: pi, package: ["@earendil-works/pi-coding-agent", "@mariozechner/pi-coding-agent"], not: [install, remove, uninstall, update, list, config] }
+  - { id: aider, label: Aider, program: aider, package: aider, module: aider }
+  - { id: goose, label: Goose, program: goose, not: [configure, info, update, completion, up, up-by-one, up-to, down, down-to, redo, reset, status, version, create, fix, validate] } # The later ones are commands of a database tool with the same name.
+  - id: cursor-agent
+    label: Cursor CLI
+    program: cursor-agent
+    not: [mcp, login, logout, status, update, install-shell-integration]
+    connect: { file: ~/.cursor/mcp.json }
+  - { id: cursor, label: Cursor, single: cursor, group: cursor-agent, program: cursor, mac: Cursor, possible: It is an editor with an agent in it, connect: { file: ~/.cursor/mcp.json } }
+  - { id: windsurf, label: Windsurf, single: windsurf, program: windsurf, mac: Windsurf, possible: It is an editor with an agent in it }
+  - { id: cline-cli, label: Cline CLI, prefix: cline, program: cline, package: cline, not: [auth, config, version, update, mcp] }
+  - { id: cline, label: Cline, single: cline, host: [code, code - insiders, codium, cursor, windsurf, electron], files: '{config}/{editor}/User/globalStorage/saoudrizwan.claude-dev/tasks', possible: It worked in your editor a moment ago }
+  - { id: kilo, label: Kilo Code CLI, program: [kilo, kilocode], package: "@kilocode/cli", not: [mcp, auth, upgrade, config] }
+  - { id: kilo-code, label: Kilo Code, single: kilo-code, host: [code, code - insiders, codium, cursor, windsurf, electron], files: '{config}/{editor}/User/globalStorage/kilocode.kilo-code/tasks', possible: It worked in your editor a moment ago }
+  - { id: roo-code, label: Roo Code, single: roo-code, host: [code, code - insiders, codium, cursor, windsurf, electron], files: '{config}/{editor}/User/globalStorage/rooveterinaryinc.roo-cline/tasks', possible: It worked in your editor a moment ago }
+  - { id: continue-cli, label: Continue CLI, prefix: continue, package: "@continuedev/cli", not: [login, logout, update] }
+  - { id: continue, label: Continue, single: continue, host: [code, code - insiders, codium, cursor, windsurf, electron, idea, idea64, pycharm, pycharm64, webstorm, webstorm64], files: ~/.continue/sessions, possible: It worked in your editor a moment ago }
+  - id: copilot
+    label: GitHub Copilot CLI
+    program: copilot
+    package: "@github/copilot"
+    not: [mcp, login, logout, update, plugin]
+    connect: { file: ~/.copilot/mcp-config.json, extra: { type: local, tools: ["*"] } }
+  - id: qwen
+    label: Qwen Code
+    program: qwen
+    package: "@qwen-code/qwen-code"
+    not: [mcp, extensions, auth]
+    connect: { file: ~/.qwen/settings.json }
+  - { id: kiro-cli, label: Kiro CLI, program: kiro-cli, not: [mcp, login, logout, update, settings, doctor], connect: { file: ~/.kiro/settings/mcp.json } }
+  - { id: droid, label: Droid, program: droid, not: [mcp, update, plugin], run: [exec], connect: { file: ~/.factory/mcp.json, extra: { type: stdio } } }
+  - { id: amp, label: Amp, program: amp, package: "@sourcegraph/amp", not: [mcp, login, logout, update] }
+  - { id: crush, label: Crush, program: crush, package: "@charmland/crush", not: [login, logs, update-providers] }
+  - { id: openclaw, label: OpenClaw, program: openclaw, package: openclaw, port: 18789 }
+  - { id: auggie, label: Auggie, program: auggie, package: "@augmentcode/auggie", not: [mcp, login, logout] }
+  - { id: kimi, label: Kimi CLI, program: kimi, package: kimi_cli, not: [mcp, login, logout] }
+  - { id: openhands, label: OpenHands, program: openhands, package: openhands, module: openhands }
+  - { id: gptme, label: gptme, program: gptme, package: gptme, module: gptme }
+  - { id: open-interpreter, label: Open Interpreter, program: interpreter, module: interpreter }
+  - { id: vibe, label: Mistral Vibe, program: vibe, package: vibe }
+  - { id: codebuff, label: Codebuff, program: codebuff, package: codebuff }

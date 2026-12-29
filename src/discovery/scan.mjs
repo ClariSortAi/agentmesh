@@ -3,11 +3,14 @@ import { execFile } from 'node:child_process';
 import { readFileSync, statSync } from 'node:fs';
 import { readFile, readdir, readlink } from 'node:fs/promises';
 import { homedir, hostname } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
 import { listProcesses } from '../core/process.mjs';
 import { digest, parseJson, projectName, readPart, repositoryOf, roomFinder, samePath } from '../sensors/collectors/shared.mjs';
+import { DatabaseSync } from '../core/sqlite.mjs';
+import { lastChange, listeningPorts } from './evidence.mjs';
 import { describeProcess, findAgents } from './harnesses.mjs';
+import { BUILT_IN } from './signatures.mjs';
 
 const run = promisify(execFile), DAY = 86_400_000, EARLY = 5000;
 const ANY_CASE = ['win32', 'darwin'].includes(process.platform);
@@ -41,8 +44,8 @@ async function workFolders(pids) {
   return found;
 }
 
-/** On Windows, the folder of a Codex process comes from the session it began, and only when no other Codex process could have begun it. */
-async function codexFolders(home, programs) {
+/** The sessions that Codex has begun since the first of these programs started: [{ id, cwd, at }]. */
+async function codexSessions(home, programs) {
   const sessions = [], first = Math.min(...programs.map(p => p.started));
   for (let day = new Date(first); day.getTime() < Date.now() + DAY && programs.length; day.setDate(day.getDate() + 1)) {
     const folder = join(home, 'sessions', String(day.getFullYear()), String(day.getMonth() + 1).padStart(2, '0'), String(day.getDate()).padStart(2, '0'));
@@ -52,12 +55,33 @@ async function codexFolders(home, programs) {
       if (typeof about?.cwd === 'string' && !/desktop/i.test(about.originator ?? '')) sessions.push({ id: about.id, cwd: about.cwd, at: Date.parse(about.timestamp) });
     }
   }
+  return sessions;
+}
+/** The same for OpenCode, which keeps them in a database. Only the folder and the time are read. */
+function openCodeSessions(home, programs) {
+  const file = join(home, 'opencode.db');
+  if (!statSync(file, { throwIfNoEntry: false })) return [];
+  let db;
+  try {
+    db = new DatabaseSync(file, { readOnly: true });
+    const table = ['session_v2', 'session'].find(name => db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name)); // Version 2 has a new table, and leaves the old one there.
+    return table ? db.prepare(`SELECT id, directory AS cwd, time_created AS at FROM ${table} WHERE parent_id IS NULL AND time_created >= ? ORDER BY time_created`).all(Math.min(...programs.map(p => p.started)) - 1000) : [];
+  } catch (error) { console.error(`agentmesh: could not read the list of OpenCode sessions (${error.message})`); return []; } finally { db?.close(); }
+}
+/** On Windows, the folder of a program comes from the session it began, and only when no other one of these programs could have begun it. */
+function sessionFolders(sessions, programs) {
   const found = new Map();
   for (const p of programs) {
     const mine = sessions.filter(s => s.at >= p.started - 1000 && !programs.some(q => q !== p && q.started <= s.at + 1000 && (q.started > p.started || s.at - p.started > 20_000)));
     if (mine.length) found.set(p.pid, mine.sort((a, b) => a.at - b.at)[0]);
   }
   return found;
+}
+
+/** The folder that a command line names, such as "--cwd C:\code\shop". */
+function namedFolder(p) {
+  const { args } = describeProcess(p), at = args.findIndex(arg => /^(?:-C|--(?:cwd|cd|dir|directory|project|workspace|workdir))(?:=|$)/.test(arg)), value = at < 0 ? null : args[at].includes('=') ? args[at].slice(args[at].indexOf('=') + 1) : args[at + 1];
+  return value && isAbsolute(value) && !/^[\\/]{2}/.test(value) && statSync(value, { throwIfNoEntry: false })?.isDirectory() ? value : null; // Looking at a network path could send this user's credentials there.
 }
 
 const declared = new Map();
@@ -93,10 +117,12 @@ const STATE = { busy: 'working', waiting: 'waiting' };
  * spot is a code for the program and its folder, so the next session there can have the same name. The folder itself does not leave this function.
  * silent means that it was started without a window, early that too little is known about it yet to give it a name. wanted lists names somebody chose for it, base is the start of a made-up one.
  */
-export async function scan({ list = listProcesses, claudeHomes, codexHome = process.env.CODEX_HOME ?? join(homedir(), '.codex'), sensors = [], isOpen = () => true, names = [], harnesses = [], ignore = [] } = {}) {
-  const processes = await list(), homes = claudeHomes ?? [...new Set([process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude'), ...sensors.map(s => s.check.type === 'claude_sessions' && s.check.home).filter(Boolean)])];
-  const records = await claudeRecords(homes, processes), found = findAgents(processes, { harnesses, ignore, isSession: p => records.has(p.pid) });
-  const folders = await workFolders(found.filter(a => !a.one && !records.has(a.pid)).map(a => a.pid)), codex = found.filter(a => a.harness === 'codex-cli' && !folders.has(a.pid)), started = codex.length ? await codexFolders(codexHome, codex) : new Map();
+export async function scan({ list = listProcesses, claudeHomes, codexHome = process.env.CODEX_HOME ?? join(homedir(), '.codex'), openCodeHome = join(process.env.XDG_DATA_HOME ?? join(homedir(), '.local', 'share'), 'opencode'), ports = listeningPorts, known = BUILT_IN, sensors = [], isOpen = () => true, names = [], harnesses = [], ignore = [] } = {}) {
+  const watched = known.filter(h => h.files), [processes, open, times] = await Promise.all([list(), ports(), Promise.all(watched.map(h => lastChange(h.files)))]), recent = new Map(watched.map((h, i) => [h.id, times[i]]).filter(([, at]) => at)), homes = claudeHomes ?? [...new Set([process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude'), ...sensors.map(s => s.check.type === 'claude_sessions' && s.check.home).filter(Boolean)])];
+  const records = await claudeRecords(homes, processes), found = findAgents(processes, { harnesses, known, ignore, ports: open, recent, isSession: p => records.has(p.pid) });
+  const folders = await workFolders(found.filter(a => !a.one && !records.has(a.pid)).map(a => a.pid)), byId = new Map(processes.map(p => [p.pid, p])), without = harness => found.filter(a => a.harness === harness && !folders.has(a.pid));
+  for (const a of found) if (!a.one && !records.has(a.pid) && !folders.has(a.pid)) { const folder = namedFolder(byId.get(a.pid)); if (folder) folders.set(a.pid, folder); }
+  const codex = without('codex-cli'), openCode = without('opencode'), started = new Map([...(codex.length ? sessionFolders(await codexSessions(codexHome, codex), codex) : []), ...(openCode.length ? sessionFolders(openCodeSessions(openCodeHome, openCode), openCode) : [])]);
   const same = (a, b) => ANY_CASE ? a.toLowerCase() === b.toLowerCase() : a === b, chosen = names.map(({ path, name }) => ({ path: samePath(path), name })), isHidden = privacy(sensors, isOpen);
   const agents = found.map(({ one, prefix, headless, ...agent }) => {
     const record = records.get(agent.pid), raw = record?.cwd ?? folders.get(agent.pid) ?? started.get(agent.pid)?.cwd ?? null, folder = raw && samePath(raw), repository = folder && repositoryOf(folder), home = repository?.folder ?? folder;

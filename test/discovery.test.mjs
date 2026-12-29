@@ -3,7 +3,7 @@ import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,9 +21,12 @@ import { listSessions, saveSessions } from '../src/core/sessions.mjs';
 import { connectText } from '../src/core/setup.mjs';
 import { claim, delegate, finish } from '../src/core/tasks.mjs';
 import { installedPrograms, isTemporary } from '../src/discovery/connect.mjs';
+import { lastChange, parsePorts } from '../src/discovery/evidence.mjs';
 import { findAgents, lineOf } from '../src/discovery/harnesses.mjs';
 import { discovery } from '../src/discovery/index.mjs';
 import { scan } from '../src/discovery/scan.mjs';
+import { BUILT_IN, readSignatures, signatures } from '../src/discovery/signatures.mjs';
+import { DatabaseSync } from '../src/core/sqlite.mjs';
 import { digest } from '../src/sensors/collectors/shared.mjs';
 import { serveBoard } from '../src/edges/web-board.mjs';
 
@@ -90,9 +93,71 @@ test('a parent that began later only has the number of the real one', () => {
 
 test('an unknown program with an MCP server is offered, and one that uses AgentMesh is an agent', () => {
   const list = [proc(10, '/opt/newbot/newbot'), proc(11, 'node /x/some-mcp-server/index.js', { ppid: 10, path: '/usr/bin/node' }), proc(20, '/opt/ours/ours'), proc(21, 'node /x/bin/agentmesh.mjs mcp', { ppid: 20, path: '/usr/bin/node' }),
-    proc(30, '/usr/bin/bash'), proc(31, 'node /x/some-mcp-server/index.js', { ppid: 30, path: '/usr/bin/node' })];
+    proc(30, '/usr/bin/bash'), proc(31, 'node /x/some-mcp-server/index.js', { ppid: 30, path: '/usr/bin/node' }), proc(40, '/usr/lib/firefox/firefox'), proc(41, 'node /x/some-mcp-server/index.js', { ppid: 40, path: '/usr/bin/node' })];
   assert.deepEqual(findAgents(list).map(a => [a.harness, a.sure]), [['newbot', false], ['ours', true]]);
   assert.deepEqual(findAgents(list, { ignore: ['ours'], harnesses: [{ name: 'my-bot', match: 'newbot' }] }).map(a => [a.harness, a.sure]), [['my-bot', true]], 'the settings can add a program and leave one out');
+});
+
+test('a program that only sounds like an agent is offered with the reason, and background programs are not', () => {
+  const found = list => findAgents(list).map(a => [a.harness, a.sure, a.why]), node = '/usr/bin/node', why = 'Its name sounds like an agent';
+  assert.deepEqual(found([proc(10, '/opt/tools/shop-agent serve'), proc(11, 'node /srv/node_modules/@acme/llm-worker/dist/index.js', { path: node }), proc(12, '/usr/bin/python3 /home/me/research-agent/main.py')]), [['shop-agent', false, why], ['acme-llm-worker', false, why], ['research-agent', false, why]]);
+  assert.deepEqual(found(['/usr/bin/ssh-agent -s', '/opt/gpg-agent', '/opt/dd/trace-agent', '/usr/libexec/some-agent', 'C:\\Windows\\System32\\some-agent.exe', '/opt/copilot-language-server --stdio', '/opt/claude-installer', '/usr/bin/vim my-agent', 'node /x/build/index.js'].map((command, i) => proc(20 + i, command, command.startsWith('node') ? { path: node } : {}))), []);
+  assert.deepEqual(found([proc(10, 'C:\\Windows\\System32\\services.exe'), proc(11, 'C:\\Acme\\acme-agent.exe', { ppid: 10 })]), [], 'a service of Windows');
+  assert.deepEqual(found([proc(10, '/usr/local/bin/claude'), proc(11, '/opt/my-agent run', { ppid: 10 })]).map(([harness]) => harness), ['claude-code'], 'what an agent started is part of its work');
+});
+
+test('a port or fresh files point to an agent that its program does not show', () => {
+  const list = [proc(10, '/usr/bin/docker-proxy'), proc(11, '/usr/share/code/code'), proc(12, '/usr/share/code/code --type=renderer', { ppid: 11 })], look = options => findAgents(list, options).map(a => [a.pid, a.harness, a.sure]);
+  assert.deepEqual(look({}), []);
+  assert.deepEqual(look({ ports: [{ port: 4096, pid: 10 }, { port: 80, pid: 10 }], recent: new Map([['cline', Date.now()]]) }), [[10, 'opencode', false], [11, 'cline', false]]);
+  assert.match(findAgents(list, { ports: [{ port: 4096, pid: 10 }] })[0].why, /port 4096, where OpenCode usually is/);
+  assert.deepEqual(findAgents([...list, proc(13, '/usr/local/bin/opencode')], { ports: [{ port: 4096, pid: 13 }] }).map(a => [a.pid, a.sure]), [[13, true]], 'one that is seen by its program is there once');
+  assert.deepEqual(findAgents([proc(10, '/usr/share/cursor/cursor')]).map(a => [a.harness, a.sure]), [['cursor', false]], 'an editor may be used without its agent');
+});
+
+test('the list of open ports is read on every system', () => {
+  assert.deepEqual(parsePorts('  Proto  Local Address          Foreign Address        State           PID\r\n  TCP    127.0.0.1:4096         0.0.0.0:0              ABH\u00d6REN       77\r\n  TCP    [::1]:4096             [::]:0                 LISTENING       77\r\n  TCP    10.0.0.2:50000         1.2.3.4:443            ESTABLISHED     78\r\n', 'win32'), [{ port: 4096, pid: 77 }]);
+  assert.deepEqual(parsePorts('p77\nf12\nn127.0.0.1:4096\nf13\nn[::1]:4096\np78\nf3\nn*:18789\n', 'darwin'), [{ port: 4096, pid: 77 }, { port: 18789, pid: 78 }]);
+  assert.deepEqual(parsePorts('LISTEN 0      511        127.0.0.1:4096      0.0.0.0:*    users:(("opencode",pid=77,fd=19))\nLISTEN 0 128 [::]:22 [::]:*\n', 'linux'), [{ port: 4096, pid: 77 }]);
+});
+
+test('files count as fresh for a few minutes', async t => {
+  const { home } = mesh(t), task = join(home, 'tasks', 'one'), file = join(task, 'ui.json'), set = at => [file, task, join(home, 'tasks')].forEach(path => utimesSync(path, new Date(at), new Date(at)));
+  mkdirSync(task, { recursive: true }); writeFileSync(file, '{}');
+  assert.ok(await lastChange([join(home, 'tasks')]));
+  set(Date.now() - HOUR);
+  assert.equal(await lastChange([join(home, 'tasks'), join(home, 'missing')]), 0);
+  utimesSync(file, new Date(), new Date());
+  assert.ok(await lastChange([join(home, 'tasks')]), 'also when only a file further down has changed');
+});
+
+test('the list of programs is a plain file, and the owner can add to it', t => {
+  const { home } = mesh(t), logged = [], log = t.mock.method(console, 'error', line => { logged.push(line); });
+  assert.ok(BUILT_IN.length > 30 && new Set(BUILT_IN.map(h => h.id)).size === BUILT_IN.length, 'each program is there once');
+  assert.equal(signatures(home).length, BUILT_IN.length, 'without a file of their own');
+  writeFileSync(join(home, 'harnesses.yaml'), 'harnesses:\n  - { id: shop-bot, label: Shop bot, program: shopbot*, not: [login] }\n  - { id: goose, label: My goose, program: gander }\n');
+  const known = signatures(home), kinds = commands => findAgents(commands.map((command, i) => proc(10 + i, command)), { known }).map(a => a.label);
+  assert.equal(known.length, BUILT_IN.length + 1);
+  assert.deepEqual(kinds(['/opt/shopbot-2 go', '/opt/shopbot login', '/usr/bin/gander', '/usr/bin/goose', '/usr/bin/claude']), ['Shop bot', 'My goose', 'Claude Code']);
+  assert.equal(logged.length, 0);
+  writeFileSync(join(home, 'harnesses.yaml'), 'harnesses:\n  - { id: shop-bot, label: Shop bot, path: "(" }\n');
+  assert.equal(signatures(home).length, BUILT_IN.length, 'a mistake there does not switch off the rest');
+  assert.match(logged.join(), /harnesses\.0\.path: is not a regular expression/);
+  log.mock.restore();
+  for (const bad of ['harnesses: [{ id: x, label: X }]', 'harnesses: [{ id: "Not A Name", label: X, program: x }]', 'harnesses: [{ id: x, label: X, program: x, color: red }]']) assert.throws(() => readSignatures(bad, 'mine.yaml'), /^Error: mine\.yaml: harnesses\.0/);
+});
+
+test('the folder comes from the command line, or from the sessions that OpenCode keeps', async t => {
+  const { home } = mesh(t), shop = join(home, 'shop'), api = join(home, 'api'), store = join(home, 'opencode');
+  for (const folder of [shop, api, store]) mkdirSync(folder);
+  const db = new DatabaseSync(join(store, 'opencode.db'));
+  db.exec('CREATE TABLE session_v2 (id TEXT, directory TEXT, parent_id TEXT, time_created INTEGER)');
+  const add = db.prepare('INSERT INTO session_v2 VALUES (?, ?, ?, ?)');
+  add.run('old', home, null, T0 - HOUR); add.run('mine', api, null, T0 + 5000); add.run('child', home, 'mine', T0 + 6000);
+  db.close();
+  const list = async () => [proc(4_000_001, `/usr/local/bin/codex --cd "${shop}"`), proc(4_000_002, '/usr/local/bin/opencode')], none = join(home, 'none');
+  const { agents } = await scan({ list, ports: async () => [], claudeHomes: [none], codexHome: none, openCodeHome: store });
+  assert.deepEqual(agents.map(a => [a.harness, a.place]), [['codex-cli', 'shop'], ['opencode', 'api']]);
 });
 
 /** A folder that looks like a home with Claude Code sessions: { list, look } for processes with the given folder, start and record. */
@@ -297,7 +362,7 @@ test('the board looks, adds and leaves off, for the owner only', async t => {
   t.after(() => { server.closeAllConnections(); server.close(); });
   const base = `http://localhost:${server.address().port}`, get = path => fetch(base + path).then(r => r.json());
   const send = (path, body, origin = base) => fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json', ...(origin && { origin }) }, body: JSON.stringify(body) }).then(async r => ({ status: r.status, ...await r.json() }));
-  for (const origin of ['', 'https://evil.example']) for (const [path, body] of [['/api/discover', {}], ['/api/discover/add', { id: 'x' }], ['/api/discover/ignore', { id: 'x' }]]) assert.equal((await send(path, body, origin)).status, 403);
+  for (const origin of ['', 'https://evil.example']) for (const [path, body] of [['/api/discover', {}], ['/api/discover/add', { id: 'x' }], ['/api/discover/ignore', { id: 'x' }], ['/api/discover/connect', { id: 'x' }]]) assert.equal((await send(path, body, origin)).status, 403);
   assert.deepEqual(names(db), []);
   assert.deepEqual((await send('/api/discover', {})).joined, ['claude-shop']);
   const { running: [offer] } = await get('/api/discover');
@@ -306,6 +371,7 @@ test('the board looks, adds and leaves off, for the owner only', async t => {
   assert.equal((await send('/api/discover/add', { id: 'nope' })).status, 404);
   const { agents } = await get('/api/agents'), shop = agents.find(a => a.name === 'claude-shop').program;
   assert.deepEqual([shop.label, shop.place, shop.connected], ['Claude Code', 'shop', false]);
+  assert.deepEqual([shop.connects, (await send('/api/discover/connect', { id: shop.id })).status], [false, 400], 'a copy that does not know its own place connects nobody');
   await send('/api/discover/ignore', { id: shop.id });
   assert.deepEqual((await send('/api/discover', {})).joined, [], 'it stays off, also when the owner looks again');
   assert.deepEqual((await get('/api/discover')).left.map(a => [a.name, a.running]), [['claude-shop', true]]);
@@ -334,11 +400,45 @@ test('installed programs are connected with their own command, and only when the
     const script = `const { appendFileSync } = require('node:fs'), args = process.argv.slice(2);\nif (args[1] === 'add') appendFileSync(${JSON.stringify(log)}, JSON.stringify(['${name}', ...args]) + '\\n'); else if ('${name}' === 'codex') console.log('agentmesh'); else process.exit(1);\n`;
     if (process.platform === 'win32') { writeFileSync(join(bin, `${name}.js`), script); writeFileSync(join(bin, `${name}.cmd`), `@"%dp0%\\${name}.js" %*\r\n`); } else writeFileSync(join(bin, name), `#!${process.execPath}\n${script}`, { mode: 0o755 });
   }
-  const found = await installedPrograms('/x/agentmesh.mjs', { path: bin, meshHome: '', cwd: home });
-  assert.deepEqual(found.map(p => [p.agent, p.connected]), [['claude-code', false], ['codex', true]], 'what is not installed is left out');
+  const found = await installedPrograms('/x/agentmesh.mjs', { path: bin, meshHome: '', cwd: home, home });
+  assert.deepEqual(found.map(p => [p.harness, p.agent, p.connected]), [['claude-code', 'claude-code', false], ['codex-cli', 'codex', true]], 'what is not installed is left out');
   await found[0].connect();
   assert.deepEqual(JSON.parse(readFileSync(log, 'utf8')), ['claude', 'mcp', 'add', '--scope', 'user', 'agentmesh', '-e', 'AGENTMESH_AGENT=auto', '--', 'node', '/x/agentmesh.mjs', 'mcp']);
   assert.deepEqual(['/home/me/.npm/_npx/ab12/node_modules/agentmesh/bin/agentmesh.mjs', 'C:\\npm-cache\\_npx\\ab12\\bin\\agentmesh.mjs', '/usr/lib/node_modules/agentmesh/bin/agentmesh.mjs'].map(isTemporary), [true, true, false]);
+});
+
+test('a program without a command for it gets an entry in its settings, and nothing else there changes', async t => {
+  const { home } = mesh(t), file = join(home, '.cursor', 'mcp.json'), find = only => installedPrograms('/x/agentmesh.mjs', { path: '', meshHome: '/m', cwd: home, home, only }), read = () => JSON.parse(readFileSync(file, 'utf8'));
+  assert.deepEqual(await find('cursor'), [], 'it is not installed');
+  mkdirSync(join(home, '.cursor'));
+  const mine = '{ "theme": "dark", "mcpServers": { "other": { "command": "x" } } }';
+  writeFileSync(file, mine);
+  const [cursor] = await find('cursor');
+  assert.equal(cursor.connected, false);
+  await cursor.connect();
+  assert.deepEqual(read(), { theme: 'dark', mcpServers: { other: { command: 'x' }, agentmesh: { command: 'node', args: ['/x/agentmesh.mjs', 'mcp'], env: { AGENTMESH_AGENT: 'auto', AGENTMESH_HOME: '/m' } } } });
+  assert.equal(readFileSync(`${file}.before-agentmesh`, 'utf8'), mine, 'the file as it was is kept');
+  assert.equal((await find('cursor-agent'))[0].connected, true, 'the editor and its command line share one file');
+  const log = t.mock.method(console, 'error', () => {}), notes = '{\n  // my notes\n  "mcpServers": {}\n}';
+  writeFileSync(file, notes);
+  await assert.rejects((await find('cursor'))[0].connect(), /has comments or a mistake in it, so it was left as it is/);
+  assert.equal(readFileSync(file, 'utf8'), notes);
+  log.mock.restore();
+  mkdirSync(join(home, '.copilot'));
+  await (await find('copilot'))[0].connect();
+  assert.deepEqual(JSON.parse(readFileSync(join(home, '.copilot', 'mcp-config.json'), 'utf8')).mcpServers.agentmesh.tools, ['*'], 'a new file with what this program needs');
+});
+
+test('the board connects a program that was found, and only when the copy of AgentMesh stays', async t => {
+  const { db } = mesh(t), calls = [], look = async () => ({ agents: [agent(1), agent(2, { spot: 'n', harness: 'my-bot', label: 'My bot', base: ['my-bot'] })], processes: [] });
+  const installed = async (self, { only }) => only !== 'claude-code' ? [] : [{ label: 'Claude Code', connected: calls.length > 0, connect: async () => { calls.push(self); } }], make = self => discovery(db, { config: config(), look, installed, self });
+  const finder = make('/usr/lib/agentmesh.mjs'), id = name => programs(db).get(name).id;
+  await finder.look({ all: true });
+  assert.deepEqual([finder.connects('claude-code'), finder.connects('cursor'), finder.connects('my-bot'), make('/x/_npx/1/agentmesh.mjs').connects('claude-code')], [true, true, false, false]);
+  assert.deepEqual([await finder.connect(id('claude-shop')), await finder.connect(id('claude-shop')), calls.length], [{ label: 'Claude Code', already: false }, { label: 'Claude Code', already: true }, 1]);
+  await assert.rejects(finder.connect(id('my-bot')), /cannot set up My bot by itself\. "agentmesh connect my-bot"/);
+  await assert.rejects(make('/x/_npx/1/agentmesh.mjs').connect(id('claude-shop')), /This copy of AgentMesh is temporary/);
+  await assert.rejects(finder.connect('nope'), /no longer running/);
 });
 
 test('the command line looks at the real computer, and says which version it is', async t => {

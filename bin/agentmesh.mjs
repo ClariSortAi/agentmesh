@@ -18,6 +18,7 @@ import { hasPasskey, newCode, passkeys, removePasskeys } from '../src/core/owner
 import { startReconciler } from '../src/core/reconciler.mjs';
 import { OWNER, SYSTEM, assertAgent, callerOf } from '../src/core/scopes.mjs';
 import { HARNESS, addPeer, automation, bridgeText, checkInText, connectText, peerSetup, scheduleText, sensorFor } from '../src/core/setup.mjs';
+import { signatures } from '../src/discovery/signatures.mjs';
 import { installForGood, installedPrograms, isTemporary, packageOf } from '../src/discovery/connect.mjs';
 import { discovery } from '../src/discovery/index.mjs';
 import { loadDrivers, startWorker } from '../src/drivers/worker.mjs';
@@ -87,7 +88,7 @@ function prepare() {
   if (fresh) writeFileSync(file, TEMPLATE);
   return fresh;
 }
-const seeker = (db, config) => discovery(db, { config, sensors: loadSensors(home).sensors, tokens: Object.keys(loadTokens(home)) });
+const seeker = (db, config) => discovery(db, { config, sensors: loadSensors(home).sensors, tokens: Object.keys(loadTokens(home)), home, self });
 
 function openBoard(port) {
   const url = `http://localhost:${port}/`, [command, args] = { win32: ['explorer.exe', [url]], darwin: ['open', [url]] }[process.platform] ?? ['xdg-open', [url]];
@@ -104,7 +105,7 @@ async function confirm(question) {
 
 /** Offers to connect every program that is installed here and not connected yet. */
 async function connectPrograms(ask) {
-  const missing = (await installedPrograms(self)).filter(program => !program.connected);
+  const missing = (await installedPrograms(self, { list: signatures(home) })).filter(program => !program.connected);
   if (!missing.length) return;
   const labels = missing.map(program => program.label).join(', ');
   if (!await ask(`Connect ${labels} to AgentMesh, so that they can read and write on the board?`)) return print(`Not connected yet: ${labels}. "agentmesh up --yes" connects them, and "agentmesh connect <agent>" shows how to do it yourself.`);
@@ -112,8 +113,8 @@ async function connectPrograms(ask) {
   try {
     for (const { agent, label, connect: add } of missing) {
       try { await add(); } catch (error) { console.error(`agentmesh: could not connect ${label}: ${(error.stderr || error.message).trim().split('\n').at(-1)}\n  "agentmesh connect ${agent}" shows how to do it yourself.`); continue; }
-      register(db, agent);
       const file = join(home, 'sensors', `${agent}.yaml`), text = Object.hasOwn(HARNESS, agent) && sensorFor(HARNESS[agent], agent);
+      if (text) register(db, agent); // Its sensor reports under this name. The sessions get names of their own.
       if (text && !existsSync(file)) writeFileSync(file, text);
       print(`Connected ${label}. A session that is open now sees the board after a restart.`);
     }
@@ -199,8 +200,8 @@ async function discover(args) {
     const agents = (result.agents ?? finder.details().agents).map(a => ({ ...a, project: a.private && !person ? null : a.project, status: a.ignored ? 'ignored' : joined.has(a.name) ? 'new' : a.name ? 'known' : 'unsure' }));
     if (values.json) return print(JSON.stringify({ dry_run: Boolean(dry), agents, left: result.left }, null, 2));
     if (!agents.length) return print('No agent that AgentMesh knows is running on this computer. Start one and try again.');
-    const told = { new: dry ? 'would join the board' : 'joined the board', known: 'already on the board', unsure: 'uses an MCP server, but may not be an agent. Add it on the board if it is', ignored: 'you left it off the board' };
-    const rows = agents.map(a => [a.name ?? '-', a.program, a.project ?? (a.private ? '(private)' : '-'), age(a.since), told[a.status]]), wide = [0, 1, 2, 3].map(i => Math.max(...[['NAME', 'PROGRAM', 'PROJECT', 'RUNNING'], ...rows].map(row => row[i].length)));
+    const told = { new: dry ? 'would join the board' : 'joined the board', known: 'already on the board', ignored: 'you left it off the board' };
+    const rows = agents.map(a => [a.name ?? '-', a.program, a.project ?? (a.private ? '(private)' : '-'), age(a.since), told[a.status] ?? `possible agent. ${a.why}. Add it on the board if it is one`]), wide = [0, 1, 2, 3].map(i => Math.max(...[['NAME', 'PROGRAM', 'PROJECT', 'RUNNING'], ...rows].map(row => row[i].length)));
     print([['NAME', 'PROGRAM', 'PROJECT', 'RUNNING', ''], ...rows].map(row => row.map((cell, i) => i < 4 ? cell.padEnd(wide[i]) : cell).join('  ').trimEnd()).join('\n'));
     const count = n => `${n} agent${n === 1 ? '' : 's'}`;
     print(`\n${dry ? `${count(joined.size)} would join. Nothing was saved.` : joined.size ? `${count(joined.size)} joined. Unless your settings say otherwise, that is at tier 0: they can read and discuss. To allow one more, set its tier in ${join(home, 'mesh.yaml')}.` : 'Nobody new.'}${result.left.length ? `\nLeft the board: ${result.left.join(', ')}.` : ''}`);

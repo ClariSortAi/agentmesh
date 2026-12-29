@@ -33,6 +33,7 @@ const inputs = {
   '/api/discover': z.strictObject({}),
   '/api/discover/add': z.strictObject({ id: z.string().max(64) }),
   '/api/discover/ignore': z.strictObject({ id: z.string().max(64) }),
+  '/api/discover/connect': z.strictObject({ id: z.string().max(64) }),
   ...signInInputs,
 };
 /** What needs no sign-in: looking for agents, the sign-in itself, and an approval, which carries a proof of its own. */
@@ -70,7 +71,7 @@ export function serveBoard({ db, host = hostname(), starts = [], discovery = nul
     if (path === '/api/threads') return { threads: listThreads(db, OWNER, query.get('community')).map(withLast) };
     if (path === '/api/timeline') return timeline(db, OWNER, { hours: hours.parse(query.get('hours') ?? 24) });
     if (path === '/api/discover') return discovery?.view() ?? rosterView(db, { auto: false });
-    if (path === '/api/agents') { const running = programs(db); return { agents: listAgents(db).map(a => ({ name: a.name, now: agentNow(db, OWNER, a, { once: true }), program: running.get(a.name) ?? null, workingOn: a.working_on, workingOnSince: a.working_on_since, checkedAt: a.meta?.checked_at ?? null, lastSeen: a.last_seen ?? a.last_heartbeat, health: a.health, summary: a.summary, harness: a.harness, wake: lastWake(db, a.name), answers: starts.includes(a.name) && a.health === 'ok' && Date.parse(a.last_heartbeat) > Date.now() - HEARTBEAT_MS, sessions: listSessions(db, OWNER, { agent: a.name, once: true }) })) }; }
+    if (path === '/api/agents') { const running = programs(db), programOf = name => { const p = running.get(name); return p ? { ...p, connects: discovery?.connects(p.harness) ?? false } : null; }; return { agents: listAgents(db).map(a => ({ name: a.name, now: agentNow(db, OWNER, a, { once: true }), program: programOf(a.name), workingOn: a.working_on, workingOnSince: a.working_on_since, checkedAt: a.meta?.checked_at ?? null, lastSeen: a.last_seen ?? a.last_heartbeat, health: a.health, summary: a.summary, harness: a.harness, wake: lastWake(db, a.name), answers: starts.includes(a.name) && a.health === 'ok' && Date.parse(a.last_heartbeat) > Date.now() - HEARTBEAT_MS, sessions: listSessions(db, OWNER, { agent: a.name, once: true }) })) }; }
     if (path === '/api/attention') return { tasks: listTasks(db, OWNER, { state: 'input_required', limit: 100 }), ...spots(db, OWNER) };
     const thread = /^\/api\/threads\/(\d{1,15})$/.exec(path)?.[1];
     if (thread) {
@@ -94,6 +95,7 @@ export function serveBoard({ db, host = hostname(), starts = [], discovery = nul
       if (!discovery) throw new MeshError('invalid', 'This board cannot look for agents');
       if (path === '/api/discover/add') return discovery.add(input.id);
       if (path === '/api/discover/ignore') return discovery.ignore(input.id);
+      if (path === '/api/discover/connect') return discovery.connect(input.id);
       const { running, joined, known, left } = await discovery.look({ all: true });
       return { running, joined, known, left };
     }

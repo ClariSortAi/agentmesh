@@ -9,7 +9,7 @@ const iso = ms => new Date(ms).toISOString();
 /** SQL condition for agents that are on the board now. */
 export const active = column => `${column} NOT IN (SELECT agent FROM retired)`;
 
-const isSame = (row, agent) => row.gone === null && row.pid === agent.pid && Math.abs(row.started - agent.started) < SAME_START;
+const isSame = (row, agent) => row.gone === null && row.harness === agent.harness && row.pid === agent.pid && Math.abs(row.started - agent.started) < SAME_START;
 
 /** The first name that fits. A name somebody chose may be on the board already, because then it is the same agent. A made-up one has to be new, so that it never gets the rights of another agent. */
 function nameFor(db, agent, reserved) {
@@ -54,10 +54,10 @@ export function syncRoster(db, found, { now = Date.now(), host = null, joinAfter
       db.prepare('INSERT INTO discovered (id, spot, slot, harness, label, pid, started, first_seen, seen) VALUES (:id, :spot, :slot, :harness, :label, :pid, :started, :now, :now)').run({ id, spot: agent.spot, slot, harness: agent.harness, label: agent.label, pid: agent.pid, started: agent.started, now });
       rowOf.set(agent, { id, name: null, ignored: 0 });
     }
-    const save = db.prepare(`UPDATE discovered SET label = :label, place = :place, hidden = :hidden, session = :session, pid = :pid, started = :started, state = :state, state_at = :at, sure = :sure, seen = :now, gone = NULL WHERE id = :id`);
+    const save = db.prepare(`UPDATE discovered SET label = :label, place = :place, hidden = :hidden, session = :session, pid = :pid, started = :started, state = :state, state_at = :at, sure = :sure, why = :why, seen = :now, gone = NULL WHERE id = :id`);
     const read = db.prepare('SELECT * FROM discovered WHERE id = ?'), away = db.prepare('SELECT 1 FROM retired WHERE agent = ?');
     for (const [agent, before] of [...rowOf].sort(([a], [b]) => Boolean(a.silent) - Boolean(b.silent) || a.started - b.started)) { // A session somebody works in has the first claim to the name of its project.
-      save.run({ id: before.id, label: agent.label, place: agent.place ?? null, hidden: agent.hidden ? 1 : 0, session: agent.session ?? null, pid: agent.pid, started: agent.started, state: agent.state, at: agent.at, sure: agent.sure ? 1 : 0, now });
+      save.run({ id: before.id, label: agent.label, place: agent.place ?? null, hidden: agent.hidden ? 1 : 0, session: agent.session ?? null, pid: agent.pid, started: agent.started, state: agent.state, at: agent.at, sure: agent.sure ? 1 : 0, why: agent.why ?? null, now });
       const wasHere = Boolean(before.name) && !away.get(before.name), due = agent.sure && !agent.early && (all || auto && now - agent.started >= joinAfter);
       if (before.ignored && agent.pid !== only) continue;
       if (!wasHere && !due && agent.pid !== only) { result.waiting++; continue; }
@@ -93,7 +93,7 @@ const find = (db, id) => {
 /** The owner adds one by hand, also one that AgentMesh was not sure about. */
 export function addFound(db, id, { found, now = Date.now(), host = null, every = MINUTE, reserved = new Set() }) {
   return tx(db, () => {
-    const row = find(db, id), agent = found.find(a => a.pid === row.pid && Math.abs(a.started - row.started) < SAME_START);
+    const row = find(db, id), agent = found.find(a => a.harness === row.harness && a.pid === row.pid && Math.abs(a.started - row.started) < SAME_START);
     if (!agent || row.gone !== null) throw new MeshError('not_found', 'That program is no longer running');
     const joined = join(db, id, agent, reserved);
     writeCard(db, find(db, id), host, now, every);
@@ -131,7 +131,7 @@ export function retireStopped(db, { now = Date.now(), after = 15 * MINUTE, quiet
 export function rosterView(db, { now = Date.now(), joinAfter = 2 * MINUTE, auto = true } = {}) {
   const at = db.prepare("SELECT at FROM ingested_keys WHERE key = 'discovery'").get()?.at;
   const running = db.prepare(`SELECT d.* FROM discovered d LEFT JOIN retired r ON r.agent = d.name WHERE d.gone IS NULL AND d.ignored = 0 AND (d.name IS NULL OR r.agent IS NOT NULL) ORDER BY d.sure DESC, d.started`).all()
-    .map(d => ({ id: d.id, name: d.name, label: d.label, place: d.place, since: iso(d.started), sure: Boolean(d.sure), ...(auto && d.sure && { joins_at: iso(Math.max(now, d.started + joinAfter)) }) }));
+    .map(d => ({ id: d.id, name: d.name, label: d.label, place: d.place, since: iso(d.started), sure: Boolean(d.sure), ...(d.why && { why: d.why }), ...(auto && d.sure && { joins_at: iso(Math.max(now, d.started + joinAfter)) }) }));
   const left = db.prepare(`SELECT d.id, d.label, d.place, d.gone, r.agent, r.at, r.why FROM retired r LEFT JOIN discovered d ON d.name = r.agent WHERE d.id IS NULL OR d.gone IS NOT NULL OR d.ignored = 1
     UNION ALL SELECT id, label, place, gone, NULL, NULL, NULL FROM discovered WHERE ignored = 1 AND name IS NULL AND gone IS NULL ORDER BY at DESC LIMIT 50`).all()
     .map(r => ({ id: r.id, name: r.agent, label: r.label, place: r.place, at: r.at ? iso(r.at) : null, why: r.why ?? 'You left it off the board', running: r.id !== null && r.gone === null }));
@@ -140,4 +140,4 @@ export function rosterView(db, { now = Date.now(), joinAfter = 2 * MINUTE, auto 
 
 /** What the owner's board adds to an agent that was found running. `connected` means that it has been in touch since it was started, so it can read its messages. */
 export const programs = db => new Map(db.prepare('SELECT d.*, a.at AS contact FROM discovered d LEFT JOIN agents a ON a.name = d.name WHERE d.name IS NOT NULL').all()
-  .map(d => [d.name, { id: d.id, label: d.label, place: d.place, since: iso(d.started), ended: d.gone === null ? null : iso(d.gone), connected: d.contact >= d.started }]));
+  .map(d => [d.name, { id: d.id, harness: d.harness, label: d.label, place: d.place, since: iso(d.started), ended: d.gone === null ? null : iso(d.gone), connected: d.contact >= d.started }]));
