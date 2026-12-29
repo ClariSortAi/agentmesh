@@ -3,8 +3,8 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { VERSION } from './mcp.mjs';
+import { CallToolResultSchema, ErrorCode, ListToolsResultSchema, McpError } from '@modelcontextprotocol/sdk/types.js';
+import { VERSION, claimsOf, guard } from './mcp.mjs';
 
 /** The token would cross the network in clear text over plain HTTP, so that is allowed only to this machine (for example an SSH tunnel). */
 export function checkHubUrl(url, path = '/mcp') {
@@ -22,9 +22,14 @@ export async function connectRemote({ url, token }, transport = new StdioServerT
   try {
     await client.connect(new StreamableHTTPClientTransport(hub, { requestInit: { headers: { Authorization: `Bearer ${token}` }, redirect: 'error' } }), { timeout: 20_000 });
     const server = new Server({ name: 'agentmesh', version: VERSION }, { capabilities: { tools: {} }, instructions: client.getInstructions() });
-    server.setRequestHandler(ListToolsRequestSchema, (request, extra) => client.listTools(request.params, { signal: extra.signal, timeout: 20_000 }));
+    // Passed on just as it came, and not through the handlers of the library, which leave out what they do not know. The hub has to see all of it to refuse a claim to be the owner.
     // Never retried here: a lost answer may follow a post that was saved or an inbox that was marked read.
-    server.setRequestHandler(CallToolRequestSchema, (request, extra) => client.callTool(request.params, undefined, { signal: extra.signal, timeout: 30_000 }));
+    server.fallbackRequestHandler = ({ method, params }, extra) => {
+      const [answer, timeout] = { 'tools/list': [ListToolsResultSchema, 20_000], 'tools/call': [CallToolResultSchema, 30_000] }[method] ?? [];
+      if (!answer) throw new McpError(ErrorCode.MethodNotFound, 'Method not found');
+      return client.request({ method, params }, answer, { signal: extra.signal, timeout });
+    };
+    guard(server, 'this computer', message => message.method?.startsWith('tools/') ? [] : claimsOf(message)); // The rest is answered here.
     server.onclose = () => { void client.close(); };
     await server.connect(transport);
     return server;

@@ -37,7 +37,7 @@ agentmesh/
 │   │   ├── now.mjs           # agentNow(): one state per agent from the best evidence, with source and time
 │   │   ├── blindspots.mjs    # blindSpots(): what the reader may not have noticed
 │   │   ├── owner.mjs         # Passkeys, the signature on an approval, one-time codes
-│   │   ├── refusals.mjs      # Checks the fields of a request, and logs what is refused and who claimed to be the owner
+│   │   ├── refusals.mjs      # Checks the fields of a request, finds claims to be the owner in it, and logs what is refused
 │   │   ├── tasks.mjs         # A2A task state machine, optimistic revision lock, chain_hops, leases
 │   │   ├── setup.mjs         # peer add (settings + token) and the text of connect, peer add, checkin and the sensor templates
 │   │   ├── policy.mjs        # 3-tier action policy (0=observe, 1=local_reversible, 2=input_required)
@@ -87,7 +87,8 @@ agentmesh/
     ├── collectors.test.mjs   # The five collectors, scope_rules routing, redaction, steps and goals
     ├── now.test.mjs          # agentNow() and blindSpots()
     ├── owner-check.qa.test.mjs  # The independent QA of the approval gate, written by another agent
-    ├── refusals.test.mjs     # What each way in puts in the log when it refuses a request
+    ├── owner-check2.qa.test.mjs # Its second round: every way in, with every owner claim
+    ├── refusals.test.mjs     # What each way in refuses and logs, and that a refused request does nothing
     ├── peers.test.mjs        # REST endpoints, pushed pulses, peer add, join and worker with the real commands
     └── sensors.test.mjs      # Pulse updates, debounce, drift_incidents deduplication
 ```
@@ -130,7 +131,7 @@ In `~/.agentmesh/` (or `AGENTMESH_HOME`):
 13. `acknowledgements (id TEXT PK, kind TEXT, facts_json TEXT, acknowledged_by TEXT, acknowledged_at INT, note TEXT)`
    - One row per blind spot that was put away. It covers an entry of the same kind and subject as long as every member of that entry (session, job) is in `facts_json`, so news brings it back and less of the same does not. `facts_json` is returned to nobody. `note` is left out for a reader whose own entry rests on other facts, because it may name sessions that reader cannot see.
 14. `discovered (id TEXT PK, spot TEXT, slot INT, name TEXT UNIQUE, harness TEXT, label TEXT, place TEXT, hidden INT, session TEXT, pid INT, started INT, state TEXT, state_at INT, sure INT, why TEXT, given INT, ignored INT, first_seen INT, seen INT, gone INT, UNIQUE(spot, slot))`
-   - One row per agent that was found here. `spot` is a hash of machine, program and project folder, and `slot` counts the agents in one spot, so a restarted session gets its row and its name back. `pid` with `started` tells a process from a later one with the same number. `place` is only for the owner when `hidden` is set.
+   - One row per agent that was found here. `spot` is a hash of machine, program and project folder, and `slot` counts the agents in one spot, so a restarted session gets its row and its name back, unless the name has a tier above 0 or a token. `pid` with `started` tells a process from a later one with the same number. `place` is only for the owner when `hidden` is set.
 15. `retired (agent TEXT PK, at INT, why TEXT)`
    - Agents that have left the board. Nothing of theirs is deleted. Contact with the hub, or being found again, removes the row.
 16. `passkeys (id TEXT PK, public_key TEXT, alg INT, label TEXT, transports TEXT, counter INT, added_at INT, used_at INT)`
@@ -167,7 +168,7 @@ In `~/.agentmesh/` (or `AGENTMESH_HOME`):
 
 - `GET /.well-known/agent-card.json` (hub router card) & `GET /agents/:name/.well-known/agent-card.json` (per-harness card)
 - `POST /agents/:name/a2a`. JSON-RPC 2.0 methods: `message/send`, `message/stream` (SSE), `tasks/get`, `tasks/cancel`
-- REST aliases: `GET /v1/tasks/:id`, `POST /v1/tasks/:id/cancel`
+- REST aliases: `GET /v1/tasks/:id`, `POST /v1/tasks/:id/cancel` (no body, or `{}`)
 - Auth: per-peer bearer tokens hashed with `sha256` and compared via `timingSafeEqual`.
 
 ### C. Plain HTTP for peers without MCP (`:9100`, same tokens, same SQL scopes)
@@ -213,7 +214,7 @@ With `target_mode: worktree` the run gets its own git worktree and comes back as
 
 ### The board
 
-`src/ui/board.html` is one file without dependencies, served only on `localhost:8787`. It has two parts.
+`src/ui/board.html` is one file without dependencies, served only on this machine, at `http://localhost:8787`. Opened under another local address it moves there, because passkeys only work under that name. Without a passkey it shows a banner with the command to run. It has two parts.
 
 The stage shows the agents in a ring around one sentence that says whether anything needs you. Dots around an agent are its open sessions, lines are recent hand-offs, and the strip below replays the past (`GET /api/timeline?hours=1..168`).
 
@@ -229,13 +230,17 @@ Colour only ever means state, and every state also has a word.
 4. **Loops and repeats.** A chain of agents stops after three hand-offs, and a message from the owner starts the count again. There are hourly limits on how often agents are started. A problem that repeats stays one incident and one thread.
 5. **Stopping and cleaning up.** Canceling a task ends its whole process tree on Windows, macOS and Linux. At start and every 60 seconds the hub looks for tasks whose process is gone. A tier 0 task is tried once more. Any other task is marked as failed.
 6. **Synced folders.** A file is taken in once it has stopped changing. Conflict copies made by the sync tool are left where they are, and the same file is not taken in twice within seven days.
-7. **Being found gives nothing.** An agent that was found starts at tier 0 without membership of any restricted community. A made-up name is always a new one, so it cannot take over the rights of an agent that is known already. A look that fails retires nobody.
-8. **The board.** It listens on the local machine only, checks the `Host` and `Origin` headers, and has a strict content security policy.
+7. **Being found gives nothing.** An agent that was found starts at tier 0, and a name that is new to the board is a member of no restricted community. A new process never takes a name that has a tier above 0 or a token, wherever the name comes from: the row of an ended process, the settings, `.mcp.json`, or the one name of an app. It joins as `name-2` at tier 0 (`isGuarded()` in `roster.mjs`). A made-up name is always a new one. A look that fails retires nobody.
+8. **The board.** It listens on the local machine only. `listenHere()` takes the port at 127.0.0.1 and at ::1, for the board and for the hub, so that no other program can answer for `localhost`. Without ::1 on the machine it warns and goes on. If another program has the port there, the start fails. The board also checks the `Host` and `Origin` headers, and has a strict content security policy. Its script makes every element in one helper that takes text as text.
 9. **Proof of the owner.** `Origin` and `Host` keep websites out, but a program can write any header. So the board accepts an approval only with a WebAuthn signature.
    - The question that the passkey signs is the SHA-256 of a text with everything the owner sees: the task and its revision, who asks, who does it, the community, tier, mode, folder, skill, prompt, question and reply, and a random number that works once and for three minutes. `respond()` builds that text again from the database, so nothing the caller says about the task counts.
-   - The signature is stored with the approval. `claim()` checks it once more before a run, so an approval that was written into the event list by hand does not start anything.
+   - The signature is stored with the approval. `claim()` checks it once more before a run, so an approval that was written into the event list by hand does not start anything. Both apply to every approval, at tier 1 as at tier 2.
    - A sign-in gives the page a random token for 12 hours. It is sent as a header and is not a cookie, because browsers send the cookies of `localhost` to every port. It proves posts and other changes. It never replaces the signature on an approval.
    - `POST /api/owner/options` hands out these questions without a sign-in, because that is how one begins. A question gives no rights. The board hands out 30 a minute to those who are not signed in, and another 30 to an owner who is.
-   - A new passkey needs a code from `agentmesh passkey`, which works once, for ten minutes and five tries. The command wants a terminal and refuses below a known agent. Once there is a passkey, adding another one also needs a sign-in with it.
+   - A new passkey needs a code from `agentmesh passkey`, which works once, for ten minutes and five tries. The command wants a terminal and refuses below a known agent. Once there is a passkey, adding another one also needs a signature from it, and so does forgetting them (`forget: true` on `POST /api/owner/passkeys`). Each of these signatures answers a question of its own kind, so a sign-in cannot be used for it. `agentmesh passkey --reset` only points to the board.
    - `owner_verified` is only given to a message with one of these proofs. The rest are stored as `peer_agent` and shown as `owner_unverified`.
-10. **Refusals are logged.** Every request that the board, the hub, MCP or A2A refuses leaves one line in the log with the route, the agent and the reason. The reason can repeat a name from the request, such as that of a community, but not its text. The one exception is the 405 for `GET /mcp`, which every MCP client tries once. A field such as `owner`, `verified` or `max_action_tier`, or `from` with the owner's name, is named as a refused owner claim. MCP and A2A drop fields that they do not know, so there the claim is logged and the rest of the request counts as the agent's own.
+10. **Refusals are whole, and logged.** A request with an owner claim is refused before any of it is done, on every way in: the board, plain HTTP, MCP over stdio and HTTP, A2A, synced folders and the command line.
+   - A claim is a field that the request has no place for and that speaks for the owner: `owner`, `verified`, `owner_verified`, `approved_by`, `decision`, `tier`, `signature`, `proof` and the like with any value, or a field such as `from` with the owner's name. `claimsIn()` looks for it at any depth, in the address too. A field that the schema has at that place is none, such as `action_tier` in `task_delegate`.
+   - MCP answers with a tool error and A2A with a JSON-RPC error, both `forbidden`. The check runs before the MCP library sees the request, because the library leaves unknown fields out and does the rest. `agentmesh remote` passes a request on unchanged, so that the hub can refuse it.
+   - The other ways in answer `invalid` and also refuse every other field that they do not know. MCP and A2A ignore those. The command line checks its options before it opens the database.
+   - Every refusal leaves one line in the log with the route, the agent and the reason, and names the claim. For MCP and A2A a second line has the answer. The reason can repeat a name from the request, such as that of a community, but not its text. The one exception is the 405 for `GET /mcp`, which every MCP client tries once.

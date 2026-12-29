@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { runInNewContext } from 'node:vm';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { openDb } from '../src/core/db.mjs';
@@ -15,6 +16,8 @@ import { timeline } from '../src/core/brief.mjs';
 import { claimWake, history, inbox, listThreads, markMail, post, status } from '../src/core/forum.mjs';
 import { OWNER, SYSTEM, defineCommunity, grantTier } from '../src/core/scopes.mjs';
 import { claim, delegate, finish, pause } from '../src/core/tasks.mjs';
+import { discovery } from '../src/discovery/index.mjs';
+import { parseConfig } from '../src/core/config.mjs';
 import { kickoff, serveBoard } from '../src/edges/web-board.mjs';
 import { addressOf } from './helpers/localhost.mjs';
 import { softKey } from './helpers/passkey.mjs';
@@ -49,9 +52,51 @@ test('the page runs only its own script, and text can never become markup', asyn
   assert.deepEqual(used.filter(name => !ids.has(name) && name !== 'wires'), [], 'the script only looks up elements that the page has, or makes itself');
 });
 
+test('markup in a name, a message, a task or the reason for a possible agent stays text', async t => {
+  const evil = '<img src=x onerror=alert(1)><script>alert(2)</script>', dir = mkdtempSync(join(tmpdir(), 'mesh-')), db = openDb(join(dir, 'mesh.db')), at = Date.now() - 600_000;
+  const found = [{ sure: true, spot: 'a', base: ['claude', 'shop'], why: null }, { sure: false, spot: 'b', base: ['newbot'], why: evil }].map((over, i) => ({ pid: 10 + i, started: at, at, harness: 'x', label: evil, place: evil, silent: false, hidden: false, session: null, state: 'running', wanted: [{ name: evil }].slice(1), ...over }));
+  const server = serveBoard({ db, discovery: discovery(db, { config: parseConfig(''), look: async () => ({ agents: found, processes: [] }) }) }, { port: 0 }), base = await addressOf(server);
+  t.after(async () => { server.closeAllConnections(); await new Promise(done => server.close(done)); db.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); });
+  const call = async (path, body) => { const r = await fetch(base + path, body && { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify(body) }); return { status: r.status, type: r.headers.get('content-type'), guard: r.headers.get('x-content-type-options'), text: await r.text() }; };
+  await call('/api/discover', {});
+  assert.throws(() => status(db, evil, 'x'), /names are/, 'no agent can have such a name');
+  assert.equal((await call('/api/kickoff', { title: 'x', body: 'x', agents: [evil] })).status, 400);
+  status(db, 'claude-shop', evil); grantTier(db, 'claude-shop', 2);
+  const { thread } = post(db, 'claude-shop', { title: evil, body: evil }); delegate(db, 'claude-shop', { target: 'claude-shop', prompt: evil, tier: 2 });
+  for (const path of ['/api/agents', '/api/discover', '/api/threads', `/api/threads/${thread}`, '/api/attention', '/api/timeline']) {
+    const { status: code, type, guard, text } = await call(path);
+    assert.deepEqual([path, code, type, guard, text.includes('onerror')], [path, 200, 'application/json; charset=utf-8', 'nosniff', true], 'it is sent as data, which no browser reads as a page');
+  }
+  const { text: html } = await call('/'), script = /<script>([\s\S]*)<\/script>/.exec(html)[1];
+  assert.ok(!html.includes('onerror'), 'nothing from an agent is in the page itself');
+  assert.doesNotMatch(script, /(?:inner|outer)HTML|insertAdjacentHTML|setHTML|document\.write|DOMParser|createContextualFragment|srcdoc|\beval\(|new Function|javascript:/);
+  assert.deepEqual([...script.matchAll(/createElement(?:NS)?\(([^)]*)\)/g)].map(m => m[1]), ['tag', "'http://www.w3.org/2000/svg', tag"], 'every element is made in one of two places');
+  for (const [, tag] of script.matchAll(/(?<![\w$.])h\(([^,)]+)/g)) assert.match(tag, /^(?:'[a-z][a-z0-9]*'|tag|[^']*\? '[a-z0-9]+' : '[a-z0-9]+')$/, 'the kind of an element never comes from a text');
+  // The part of the page that turns words into elements, with a document that only notes what it is asked to make.
+  const made = [], node = tag => { const el = { tag, kids: [], attrs: {}, append: (...kids) => el.kids.push(...kids), setAttribute: (key, value) => { el.attrs[key] = value; }, addEventListener() {}, classList: { add() {} } }; made.push(el); return el; };
+  const part = (from, to) => { const i = script.indexOf(from), j = script.indexOf(to, i); assert.ok(i >= 0 && j > i, from); return script.slice(i, j); };
+  const render = runInNewContext(`const HUMAN = 'owner';${part('function h(', 'function s(')}${part('const TOKENS =', "// The owner's passkey.")};renderBody`, { document: { createElement: node, createTextNode: text => text }, URL, console: { warn() {} } });
+  render(`${evil} **${evil}** \`${evil}\` @${evil} https://x.example/"${evil} javascript:alert(3)`);
+  const words = made.flatMap(el => el.kids).filter(kid => typeof kid === 'string').join('');
+  assert.deepEqual([...new Set(made.map(el => el.tag))].sort(), ['a', 'code', 'div', 'strong'], 'no element of the text');
+  assert.equal(words.split('<img src=x onerror=alert(1)>').length, 6, 'it is all there to read');
+  assert.deepEqual(made.flatMap(el => Object.entries(el.attrs)).filter(([key, value]) => /^on|^src/.test(key) || /^javascript/i.test(value)), []);
+});
+
+test('without a passkey the board says which command to run', async t => {
+  const { base, get, signIn } = await board(t), html = await (await fetch(base)).text(), [, banner] = /<section class="setup" id="passkey-hint"[^>]*hidden>([\s\S]*?)<\/section>/.exec(html);
+  assert.match(banner, /Nothing can be approved yet[\s\S]*<code>agentmesh passkey<\/code>[\s\S]*#\/passkey/);
+  assert.match(html, /\$\('passkey-hint'\)\.hidden = Boolean\(mine\.length\)/, 'it goes once there is a passkey');
+  assert.match(html, /location\.hostname !== 'localhost'\)[^\n]*location\.replace/, 'an address where no passkey works leads to the one where they do');
+  const view = await get('/api/owner');
+  assert.deepEqual([view.status, view.address, view.passkeys, view.signed_in], [200, base, [], false], 'without an error');
+  await signIn();
+  assert.equal((await get('/api/owner')).passkeys.length, 1);
+});
+
 test('only this machine, by its own name, reaches the board', async t => {
   const { port, send, db } = await board(t);
-  assert.equal(await raw(port, { headers: { host: `localhost:${port}` } }), 200);
+  for (const name of ['localhost', '127.0.0.1', '[::1]']) assert.equal(await raw(port, { headers: { host: `${name}:${port}` } }), 200);
   for (const host of ['evil.example', `evil.example:${port}`, 'localhost', `localhost:${port + 1}`]) assert.equal(await raw(port, { headers: { host } }), 404, host);
   const hello = { title: 'Hi', body: 'hello' };
   assert.equal((await send('/api/posts', hello, { origin: 'https://evil.example' })).status, 403);

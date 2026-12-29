@@ -9,6 +9,7 @@ import { dirname, join, parse as parsePath } from 'node:path';
 import { z } from 'zod';
 import { MeshError, tx } from '../core/db.mjs';
 import { MAX_BODY, inbox, peek, post, register } from '../core/forum.mjs';
+import { claimInvalid, claimsIn, refused } from '../core/refusals.mjs';
 import { KEY_TTL_MS, delegate, listTasks, respond } from '../core/tasks.mjs';
 
 const MAX_FILE = 128 * 1024;
@@ -18,6 +19,16 @@ const drop = z.union([
   z.strictObject({ task: z.strictObject({ target: name, prompt: z.string().min(1).max(100_000), tier: z.number().int().min(0).max(2).optional(), workspace: z.string().optional(), community: name.optional(), skill: z.string().max(64).optional() }) }),
   z.strictObject({ answer: z.strictObject({ task_id: z.string(), revision: id, reply: z.string().min(1).max(MAX_BODY) }) }),
 ]);
+
+/** What a .json file asks for. */
+function read(text) {
+  let value;
+  try { value = JSON.parse(text); } catch { throw new MeshError('invalid', 'The file is not valid JSON'); } // Without the reason, because that quotes the file.
+  const claims = claimsIn(value, drop), { success, data } = drop.safeParse(value);
+  if (claims.length) throw claimInvalid(claims, 'The file');
+  if (!success) throw new MeshError('invalid', 'The file needs "body", or "task" with "target" and "prompt", or "answer" with "task_id", "revision" and "reply"');
+  return data;
+}
 
 const isTransfer = file => /^[.~]/.test(file) || !/\.(json|md|txt)$/i.test(file); // Hidden, half-synced (.tmp, .part, .icloud) or not meant for us.
 
@@ -51,7 +62,7 @@ export function startFolderDrop(db, { path, agent }, { repos = [], pollMs = 5000
   const written = new Map(), passed = new Set();
 
   const act = (file, text) => {
-    const input = parsePath(file).ext.toLowerCase() === '.json' ? drop.parse(JSON.parse(text)) : { body: text.trim(), title: text.trim().split('\n', 1)[0].replace(/^#+\s*/, '').slice(0, 200) };
+    const input = parsePath(file).ext.toLowerCase() === '.json' ? read(text) : { body: text.trim(), title: text.trim().split('\n', 1)[0].replace(/^#+\s*/, '').slice(0, 200) };
     if (input.task) return delegate(db, agent, { ...input.task, repos, surface: 'folder' });
     if (input.answer) return respond(db, agent, { id: input.answer.task_id, expectedRevision: input.answer.revision, reply: input.answer.reply, surface: 'folder' });
     return post(db, agent, { ...input, artifact: true });
@@ -85,9 +96,9 @@ export function startFolderDrop(db, { path, agent }, { repos = [], pollMs = 5000
         takeIn(file, readFileSync(from, 'utf8').replace(/^\uFEFF/, ''));
       } catch (error) {
         if (['EBUSY', 'EPERM', 'EACCES', 'ENOENT'].includes(error.code)) { console.error(`agentmesh: ${agent}'s folder: ${file} is not readable yet (${error.code})`); continue; }
-        if (!(error instanceof MeshError || error instanceof z.ZodError || error instanceof SyntaxError)) throw error;
-        reason = error instanceof z.ZodError ? 'The file needs "body", or "task" with "target" and "prompt", or "answer" with "task_id", "revision" and "reply"' : error.message;
-        console.error(`agentmesh: ${agent}'s folder: refused ${file}: ${error.message}`);
+        if (!(error instanceof MeshError)) throw error;
+        reason = error.message;
+        refused(`${agent}'s folder: refused ${file}`, reason, error.claims);
       }
       const stamp = stampOf(Date.now());
       try {

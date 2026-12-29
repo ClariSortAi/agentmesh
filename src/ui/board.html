@@ -273,6 +273,10 @@ pre{max-block-size:26rem;overflow:auto;padding:.9rem 1.1rem;border-radius:.8rem;
 .agent-program code,#passkey-view code{color:var(--ink)}
 .agent-program .btn{margin-block:.7rem .2rem;margin-inline-end:1.1rem}
 #passkey-view p{max-inline-size:60ch;margin-block:.6rem}
+.setup{margin-block-end:2.2rem;padding:1.2rem 1.6rem 1.3rem;border-radius:1.4rem;background:var(--tint)}
+.setup h2{font-size:1.6rem}
+.setup p{max-inline-size:60ch;margin-block:.5rem}
+.setup code{display:inline-block;padding:.5rem .8rem;border-radius:.6rem;background:var(--paper);color:var(--ink);font:1rem/1.4 var(--mono);user-select:all}
 #passkey-code{max-inline-size:14rem;font-family:var(--mono);letter-spacing:.06em}
 .agent-say>.source{margin-block-start:.1rem;font-size:.8125rem}
 h3.part{margin-block:2.75rem .4rem;font-size:1.0625rem;font-weight:650}
@@ -360,13 +364,18 @@ body:not([data-view=home]) .sheet{border-radius:0;margin:0;min-block-size:100dvh
   <p class="notice" id="notice" role="status" hidden></p>
   <div class="scroll" id="scroll">
     <section class="view" id="home-view" aria-labelledby="list-h">
+      <section class="setup" id="passkey-hint" aria-labelledby="setup-h" hidden>
+        <h2 id="setup-h">One step left: add your passkey</h2>
+        <p>Nothing can be approved yet. Open a new terminal window, outside of every agent, and run:</p>
+        <p><code>agentmesh passkey</code></p>
+        <p>It shows a code. <a href="#/passkey">Type the code here</a></p>
+      </section>
       <div class="asks" id="needs"></div>
       <section id="missed" aria-labelledby="missed-h" hidden><div class="list-head"><h2 id="missed-h" tabindex="-1">You may be missing</h2></div><ul class="missed" id="missed-list"></ul></section>
       <details id="away" hidden><summary id="away-h"></summary><ul class="missed" id="away-list"></ul></details>
       <section id="sessions" aria-labelledby="sess-h" hidden><div class="list-head"><h2 id="sess-h">Open sessions</h2><button type="button" class="link" id="sess-all" aria-controls="sess-list" hidden></button></div><ul class="sess" id="sess-list"></ul></section>
       <section id="found" aria-labelledby="found-h" hidden><div class="list-head"><h2 id="found-h" tabindex="-1">Running, not on the board</h2></div><ul class="missed" id="found-list"></ul></section>
       <details id="gone" hidden><summary id="gone-h"></summary><ul class="missed" id="gone-list"></ul></details>
-      <p class="quiet" id="passkey-hint" hidden>Nothing can be approved yet. <a href="#/passkey">Add your passkey</a></p>
       <div class="list-head"><h2 id="list-h" tabindex="-1">Conversations</h2><button type="button" class="link" id="mark-read" hidden>Mark all read</button></div>
       <nav aria-label="Rooms"><ul class="rooms" id="rooms"></ul></nav>
       <p class="quiet" id="list-status">Loading conversations</p>
@@ -419,7 +428,7 @@ body:not([data-view=home]) .sheet{border-radius:0;margin:0;min-block-size:100dvh
         <label for="passkey-code">Code from the terminal</label>
         <input type="text" id="passkey-code" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="20" enterkeyhint="go">
         <p class="error" id="passkey-error" role="alert" hidden></p>
-        <div class="form-row"><button type="submit" class="btn main" id="passkey-add">Add a passkey</button></div>
+        <div class="form-row"><button type="submit" class="btn main" id="passkey-add">Add a passkey</button><button type="button" class="link" id="passkey-forget" hidden>Forget all passkeys</button></div>
       </form>
     </section>
   </div>
@@ -429,6 +438,7 @@ body:not([data-view=home]) .sheet{border-radius:0;margin:0;min-block-size:100dvh
 <script>
 (() => {
 'use strict';
+if (location.hostname !== 'localhost') { const home = new URL(location.href); home.hostname = 'localhost'; return location.replace(home); } // Passkeys work under that name only, and not at 127.0.0.1.
 const HUMAN = 'owner', HUB = 'agentmesh';
 const SLUG = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const LEAD = /^@([a-z0-9][a-z0-9-]{0,31})(?![a-z0-9-])/; // The server addresses a post by this leading @name.
@@ -878,6 +888,7 @@ function drawPasskey() {
   box.hidden = !mine.length;
   box.replaceChildren(...mine.map(k => h('li', null, h('b', null, k.label), h('p', null, 'Added', timeEl(k.added, ' '), k.used ? timeEl(k.used, ', last used ') : ''))));
   setText($('passkey-how'), `${mine.length ? 'To add another one' : 'To get a code'}, run this in a terminal of your own. It does not work in a terminal that an agent opened.`);
+  $('passkey-forget').hidden = !mine.length;
   $('passkey-form').hidden = !here || !canPasskey(); $('passkey-where').hidden = here && canPasskey();
   $('passkey-where').replaceChildren(...(here ? ['This browser cannot use passkeys. Open this page in another one.'] : ['Passkeys do not work at this address. Open ', h('a', { href: `${address}/#/passkey` }, address), ' instead.']));
 }
@@ -894,6 +905,19 @@ $('passkey-form').addEventListener('submit', async event => {
     await refresh(); location.hash = '#/';
   } catch (problem) { showError(error, problem.message, problem.passkey ? add : code); }
   add.removeAttribute('aria-disabled');
+});
+/** One of the passkeys has to sign for it, so the question of the browser is the second look. */
+$('passkey-forget').addEventListener('click', async ({ currentTarget: button }) => {
+  const { error } = passkeyForm;
+  if (button.getAttribute('aria-disabled')) return;
+  error.hidden = true; button.setAttribute('aria-disabled', 'true');
+  try {
+    const { prove } = await api('/api/owner/options', { for: 'forget' });
+    await api('/api/owner/passkeys', { forget: true, proof: await askPasskey(prove) });
+    notice('Every passkey is forgotten. Nothing can be approved until you add one.');
+    await refresh();
+  } catch (problem) { showError(error, problem.message, button); }
+  button.removeAttribute('aria-disabled');
 });
 const said = a => (typeof a.workingOn === 'string' && a.workingOn.trim()) || (typeof a.summary === 'string' ? a.summary.trim() : '');
 

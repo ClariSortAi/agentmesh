@@ -13,11 +13,11 @@ import { MAX_NOTE, acknowledge, bringBack, spots } from '../core/blindspots.mjs'
 import { agentNow } from '../core/now.mjs';
 import { programs, rosterView } from '../core/roster.mjs';
 import { hasPasskey } from '../core/owner.mjs';
-import { check, checkJson, refused } from '../core/refusals.mjs';
+import { check, checkJson, checkQuery, claimInvalid, refused } from '../core/refusals.mjs';
 import { OWNER } from '../core/scopes.mjs';
 import { listSessions } from '../core/sessions.mjs';
 import { cancel, listTasks, respond } from '../core/tasks.mjs';
-import { readBody, sendJson } from '../protocols/http.mjs';
+import { checkNoBody, listenHere, readBody, sendJson } from '../protocols/http.mjs';
 import { proof, signIn, signInInputs } from './sign-in.mjs';
 
 const name = z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/, 'use 1-32 lowercase letters, digits or hyphens');
@@ -60,7 +60,7 @@ export function serveBoard({ db, host = hostname(), starts = [], discovery = nul
   const { html, csp } = loadPage(page);
   // A tunnel or a hostile website can also reach a loopback port, but it arrives with a different Host header.
   const isLocal = req => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress)
-    && [`localhost:${server.address().port}`, `127.0.0.1:${server.address().port}`].includes((req.headers.host ?? '').toLowerCase());
+    && ['localhost', '127.0.0.1', '[::1]'].some(name => `${name}:${server.address().port}` === (req.headers.host ?? '').toLowerCase());
 
   const origin = () => `http://localhost:${server.address().port}`, owner = signIn(db, origin);
   const said = db.prepare('SELECT sender, body FROM messages WHERE id = ?');
@@ -101,6 +101,7 @@ export function serveBoard({ db, host = hostname(), starts = [], discovery = nul
       const { running, joined, known, left } = await discovery.look({ all: true });
       return { running, joined, known, left };
     }
+    if (path === '/api/tasks/respond' && input.proof && input.decision !== 'approve') throw claimInvalid(['proof'], 'Only an approval has a signature');
     if (path === '/api/tasks/respond') return { task: respond(db, OWNER, { id: input.id, expectedRevision: input.revision, reply: input.reply, decision: input.decision, surface: 'board', proven, proof: input.proof && owner.approval(input.proof), origin: origin() }) };
     const { task, kill } = cancel(db, OWNER, { id: input.id, surface: 'board', proven });
     if (kill?.host === host) await reconcile(db, { host });
@@ -112,6 +113,8 @@ export function serveBoard({ db, host = hostname(), starts = [], discovery = nul
     try {
       if (!isLocal(req)) { refuse(`It was sent to "${req.headers.host}", which is not the address of the board`); return res.writeHead(404).end(); }
       const { pathname: path, searchParams } = new URL(req.url, 'http://localhost');
+      checkQuery(searchParams);
+      if (req.method !== 'POST') await checkNoBody(req);
       if (req.method === 'GET' && path === '/') {
         return res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': csp, 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'cache-control': 'no-store' }).end(html);
       }
@@ -131,5 +134,5 @@ export function serveBoard({ db, host = hostname(), starts = [], discovery = nul
       if (!res.headersSent) sendJson(res, 500, { error: 'The hub hit an internal error; its log has the details' });
     }
   });
-  return server.listen(port, '127.0.0.1');
+  return listenHere(server, port);
 }

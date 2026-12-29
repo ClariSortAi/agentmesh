@@ -112,6 +112,51 @@ test('an approval that was written past the hub does not start the task', async 
   assert.ok(LOG.some(line => line.includes(bare.task_id)));
 });
 
+test('a tier 1 task that has to be approved needs the passkey too, and only runs as it was signed', async t => {
+  const { db, send, enroll, approve, key, waits } = await board(t), mine = key(), stateOf = task => getTask(db, OWNER, task.task_id).state;
+  await enroll(mine);
+  const { session } = await send('/api/owner/sign-in', { proof: mine.get((await send('/api/owner/options', { for: 'sign-in' })).prove) }), inside = { 'x-agentmesh-session': session };
+  const local = (prompt, workspace) => delegate(db, 'alpha', { target: 'beta', prompt, tier: 1, workspace, repos: [] }), task = local('Fix the typo');
+  assert.deepEqual([task.action_tier, waits(task)], [1, true]);
+  const answer = { id: task.task_id, revision: task.revision, decision: 'approve' };
+  assert.deepEqual([(await send('/api/tasks/respond', answer)).status, (await send('/api/tasks/respond', answer, inside)).status, waits(task)], [403, 403, true], 'being signed in is not enough');
+  const other = local('Fix the other typo'), { prove } = await send('/api/owner/options', { for: 'approve', id: other.task_id, revision: other.revision }, inside);
+  assert.deepEqual([(await send('/api/tasks/respond', { ...answer, proof: mine.get(prove) }, inside)).status, waits(task)], [403, true], 'nor is a signature for another task');
+  assert.equal((await approve(mine, task)).task.state, 'submitted');
+  assert.equal(claim(db, 'beta', { host: 'test-host' }).id, task.task_id);
+  // Everything that the worker goes by is part of what was signed.
+  for (const [column, value] of Object.entries({ input_prompt: 'Delete everything', target: 'alpha', action_tier: 2, workspace: join(tmpdir(), 'elsewhere'), target_mode: 'worktree', skill: 'deploy', requester: 'beta', community: 'lounge' })) {
+    const changed = local(`Change ${column}`, join(tmpdir(), 'signed'));
+    assert.equal((await approve(mine, changed)).task.state, 'submitted');
+    db.prepare(`UPDATE tasks SET ${column} = ? WHERE id = ?`).run(value, changed.task_id);
+    assert.deepEqual([claim(db, column === 'target' ? 'alpha' : 'beta', { host: 'test-host' }), stateOf(changed)], [null, 'failed'], column);
+  }
+  const moved = local('Moved'), events = db.prepare("SELECT payload_json FROM task_events WHERE task_id = ? AND kind = 'approved'").get(task.task_id).payload_json;
+  addEvent(db, moved.task_id, 'approved', OWNER, JSON.parse(events), 'board'); db.prepare("UPDATE tasks SET state = 'submitted' WHERE id = ?").run(moved.task_id);
+  assert.deepEqual([claim(db, 'beta', { host: 'test-host' }), stateOf(moved)], [null, 'failed'], 'the approval of another task');
+});
+
+test('forgetting the passkeys takes a signature of one of them', async t => {
+  const { db, dir, send, enroll, key } = await board(t), mine = key(), intruder = key(), ask = what => send('/api/owner/options', { for: what }), left = () => passkeys(db).length;
+  assert.equal((await ask('forget')).code, 'passkey_needed');
+  const { create } = await ask('add');
+  assert.deepEqual([(await send('/api/owner/passkeys', { code: newCode(db), label: 'x', credential: mine.create(create), proof: { id: 'a', authenticatorData: 'a', clientDataJSON: 'a', signature: 'a' } })).status, left()], [400, 0], 'a signature where there can be none is refused');
+  await enroll(mine);
+  const { session } = await send('/api/owner/sign-in', { proof: mine.get((await ask('sign-in')).prove) }), inside = { 'x-agentmesh-session': session };
+  for (const [body, status] of [[{ forget: true }, 400], [{ forget: true, proof: {} }, 400], [{ forget: true, proof: intruder.get((await ask('forget')).prove) }, 403], [{ forget: true, proof: mine.get((await ask('sign-in')).prove) }, 403], [{ forget: true, label: 'x', proof: mine.get((await ask('forget')).prove) }, 400], [{ forget: false, proof: mine.get((await ask('forget')).prove) }, 400]]) {
+    assert.deepEqual([(await send('/api/owner/passkeys', body, inside)).status, left()], [status, 1], JSON.stringify(body).slice(0, 80));
+  }
+  const good = { forget: true, proof: mine.get((await ask('forget')).prove) };
+  assert.deepEqual([await send('/api/owner/passkeys', good), left()], [{ status: 200, forgot: 1 }, 0]);
+  assert.equal((await send('/api/owner/passkeys', good)).status, 403, 'it works once');
+  assert.equal(history(db, OWNER).at(-1).title, 'The passkeys were forgotten');
+  assert.equal((await enroll(key())).status, 200, 'then the owner can begin again');
+  assert.equal((await send('/api/posts', { title: 'x', body: 'x' }, inside)).status, 401, 'the old sign-in ended with the old passkeys');
+  const { status: exit, stderr } = spawnSync(process.execPath, ['--no-warnings', CLI, 'passkey', '--reset'], { encoding: 'utf8', env: { ...process.env, AGENTMESH_HOME: dir, AGENTMESH_AGENT: 'codex', AGENTMESH_SELF: '' } });
+  assert.deepEqual([exit, left()], [1, 1]);
+  assert.match(stderr, /only for the owner, at a terminal.*AGENTMESH_AGENT is set to "codex".*could approve its own work.*Open a new terminal window.*agentmesh passkey/s, 'an agent is told in plain words why, and the owner what to do');
+});
+
 test('once there is a passkey, nobody speaks for the owner without a sign-in', async t => {
   const { db, send, enroll, wipe, key, waits } = await board(t), mine = key(), hello = { title: 'Hi', body: 'Do this now' };
   assert.equal((await send('/api/posts', hello)).status, 200, 'before that the board works');

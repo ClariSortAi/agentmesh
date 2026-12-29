@@ -6,7 +6,7 @@ import { listAgents } from '../core/brief.mjs';
 import { MeshError } from '../core/db.mjs';
 import { touch } from '../core/forum.mjs';
 import { reconcile } from '../core/reconciler.mjs';
-import { check, ownerClaims, refused, unknownFields } from '../core/refusals.mjs';
+import { check, claimRefused, claimsIn, refused } from '../core/refusals.mjs';
 import { cancel, delegate, getTask, isSettled, respond, waitForTask } from '../core/tasks.mjs';
 import { MAX_WAIT_SECONDS, VERSION } from './mcp.mjs';
 
@@ -22,6 +22,7 @@ const message = z.object({
 });
 const sendParams = z.object({ message, configuration: z.object({ blocking: z.boolean().optional() }).optional() });
 const taskParams = z.object({ id: z.string() });
+const methods = { 'message/send': sendParams, 'message/stream': sendParams, 'tasks/get': taskParams, 'tasks/cancel': taskParams };
 
 const wireState = state => state.replace('_', '-'); // input_required is "input-required" in A2A.
 const text = value => [{ kind: 'text', text: value }];
@@ -110,10 +111,15 @@ export async function handleRpc(ctx, me, target, body, res) {
   const refuse = (id, error, method) => answer({ id, error: rpcError(error, me, method) });
   let request;
   try { request = JSON.parse(body); } catch { return refuse(null, new RpcError(-32700, 'The request is not valid JSON'), 'request'); } // Without the reason, because that quotes the body.
+  const method = String(request?.method), claims = claimsIn(request, { shape: { jsonrpc: null, id: null, method: null, params: Object.hasOwn(methods, method) ? methods[method] : null } });
   const rpcId = ['string', 'number'].includes(typeof request?.id) ? request.id : null;
+  if (claims.length) { // A2A allows more fields than these. One that speaks for the owner stops the request before it does anything.
+    const error = claimRefused(claims);
+    refused(`A2A ${method} from ${me}`, 'nothing of it was done', claims);
+    return refuse(rpcId, error, method);
+  }
   if (request?.jsonrpc !== '2.0' || typeof request.method !== 'string' || rpcId === null) return refuse(rpcId, new RpcError(-32600, 'Send one JSON-RPC 2.0 request with an id'), 'request');
-  const { params } = request, claims = [[params, sendParams], [params?.message, message], [params?.message?.metadata, metadata]].flatMap(([value, { shape }]) => ownerClaims(unknownFields(value, shape)));
-  if (claims.length) refused(`A2A ${request.method} from ${me}`, `the rest counts as the words of ${me}`, claims); // A2A allows more fields than these, so they do not stop the request. They have no effect.
+  const { params } = request;
   try {
     touch(ctx.db, me);
     agentCard(ctx.db, '', target); // Refuses an unknown agent before anything else.

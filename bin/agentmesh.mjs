@@ -13,10 +13,11 @@ import { acknowledge } from '../src/core/blindspots.mjs';
 import { agentBrief, listAgents } from '../src/core/brief.mjs';
 import { TEMPLATE, applyConfig, issueToken, loadConfig, loadPeerTokens, loadTokens } from '../src/core/config.mjs';
 import { meshHome, openDb } from '../src/core/db.mjs';
-import { inbox, insertMessage, listThreads, post, readThread, register } from '../src/core/forum.mjs';
-import { hasPasskey, newCode, passkeys, removePasskeys } from '../src/core/owner.mjs';
+import { inbox, listThreads, post, readThread, register } from '../src/core/forum.mjs';
+import { hasPasskey, newCode, passkeys } from '../src/core/owner.mjs';
 import { startReconciler } from '../src/core/reconciler.mjs';
-import { OWNER, SYSTEM, assertAgent, callerOf } from '../src/core/scopes.mjs';
+import { ownerClaims, refused } from '../src/core/refusals.mjs';
+import { assertAgent, callerOf } from '../src/core/scopes.mjs';
 import { HARNESS, addPeer, automation, bridgeText, checkInText, connectText, peerSetup, scheduleText, sensorFor } from '../src/core/setup.mjs';
 import { signatures } from '../src/discovery/signatures.mjs';
 import { installForGood, installedPrograms, isTemporary, packageOf } from '../src/discovery/connect.mjs';
@@ -24,7 +25,7 @@ import { discovery } from '../src/discovery/index.mjs';
 import { loadDrivers, startWorker } from '../src/drivers/worker.mjs';
 import { startFolderDrop } from '../src/edges/folder-drop.mjs';
 import { serveBoard } from '../src/edges/web-board.mjs';
-import { listening, serveHub } from '../src/protocols/http.mjs';
+import { HERE, listening, serveHub } from '../src/protocols/http.mjs';
 import { VERSION, meshServer } from '../src/protocols/mcp.mjs';
 import { checkHubUrl, connectRemote } from '../src/protocols/remote.mjs';
 import { assignSensors, startPushing } from '../src/sensors/push.mjs';
@@ -41,7 +42,7 @@ On the hub machine
   discover [--dry-run] [--json]
                             find every agent that runs on this computer and put it on the board, at tier 0
   passkey [--reset]         a code for adding a passkey on the board, which is what approves work. Only for you, in your own
-                            terminal (--reset forgets every passkey, for when you have lost yours)
+                            terminal (--reset shows how to forget every passkey, which one of them has to sign)
   init                      only create the settings folder and database
   worker                    run queued tasks with the agents that have a driver in mesh.yaml
   connect <agent> [--write] show how to connect an agent on this machine, and a sensor that watches it
@@ -75,6 +76,27 @@ Anywhere on the hub machine
 Started by agents, not by you
   mcp                       MCP over stdio, as AGENTMESH_AGENT
   remote                    MCP over stdio, forwarded to the hub from "join"`;
+
+const flag = { type: 'boolean' }, word = { type: 'string' };
+/** The options of every command, and how many words it takes. Anything else is refused before the command reads or writes. */
+const TAKES = {
+  up: [0, { yes: { ...flag, short: 'y' }, 'no-open': flag }], start: [0, { open: flag }], discover: [0, { 'dry-run': flag, json: flag }], passkey: [0, { reset: flag }], init: [0], worker: [0], doctor: [0], ui: [0],
+  connect: [1, { write: flag }], checkin: [1, { commands: flag, write: flag, at: word }], peer: [2, { tier: word, communities: { ...word, multiple: true }, url: word }], token: [1], join: [1],
+  send: [Infinity, { to: word, community: word, title: word, re: word }], brief: [Infinity, { hours: word }], inbox: [0], read: [1, { community: word, limit: word }], ack: [1, { note: word }], mcp: [0], remote: [0], version: [0], help: [Infinity],
+};
+/** What was typed after a command: { values, positionals }. The error for something that does not belong there carries the owner claims in it. */
+function typed(command, args) {
+  const [words, options = {}] = TAKES[command];
+  try {
+    const { values, positionals } = parseArgs({ args, options, allowPositionals: words > 0 });
+    if (positionals.length > words) throw new Error(`Unexpected argument '${positionals[words]}'. "agentmesh help" shows what ${command} takes`);
+    return { values, positionals };
+  } catch (error) {
+    const { tokens } = parseArgs({ args, options, strict: false, allowPositionals: true, tokens: true }), after = i => tokens[i + 1]?.kind === 'positional' ? tokens[i + 1].value : true; // "--from owner" is the same as "--from=owner".
+    error.claims = tokens.flatMap((token, i) => token.kind === 'option' && !Object.hasOwn(options, token.name) ? ownerClaims({ [token.name]: token.value ?? after(i) }) : []);
+    throw error;
+  }
+}
 
 const home = meshHome(), self = fileURLToPath(import.meta.url), print = text => console.log(text);
 const remoteFile = join(home, 'remote.json');
@@ -120,12 +142,12 @@ async function connectPrograms(ask) {
   } finally { db.close(); }
 }
 
-async function up(args) {
-  const { values } = parseArgs({ args, options: { yes: { type: 'boolean', short: 'y' }, 'no-open': { type: 'boolean' } } }), ask = async question => values.yes || confirm(question);
+async function up({ values }) {
+  const ask = async question => values.yes || confirm(question);
   if (isTemporary(self)) {
     if (await ask('Your agents need AgentMesh to stay in one place. Install it now with "npm install -g"?')) {
       print('Installing AgentMesh.');
-      const installed = await installForGood(packageOf(self)), child = spawn(process.execPath, [...process.execArgv, installed, 'up', ...args], { stdio: 'inherit' });
+      const installed = await installForGood(packageOf(self)), child = spawn(process.execPath, [...process.execArgv, installed, ...process.argv.slice(2)], { stdio: 'inherit' });
       for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => {}); // The installed copy gets it too, and ends first.
       return new Promise((done, fail) => { child.once('error', fail); child.once('exit', code => { process.exitCode = code ?? 0; done(); }); });
     }
@@ -133,11 +155,11 @@ async function up(args) {
   }
   if (prepare()) print(`Created your settings in ${home}`);
   if (!isTemporary(self)) await connectPrograms(ask);
-  await discover([]);
+  await discover();
   const config = loadConfig(home), drivers = Object.values(config.agents).some(agent => agent.driver);
   if (await isOurs(config.board.port)) { print(`\nAgentMesh is already running: http://localhost:${config.board.port}/`); if (!values['no-open']) openBoard(config.board.port); return; }
   print('');
-  await start(values['no-open'] ? [] : ['--open'], { worker: drivers });
+  await start({ values: { open: !values['no-open'] } }, { worker: drivers });
   await offerPasskey(config);
   print('Press Ctrl+C to stop.');
 }
@@ -150,8 +172,7 @@ async function isOurs(port) {
   }
 }
 
-async function start(args, { worker: withWorker = false } = {}) {
-  const { values: { open } } = parseArgs({ args, options: { open: { type: 'boolean' } } });
+async function start({ values: { open } }, { worker: withWorker = false } = {}) {
   if (prepare()) print(`Created your settings in ${home}`);
   const config = loadConfig(home), db = openDb(), context = { db, repos: config.repos }, ends = [() => db.close()];
   const end = async () => { for (const step of ends.splice(0).reverse()) await step(); };
@@ -175,7 +196,7 @@ async function start(args, { worker: withWorker = false } = {}) {
   }
   print([`Board: http://localhost:${board.address().port}/ (this machine only)`, `Hub:   http://${config.hub.host}:${hub.address().port}/mcp`,
     config.discovery.auto && 'Agents that run on this computer join the board by themselves (discovery in mesh.yaml)', watching.running && `Sensors: ${watching.running} running`, Object.keys(config.folders).length && `Synced folders: ${Object.keys(config.folders).join(', ')}`].filter(Boolean).join('\n'));
-  if (!['127.0.0.1', '::1', 'localhost'].includes(config.hub.host)) console.error('Warning: the hub is reachable from the network over plain HTTP, so tokens can be read in transit. Prefer a tunnel or an HTTPS proxy.');
+  if (!HERE.includes(config.hub.host)) console.error('Warning: the hub is reachable from the network over plain HTTP, so tokens can be read in transit. Prefer a tunnel or an HTTPS proxy.');
   if (open) openBoard(board.address().port);
   if (withWorker) {
     const child = spawn(process.execPath, [...process.execArgv, self, 'worker'], { stdio: 'inherit' }), over = new Promise(done => { child.once('exit', done); child.once('error', error => { console.error(`agentmesh: the worker did not start: ${error.message}`); done(); }); });
@@ -188,8 +209,8 @@ async function start(args, { worker: withWorker = false } = {}) {
 const age = since => { const minutes = Math.max(0, Math.round((Date.now() - Date.parse(since)) / 60_000)); return minutes < 90 ? `${minutes} min` : minutes < 48 * 60 ? `${Math.round(minutes / 60)} h` : `${Math.round(minutes / 1440)} days`; };
 
 /** Works with and without a running hub. Private projects are only named to a person at a terminal. */
-async function discover(args) {
-  const { values } = parseArgs({ args, options: { 'dry-run': { type: 'boolean' }, json: { type: 'boolean' } } }), dry = values['dry-run'], person = !process.env.AGENTMESH_AGENT && process.stdin.isTTY;
+async function discover({ values = {} } = {}) {
+  const dry = values['dry-run'], person = !process.env.AGENTMESH_AGENT && process.stdin.isTTY;
   prepare();
   const db = openDb();
   try {
@@ -203,7 +224,7 @@ async function discover(args) {
     const rows = agents.map(a => [a.name ?? '-', a.program, a.project ?? (a.private ? '(private)' : '-'), age(a.since), told[a.status] ?? `possible agent. ${a.why}. Add it on the board if it is one`]), wide = [0, 1, 2, 3].map(i => Math.max(...[['NAME', 'PROGRAM', 'PROJECT', 'RUNNING'], ...rows].map(row => row[i].length)));
     print([['NAME', 'PROGRAM', 'PROJECT', 'RUNNING', ''], ...rows].map(row => row.map((cell, i) => i < 4 ? cell.padEnd(wide[i]) : cell).join('  ').trimEnd()).join('\n'));
     const count = n => `${n} agent${n === 1 ? '' : 's'}`;
-    print(`\n${dry ? `${count(joined.size)} would join. Nothing was saved.` : joined.size ? `${count(joined.size)} joined. Unless your settings say otherwise, that is at tier 0: they can read and discuss. To allow one more, set its tier in ${join(home, 'mesh.yaml')}.` : 'Nobody new.'}${result.left.length ? `\nLeft the board: ${result.left.join(', ')}.` : ''}`);
+    print(`\n${dry ? `${count(joined.size)} would join. Nothing was saved.` : joined.size ? `${count(joined.size)} joined at tier 0: they can read and discuss. To allow one more, give it a fixed name with AGENTMESH_AGENT, and that name a tier in ${join(home, 'mesh.yaml')}.` : 'Nobody new.'}${result.left.length ? `\nLeft the board: ${result.left.join(', ')}.` : ''}`);
     if (!dry) print('While "agentmesh start" runs, the board keeps this list up to date. An agent can read its messages once it is connected: agentmesh connect <name>');
   } finally { db.close(); }
 }
@@ -221,23 +242,22 @@ async function ownName() {
   } finally { db.close(); }
 }
 
-/** Stops unless a person opened this terminal. An agent with a code could add a passkey of its own and then approve its own work. */
+/** Stops unless a person opened this terminal. An agent with a code could add a passkey of its own and then approve its own work. db: leave it out to ask only what needs no look at the programs that run. */
 async function onlyOwner(db, config) {
-  const how = 'Open a terminal window of your own and run it there, so that it is certain that no agent did it';
-  if (process.env.AGENTMESH_AGENT || process.env.AGENTMESH_SELF || !process.stdin.isTTY || !process.stdout.isTTY) throw new Error(`This is only for the owner, at a terminal. ${how}.`);
-  const program = await seeker(db, config).startedBy(process.pid);
-  if (program) throw new Error(`${program} opened this terminal. ${how}.`);
+  const agent = process.env.AGENTMESH_AGENT || process.env.AGENTMESH_SELF, program = !agent && process.stdin.isTTY && process.stdout.isTTY && db && await seeker(db, config).startedBy(process.pid);
+  const why = agent ? `An agent is running this command (AGENTMESH_AGENT is set to "${agent}")` : !process.stdin.isTTY || !process.stdout.isTTY ? 'A program is running this command, not a person at a terminal' : program && `${program} opened this terminal`;
+  if (why) throw Object.assign(new Error(`This is only for the owner, at a terminal of their own. ${why}, and an agent that gets a code could approve its own work. Nothing was changed. Open a new terminal window yourself, outside of every agent, and run there: agentmesh passkey`), { why });
 }
 const codeText = (code, port) => `Your code: ${code}  (for 10 minutes, once)\nType it on the board: http://localhost:${port}/#/passkey`;
 
-async function passkey(args) {
-  const { values } = parseArgs({ args, options: { reset: { type: 'boolean' } } }), config = loadConfig(home), db = openDb();
+async function passkey({ values }) {
+  await onlyOwner(); // Before anything is opened.
+  const config = loadConfig(home), db = openDb();
   try {
     await onlyOwner(db, config);
     if (!values.reset) return print(`${codeText(newCode(db), config.board.port)}\nThe board then asks for your face, finger or PIN${hasPasskey(db) ? ', first with a passkey that you already have' : ''}.`);
-    const count = removePasskeys(db);
-    if (count) insertMessage(db, { sender: SYSTEM, recipient: OWNER, community: 'general', title: 'The passkeys were reset', body: 'Somebody ran "agentmesh passkey --reset" in a terminal. Until you add a passkey again, nothing can be approved.', trust: 'peer_agent' });
-    print(count ? `Forgot ${count} passkey(s). Nothing can be approved until you add one: agentmesh passkey` : 'There was no passkey.');
+    if (!hasPasskey(db)) return print('There is no passkey to forget. To add one: agentmesh passkey');
+    throw new Error(`Only a passkey that you have can sign for that. Open http://localhost:${config.board.port}/#/passkey and choose "Forget all passkeys". If you have lost every one of them, SECURITY.md in the AgentMesh repository says what to do`);
   } finally { db.close(); }
 }
 /** At the end of "up": the code, or how to get one. */
@@ -246,13 +266,12 @@ async function offerPasskey(config) {
   try {
     if (hasPasskey(db)) return;
     let refused = false;
-    try { await onlyOwner(db, config); } catch (error) { refused = true; print(`\nNobody can approve work yet. To change that, run "agentmesh passkey" in a terminal of your own. (${error.message.split('. ')[0]}.)`); }
+    try { await onlyOwner(db, config); } catch (error) { refused = true; print(`\nNobody can approve work yet. To change that, run "agentmesh passkey" in a terminal of your own. (${error.why ?? error.message}.)`); }
     if (!refused) print(`\nTo approve work, add a passkey, such as Windows Hello or Touch ID.\n${codeText(newCode(db), config.board.port)}`);
   } finally { db.close(); }
 }
 
-function connect(args) {
-  const { values, positionals: [agent] } = parseArgs({ args, allowPositionals: true, options: { write: { type: 'boolean' } } });
+function connect({ values, positionals: [agent] }) {
   assertAgent(agent);
   if (isTemporary(self)) throw new Error(`npx keeps AgentMesh in a temporary folder, so an agent would lose its connection when npm cleans up. Install it first, then run this again:\n  ${INSTALL}`);
   const db = openDb();
@@ -270,8 +289,7 @@ function connect(args) {
 }
 
 /** The hint goes to stderr, so that the prompt alone can be piped into a scheduler. */
-function checkin(args) {
-  const { values: { at = '8:20', ...values }, positionals: [agent] } = parseArgs({ args, allowPositionals: true, options: { commands: { type: 'boolean' }, write: { type: 'boolean' }, at: { type: 'string' } } });
+function checkin({ values: { at = '8:20', ...values }, positionals: [agent] }) {
   assertAgent(agent);
   const text = checkInText(agent, self, values), time = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(at);
   if (!time) throw new Error('--at must be a time such as 8:20');
@@ -289,9 +307,8 @@ function checkin(args) {
   print(`Saved ${sidecar}\nIt is switched off. Turn on "AgentMesh check-in" in the Automations tab of Google Antigravity.`);
 }
 
-function peer([action, ...args]) {
-  const { values, positionals: [name, ...rest] } = parseArgs({ args, allowPositionals: true, options: { tier: { type: 'string' }, communities: { type: 'string', multiple: true }, url: { type: 'string' } } });
-  if (action !== 'add' || !name || rest.length) throw new Error('Usage: agentmesh peer add <name> [--tier 0|1|2] [--communities a,b] [--url https://hub]');
+function peer({ values, positionals: [action, name] }) {
+  if (action !== 'add' || !name) throw new Error('Usage: agentmesh peer add <name> [--tier 0|1|2] [--communities a,b] [--url https://hub]');
   if (values.tier !== undefined && !/^[012]$/.test(values.tier)) throw new Error('--tier must be 0, 1 or 2');
   if (values.url) checkHubUrl(values.url, '/');
   mkdirSync(home, { recursive: true, mode: 0o700 });
@@ -317,7 +334,7 @@ function joined() {
   return { tokens: {}, ...saved };
 }
 
-async function join_([url]) {
+async function join_({ positionals: [url] }) {
   const token = process.env.AGENTMESH_TOKEN;
   if (!url || !token) throw new Error('Set AGENTMESH_TOKEN to the token from "agentmesh peer add <name>" on the hub, then run: agentmesh join <hub-url>');
   checkHubUrl(url);
@@ -449,32 +466,31 @@ const commands = {
   checkin,
   peer,
   passkey,
-  token([agent]) { print(`Token for ${assertAgent(agent)} (shown once here, stored in ${join(home, 'secrets.json')}):\n${issueToken(agent, home)}\nRestart the hub to use it.`); },
+  token({ positionals: [agent] }) { print(`Token for ${assertAgent(agent)} (shown once here, stored in ${join(home, 'secrets.json')}):\n${issueToken(agent, home)}\nRestart the hub to use it.`); },
   join: join_,
   doctor,
   ui() {
     print(openBoard(loadConfig(home).board.port));
   },
-  send(args) {
-    const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { to: { type: 'string' }, community: { type: 'string' }, title: { type: 'string' }, re: { type: 'string' } } });
+  send({ values, positionals }) {
     if (!positionals.length) throw new Error('Usage: agentmesh send [--to agent] [--community name] [--title text] [--re id] <message>  (- as the message reads it from a pipe)');
-    const me = caller(), typed = positionals.join(' '), body = typed === '-' ? readFileSync(0, 'utf8').trim() : typed;
+    const me = caller(), said = positionals.join(' '), body = said === '-' ? readFileSync(0, 'utf8').trim() : said;
     print(JSON.stringify(withDb(db => post(db, me, { ...values, re: values.re && Number(values.re), body }))));
   },
-  brief(args) {
-    const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { hours: { type: 'string' } } });
-    print(JSON.stringify(withDb(db => agentBrief(db, caller(), { agent: positionals.join(' ') || undefined, hours: Number(values.hours ?? 24) })), null, 2));
+  brief({ values, positionals }) {
+    const me = caller();
+    print(JSON.stringify(withDb(db => agentBrief(db, me, { agent: positionals.join(' ') || undefined, hours: Number(values.hours ?? 24) })), null, 2));
   },
-  inbox() { print(JSON.stringify({ messages: withDb(db => inbox(db, caller())) }, null, 2)); },
-  read(args) {
-    const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { community: { type: 'string' }, limit: { type: 'string' } } }), id = Number(positionals[0]), limit = Number(values.limit ?? 20);
-    if (positionals.length > 1 || (positionals.length && !(Number.isInteger(id) && id > 0)) || !(Number.isInteger(limit) && limit > 0)) throw new Error('Usage: agentmesh read [thread] [--community name] [--limit n]');
-    print(JSON.stringify(withDb(db => positionals.length ? readThread(db, caller(), id) : { threads: listThreads(db, caller(), values.community, limit) }), null, 2));
+  inbox() { const me = caller(); print(JSON.stringify({ messages: withDb(db => inbox(db, me)) }, null, 2)); },
+  read({ values, positionals }) {
+    const id = Number(positionals[0]), limit = Number(values.limit ?? 20), me = caller();
+    if ((positionals.length && !(Number.isInteger(id) && id > 0)) || !(Number.isInteger(limit) && limit > 0)) throw new Error('Usage: agentmesh read [thread] [--community name] [--limit n]');
+    print(JSON.stringify(withDb(db => positionals.length ? readThread(db, me, id) : { threads: listThreads(db, me, values.community, limit) }), null, 2));
   },
-  ack(args) {
-    const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { note: { type: 'string' } } });
-    if (positionals.length !== 1) throw new Error('Usage: agentmesh ack <id> [--note "text"]');
-    print(JSON.stringify(withDb(db => acknowledge(db, caller(), { id: positionals[0], note: values.note }))));
+  ack({ values, positionals: [id] }) {
+    if (!id) throw new Error('Usage: agentmesh ack <id> [--note "text"]');
+    const me = caller();
+    print(JSON.stringify(withDb(db => acknowledge(db, me, { id, note: values.note }))));
   },
   async mcp() {
     if (!process.env.AGENTMESH_AGENT) throw new Error('Set AGENTMESH_AGENT to this agent\'s name');
@@ -486,12 +502,18 @@ const commands = {
     if (agent && !Object.hasOwn(remote.tokens, agent)) throw new Error(`This machine has no token for "${agent}"`);
     await connectRemote({ url: remote.url, token: agent ? remote.tokens[agent] : remote.token });
   },
+  version() { print(VERSION); },
+  help() { print(USAGE); },
 };
 
-const [command, ...args] = process.argv.slice(2);
+const [asked = 'help', ...args] = process.argv.slice(2), command = { '--version': 'version', '-v': 'version', '--help': 'help', '-h': 'help' }[asked] ?? asked;
 try {
-  if (process.env.AGENTMESH_AGENT === 'auto' && ['mcp', 'send', 'brief', 'inbox', 'read', 'ack'].includes(command)) process.env.AGENTMESH_AGENT = await ownName();
-  if (Object.hasOwn(commands, command ?? '')) await commands[command](args);
-  else if (['version', '--version', '-v'].includes(command)) print(VERSION);
-  else { print(USAGE); if (command && !['help', '--help', '-h'].includes(command)) process.exitCode = 1; }
-} catch (error) { console.error(`agentmesh: ${error.message}`); process.exitCode = 1; }
+  if (Object.hasOwn(commands, command)) {
+    const input = typed(command, args); // Before anything else, also before "auto" looks for the name of this agent and puts it on the board.
+    if (process.env.AGENTMESH_AGENT === 'auto' && ['mcp', 'send', 'brief', 'inbox', 'read', 'ack'].includes(command)) process.env.AGENTMESH_AGENT = await ownName();
+    await commands[command](input);
+  } else { print(USAGE); process.exitCode = 1; }
+} catch (error) {
+  if (error.claims?.length) refused(command, error.message, error.claims); else console.error(`agentmesh: ${error.message}`);
+  process.exitCode = 1;
+}

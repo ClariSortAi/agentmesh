@@ -8,7 +8,7 @@ import { agentBrief, listAgents } from '../core/brief.mjs';
 import { MeshError } from '../core/db.mjs';
 import { MAX_BODY, claimWake, history, inbox, peek, post, status, touch, wakeable } from '../core/forum.mjs';
 import { reconcile } from '../core/reconciler.mjs';
-import { ownerClaims, refused, unknownFields } from '../core/refusals.mjs';
+import { claimRefused, claimsIn, refused } from '../core/refusals.mjs';
 import { assertAgent } from '../core/scopes.mjs';
 import { cancel, delegate, getTask, listTasks, respond, waitForTask } from '../core/tasks.mjs';
 
@@ -43,23 +43,40 @@ function pushMail(server, db, me, pollMs) {
   server.server.onclose = () => clearInterval(timer);
 }
 
-/** The MCP library refuses some requests before they reach a tool, and drops the fields that a tool does not have. This puts both into the log, for every kind of connection. */
-function logRefusals(server, me, tools) {
-  const connect = server.connect.bind(server);
+const failed = (title, me, error) => { refused(`${title} refused for ${me}`, error.message); return { isError: true, content: [{ type: 'text', text: JSON.stringify({ error: error.code, status: error.status, message: error.message }) }] }; };
+
+/** The owner claims in one MCP request. tools: the fields that each tool takes. What a program says about itself when it connects is its own name and abilities, and no claim. */
+export const claimsOf = ({ method, params }, tools = new Map()) => method === 'initialize' ? claimsIn({ ...params, capabilities: null }, { shape: { clientInfo: { shape: { name: null } } } })
+  : claimsIn(params, { shape: { name: null, arguments: { shape: tools.get(params?.name) ?? {} } } });
+
+/**
+ * Stands between a connection and the MCP library, for every kind of connection. The library drops the fields that a tool does not have and does the rest,
+ * so a request that speaks for the owner is answered here and never gets that far. What the library refuses by itself goes into the log here too.
+ */
+export function guard(server, me, look) {
+  const connect = server.connect.bind(server), core = server.server ?? server;
   server.connect = transport => {
-    const send = transport.send.bind(transport);
-    transport.onmessage = ({ method, params }) => { // The library calls this one first, and then its own.
-      const claims = method === 'tools/call' && tools.has(params?.name) ? ownerClaims(unknownFields(params.arguments, tools.get(params.name))) : [];
-      if (claims.length) refused(`${params.name} from ${me}`, `the rest counts as the words of ${me}`, claims);
-    };
-    transport.send = (message, options) => {
+    const send = (message, options) => {
       const reason = message.error?.message ?? (message.result?.isError && message.result.content[0].text);
       if (reason && !reason.startsWith('{')) refused(`MCP request refused for ${me}`, reason); // JSON is an answer of a tool below, which is in the log already.
-      return send(message, options);
+      return transport.send(message, options);
     };
-    return connect(transport);
+    const pass = next => (message, extra) => {
+      const { id: asked, method, params } = message, claims = look(message);
+      if (!claims.length) return next(message, extra);
+      const what = method === 'tools/call' ? String(params.name) : `MCP ${method}`, error = claimRefused(claims);
+      refused(`${what} from ${me}`, 'nothing of it was done', claims);
+      const answer = failed(what, me, error);
+      if (asked === undefined) return; // A notification gets no answer.
+      transport.send({ jsonrpc: '2.0', id: asked, ...(method === 'tools/call' ? { result: answer } : { error: { code: -32602, message: error.message } }) }, { relatedRequestId: asked })
+        .catch(problem => console.error(`agentmesh: could not answer ${me}:`, problem));
+    };
+    return connect(new Proxy(transport, {
+      get: (own, key) => key === 'send' ? send : typeof own[key] === 'function' ? own[key].bind(own) : own[key],
+      set: (own, key, value) => { own[key] = key === 'onmessage' && value ? pass(value) : value; return true; },
+    }));
   };
-  server.server.onerror = error => refused(`MCP message refused for ${me}`, error instanceof SyntaxError ? 'It is not valid JSON' : error.message);
+  core.onerror = error => refused(`MCP message refused for ${me}`, error instanceof SyntaxError ? 'It is not valid JSON' : error.message);
 }
 
 /** ctx: { db, repos }. `me` comes from a token or the local environment, never from a tool argument. */
@@ -68,16 +85,16 @@ export function meshServer({ db, repos = [], host = hostname(), channel = false,
   const server = new McpServer({ name: 'agentmesh', version: VERSION }, { instructions: instructions(me), ...(channel && { capabilities: { experimental: { 'claude/channel': {} } } }) });
   if (channel) pushMail(server, db, me, pollMs);
   const tools = new Map();
-  logRefusals(server, me, tools);
+  guard(server, me, message => claimsOf(message, tools));
   const tool = (title, description, inputSchema, annotations, run) => tools.set(title, inputSchema) && server.registerTool(title, { description, inputSchema, annotations: { openWorldHint: false, ...annotations } }, async args => {
-    const reply = (value, isError = false) => ({ ...(isError && { isError }), content: [{ type: 'text', text: JSON.stringify(value) }] });
     try {
       touch(db, me);
-      return reply({ ...await run(args), ...peek(db, me) });
+      const done = await run(args);
+      return { content: [{ type: 'text', text: JSON.stringify({ ...done, ...peek(db, me) }) }] };
     } catch (error) {
-      if (error instanceof MeshError) { refused(`${title} refused for ${me}`, error.message); return reply({ error: error.code, status: error.status, message: error.message }, true); }
+      if (error instanceof MeshError) return failed(title, me, error);
       console.error(`agentmesh: ${title} failed for ${me}:`, error);
-      return reply({ error: 'internal', status: 500, message: 'The hub hit an internal error; its log has the details' }, true);
+      return { isError: true, content: [{ type: 'text', text: JSON.stringify({ error: 'internal', status: 500, message: 'The hub hit an internal error; its log has the details' }) }] };
     }
   });
   const reads = { readOnlyHint: true }, writes = { readOnlyHint: false, destructiveHint: false };
