@@ -18,7 +18,7 @@ const UNDO = Symbol('undo');
 export function discovery(db, { config, sensors = [], tokens = [], look: search = scan, host = hostname(), home = null, self = null, installed = installedPrograms }) {
   const { auto, every, join_after: joinAfter, retire_after: after, names, harnesses, ignore: skip } = config.discovery, configured = Object.entries(config.agents);
   const known = new Set([...configured.map(([name]) => name), ...Object.keys(config.folders), ...tokens]), keep = new Set([...configured.filter(([, a]) => a.driver || a.keep).map(([name]) => name), ...Object.keys(config.folders), ...tokens]);
-  const options = { host, joinAfter, every, reserved: known }, programs = signatures(home), find = () => search({ known: programs, sensors, isOpen: room => isOpen(db, room), names, harnesses, ignore: skip });
+  const options = { host, joinAfter, every, reserved: known }, programs = signatures(home), find = more => search({ known: programs, sensors, isOpen: room => isOpen(db, room), names, harnesses, ignore: skip, ...more });
   let queue = Promise.resolve();
   const next = job => { const turn = queue.then(job); queue = Promise.allSettled([turn]); return turn; }; // The caller gets an error. The next one in line goes ahead.
   const apply = ({ agents }, more) => { const result = syncRoster(db, agents, { ...options, auto, ...more }), left = retireStopped(db, { after, keep, known }); return { running: agents.length, ...result, left }; };
@@ -60,8 +60,8 @@ export function discovery(db, { config, sensors = [], tokens = [], look: search 
       syncRoster(db, seen.agents, { ...options, auto, only: me.pid });
       return db.prepare('SELECT name FROM discovered WHERE pid = ? AND gone IS NULL').get(me.pid)?.name ?? null;
     }),
-    /** The program that a process was started by, when it is or may be an agent. Null for a terminal that a person opened. */
-    startedBy: pid => next(async () => { const seen = await find(), line = new Set(lineOf(seen.processes, pid).map(p => p.pid)); return seen.agents.find(a => line.has(a.pid))?.label ?? null; }),
+    /** The program that a process was started by, when it is or may be an agent. Null for a terminal that a person opened. An agent that the owner keeps off the board counts too. */
+    startedBy: pid => next(async () => { const seen = await find({ ignore: [] }), line = new Set(lineOf(seen.processes, pid).map(p => p.pid)); return seen.agents.find(a => line.has(a.pid))?.label ?? null; }),
     /** Looks now and then at every interval, until the function it returns is called. */
     start() {
       if (!auto) return async () => {};

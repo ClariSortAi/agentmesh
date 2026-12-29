@@ -342,6 +342,14 @@ test('a command finds out which agent started it', async t => {
   assert.deepEqual(names(db), ['claude-shop'], 'only the one that asked has joined');
 });
 
+test('a terminal that an agent opened is told apart from one that a person opened', async t => {
+  const { db } = mesh(t), shell = 'C:\\Program Files\\PowerShell\\7\\pwsh.exe', node = '"C:\\Program Files\\nodejs\\node.exe" agentmesh.mjs passkey';
+  const processes = [proc(1, 'C:\\Windows\\explorer.exe', { ppid: 0 }), proc(2, '"C:\\Program Files\\WindowsApps\\Microsoft.WindowsTerminal_1_x64__8we\\WindowsTerminal.exe"', { ppid: 1 }), proc(3, `"${shell}"`, { ppid: 2 }), proc(4, node, { ppid: 3 }),
+    proc(12, 'C:\\Users\\me\\.local\\bin\\claude.exe', { ppid: 3 }), proc(13, `"${shell}" -c x`, { ppid: 12 }), proc(14, node, { ppid: 13 }), proc(22, '"C:\\Programs\\cursor\\Cursor.exe"', { ppid: 1 }), proc(23, `"${shell}"`, { ppid: 22 }), proc(24, node, { ppid: 23 })];
+  const finder = discovery(db, { config: config({ discovery: { ignore: ['claude-code'] } }), look: options => scan({ ...options, list: async () => processes, ports: async () => [], claudeHomes: [join(tmpdir(), 'no-such-home')] }) });
+  assert.deepEqual([await finder.startedBy(4), await finder.startedBy(14), await finder.startedBy(24)], [null, 'Claude Code', 'Cursor'], 'also one that the settings keep off the board, and an editor that may have an agent in it');
+});
+
 test('the settings keep agents with a driver or "keep", and give a found agent its tier', async t => {
   const { db } = mesh(t), settings = config({ agents: { runner: { driver: 'codex' }, loop: { keep: true }, 'shop-bot': { tier: 1 } } });
   applyConfig(db, settings);

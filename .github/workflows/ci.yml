@@ -104,6 +104,11 @@ jobs:
           grep -q 'AGENTMESH_AGENT=auto' steps.txt
           if grep -q _npx steps.txt; then exit 1; fi
           agentmesh doctor
+      - name: A person at a terminal gets a code for a passkey, and a script does not
+        run: |
+          if agentmesh passkey < /dev/null; then exit 1; fi
+          case "$RUNNER_OS" in Linux) script -qec 'agentmesh passkey' /dev/null > code.txt ;; macOS) script -q /dev/null agentmesh passkey > code.txt ;; *) exit 0 ;; esac
+          grep -q 'Your code: ' code.txt
       - name: Output
         if: always()
         run: cat "$HOME/clean/up.log"
