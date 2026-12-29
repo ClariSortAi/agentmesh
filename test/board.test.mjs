@@ -126,9 +126,27 @@ test('a message to an agent shows whether it was read, and who answers without b
   const beat = (name, age, health = 'ok') => db.prepare(`INSERT INTO agent_cards (name, health, last_heartbeat) VALUES (?, ?, ?)
     ON CONFLICT(name) DO UPDATE SET health = excluded.health, last_heartbeat = excluded.last_heartbeat`).run(name, health, Date.now() - age);
   beat('beta', 0); beat('gamma', 0, 'error'); beat('delta', 0);
+  const heartbeat = async () => (await get('/api/agents')).agents.find(a => a.name === 'beta').workerHeartbeat;
+  const at = await heartbeat();
+  assert.equal(Date.parse(at), db.prepare('SELECT last_heartbeat FROM agent_cards WHERE name = ?').get('beta').last_heartbeat);
+  status(db, 'beta', 'Reviewing');
+  assert.equal(await heartbeat(), at, 'a status post is separate from a worker heartbeat');
   assert.deepEqual(await answers(), ['beta'], 'it has to be healthy, and allowed to start for a message');
   beat('beta', 120_000);
   assert.deepEqual(await answers(), [], 'the worker has stopped');
+});
+
+test('a ring requires a new, recent heartbeat after the first update', () => {
+  const html = readFileSync(new URL('../src/ui/board.html', import.meta.url), 'utf8');
+  const fresh = runInNewContext(html.slice(html.indexOf('function newHeartbeat('), html.indexOf('function showHeartbeat(')) + ';newHeartbeat', { POLL: 5000 });
+  const now = Date.now(), at = new Date(now).toISOString(), prior = new Date(now - 20000).toISOString();
+  assert.equal(fresh(undefined, at, now), false);
+  assert.equal(fresh(at, at, now), false);
+  assert.equal(fresh(at, null, now), false);
+  assert.equal(fresh(at, prior, now), false);
+  assert.equal(fresh(null, prior, now), false);
+  assert.equal(fresh(prior, at, now - 5000), false);
+  assert.equal(fresh(prior, at, now + 5000), true);
 });
 
 test('the board shows threads and restricted communities, and posts as the owner', async t => {

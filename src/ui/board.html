@@ -98,6 +98,7 @@ a{color:inherit}
 .node a:hover .orb{scale:1.07}
 .label{display:grid;justify-items:center;margin-block-start:.4rem;padding:.15rem .4rem .3rem;border-radius:.6rem;background:var(--stage)} /* Lines pass behind the words. */
 .orb{position:relative}
+.beat{position:absolute;inset:-.2rem;border:2px solid #96ffe0;border-radius:50%;pointer-events:none}
 .sats i{position:absolute;inset:0;margin:auto;inline-size:calc(var(--orb)*.13);block-size:calc(var(--orb)*.13);border:max(1px,calc(var(--orb)*.022)) solid var(--on);border-radius:50%;background:var(--stage);transform:rotate(var(--turn)) translateY(calc(var(--orb)*-.63))} /* One dot for each open session. */
 .sats .working{background:var(--on)}
 .sats .waiting{border-color:var(--sun);background:var(--sun)}
@@ -1072,6 +1073,21 @@ function drawStage() {
   $('traffic').hidden = S.agents.length < 2 || S.route?.view === 'new';
   describeTrip(); drawNodes(); place(); drawSay(); drawStrip();
 }
+// Only a fresh worker heartbeat earns a ring. Last contact, sensor updates and redraws can all happen without one.
+function newHeartbeat(previous, value, now) {
+  const at = Date.parse(value);
+  return previous !== undefined && at > (Date.parse(previous) || 0) && at <= now && now - at < 3 * POLL;
+}
+function showHeartbeat(it, value, live) {
+  const before = it.heartbeat;
+  it.heartbeat = value;
+  if (!live || calm.matches || document.hidden || !newHeartbeat(before, value, Date.now())) return;
+  const wave = h('i', { class: 'beat', 'aria-hidden': 'true' });
+  it.orb.append(wave);
+  const pulse = wave.animate([{ opacity: .9, transform: 'scale(.95)' }, { opacity: 0, transform: 'scale(1.42)' }],
+    { duration: 1050, easing: 'cubic-bezier(.22,.65,.35,1)' });
+  pulse.onfinish = pulse.oncancel = () => wave.remove();
+}
 function drawNodes() {
   const composing = S.route?.view === 'new', chosen = new Set(composing ? picked() : []), focus = cast();
   const total = S.agents.reduce((n, a) => n + liveOf(a).length, 0);
@@ -1092,6 +1108,7 @@ function drawNodes() {
     const kind = now.lamp && now.lamp !== 'on' ? `is-${now.lamp}` : !a.lastSeen && now.word.startsWith('Not') ? 'is-away' : '';
     setClass(it.li, ['node', composing ? '' : kind, chosen.has(a.name) && 'pick', focus && !focus.has(a.name) && !['waiting', 'bad'].includes(now.lamp) && 'dim'].filter(Boolean).join(' '));
     it.li.classList.toggle('route-end', !!trip && (trip.from === a.name || trip.to === a.name));
+    showHeartbeat(it, a.workerHeartbeat, !composing && S.at == null);
     const live = composing || S.at != null ? [] : liveOf(a), dots = live.slice(0, 15).map(s => s.state), step = Math.min(26, 260 / Math.max(1, dots.length - 1));
     if (it.sats.dataset.key !== dots.join()) { it.sats.dataset.key = dots.join(); it.sats.replaceChildren(...dots.map((state, i) => { const dot = h('i', { class: state }); dot.style.setProperty('--turn', `${(i - (dots.length - 1) / 2) * step}deg`); return dot; })); } // Over the top, clear of the name below.
     setText(it.word, composing ? (chosen.has(a.name) ? 'Will be asked' : '') : now.word);
@@ -1298,7 +1315,9 @@ function initStage() {
     const last = R.traffic && currentTrip();
     if (last) fly(last.from, last.to, last.reply);
   });
-  calm.addEventListener('change', () => { if (calm.matches) $('transit').replaceChildren(); });
+  calm.addEventListener('change', () => {
+    if (calm.matches) { $('transit').replaceChildren(); for (const wave of $('nodes').querySelectorAll('.beat')) wave.remove(); }
+  });
   $('range').append(...RANGES.map(([hours, label, name]) => {
     const input = h('input', { type: 'radio', name: 'range', value: hours, 'aria-label': name });
     input.checked = hours === S.hours;
@@ -1360,7 +1379,8 @@ function drawAgent() {
   $('agent-write').hidden = !a && S.ready;
   drawProgram(a, gone);
   if (!a) { setText($('agent-meta'), gone ? `Not on the board any more. ${gone.why}, ${ago(gone.at)}.` : S.ready ? 'No agent has used this name yet.' : ''); $('agent-say').replaceChildren(); delete $('agent-say').dataset.key; $('agent-sess-h').hidden = $('agent-sess').hidden = true; if (gone) drawLog(name); else { $('agent-log').replaceChildren(); setText($('agent-log-h'), ''); agentKey = ''; } return; }
-  $('agent-meta').replaceChildren(h('span', { class: `flag ${a.now.lamp}` }, a.now.word), a.lastSeen && a.known.from !== 'contact' ? timeEl(String(a.lastSeen), 'last contact ') : '', a.harness ? h('span', null, `runs in ${a.harness}`) : '');
+  $('agent-meta').replaceChildren(h('span', { class: `flag ${a.now.lamp}` }, a.now.word), a.lastSeen && a.lastSeen !== a.workerHeartbeat && a.known.from !== 'contact' ? timeEl(String(a.lastSeen), 'last contact ') : '',
+    a.workerHeartbeat ? timeEl(a.workerHeartbeat, 'worker heartbeat ') : '', a.harness ? h('span', null, `runs in ${a.harness}`) : '');
   const known = a.known, parts = [known.doing && [known.doing, SOURCE[known.from], known.at], a.workingOn && known.from !== 'agent' && [a.workingOn, SOURCE.agent, a.workingOnSince],
     a.summary && known.from !== 'sessions' && a.summary !== known.doing && a.summary !== a.program?.label && [a.summary, 'From its last report', a.checkedAt]].filter(Boolean), sayKey = JSON.stringify(parts);
   if ($('agent-say').dataset.key !== sayKey) { $('agent-say').dataset.key = sayKey; $('agent-say').replaceChildren(...(parts.length ? parts.flatMap(([text, source, at]) => [renderBody(String(text)), h('p', { class: 'soft source' }, source, at ? timeEl(at, ', ') : '')]) : [h('p', { class: 'soft' }, 'No status shared yet.')])); }
