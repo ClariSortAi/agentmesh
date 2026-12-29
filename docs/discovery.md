@@ -18,6 +18,7 @@ The button "Go find my agents" on the board does the same. While `agentmesh up` 
 - These stay in any case: agents with a driver, agents with `keep: true`, agents with a synced folder or a token, and any agent with a task under way.
 - An agent that nothing here can see, such as a script, leaves after seven days without a word.
 - If the list of programs cannot be read, nothing changes until the next look.
+- A running program is known by its process id and its start time. Systems use an id again after a program has ended, and the new program is not taken for the old one.
 - When an agent with a name that somebody chose stops, "You may be missing" says so for a day.
 
 ## Names
@@ -70,7 +71,7 @@ The first sign is enough to join, except for editors, which may be open without 
 
 For this, AgentMesh reads the list of your running programs with their start times and command lines, and the list of ports they listen on. For the project of an agent it reads the records that Claude Code keeps about its open sessions, the first line of Codex session files, the folder and start time of OpenCode sessions, and `.mcp.json` in the folders where agents work.
 
-A command line can hold a secret, so it is only compared in memory. It is not stored, shown or logged. The path of a project is stored as a code that cannot be turned back into the path. Messages are not read. Nothing is sent anywhere.
+A command line can hold a secret. AgentMesh first takes out what looks like one: the value of options and variables such as `--api-key`, `--token` or `PASSWORD=`, bearer tokens, passwords in addresses, and keys that begin like those of a known service. The rest is compared in memory, and none of it is stored, shown or logged. Only the name of the program or its script is kept, because it can become the name of the agent. The path of a project is stored as a code that cannot be turned back into the path. Messages are not read. Nothing is sent anywhere.
 
 ## Adding a program
 

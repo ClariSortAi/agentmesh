@@ -1,15 +1,17 @@
 // Who is on the board. Agents that were found running join under a name of their own, and leave when they have stopped. What they wrote stays.
 import { MeshError, tx } from './db.mjs';
 import { register } from './forum.mjs';
+import { sameStart } from './process.mjs';
 import { HEARTBEAT_MS } from './reconciler.mjs';
 import { OWNER, SYSTEM } from './scopes.mjs';
 
-const MINUTE = 60_000, DAY = 86_400_000, SAME_START = 5000;
+const MINUTE = 60_000, DAY = 86_400_000;
 const iso = ms => new Date(ms).toISOString();
 /** SQL condition for agents that are on the board now. */
 export const active = column => `${column} NOT IN (SELECT agent FROM retired)`;
 
-const isSame = (row, agent) => row.gone === null && row.harness === agent.harness && row.pid === agent.pid && Math.abs(row.started - agent.started) < SAME_START;
+/** One running program is known by its process id together with its start time, because the id alone is given to another program later. */
+const isSame = (row, agent) => row.gone === null && row.harness === agent.harness && row.pid === agent.pid && sameStart(row.started, agent.started);
 
 /** The first name that fits. A name somebody chose may be on the board already, because then it is the same agent. A made-up one has to be new, so that it never gets the rights of another agent. */
 function nameFor(db, agent, reserved) {
@@ -93,8 +95,8 @@ const find = (db, id) => {
 /** The owner adds one by hand, also one that AgentMesh was not sure about. */
 export function addFound(db, id, { found, now = Date.now(), host = null, every = MINUTE, reserved = new Set() }) {
   return tx(db, () => {
-    const row = find(db, id), agent = found.find(a => a.harness === row.harness && a.pid === row.pid && Math.abs(a.started - row.started) < SAME_START);
-    if (!agent || row.gone !== null) throw new MeshError('not_found', 'That program is no longer running');
+    const row = find(db, id), agent = found.find(a => isSame(row, a));
+    if (!agent) throw new MeshError('not_found', 'That program is no longer running');
     const joined = join(db, id, agent, reserved);
     writeCard(db, find(db, id), host, now, every);
     return joined;

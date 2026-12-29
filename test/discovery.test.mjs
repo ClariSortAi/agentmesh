@@ -1,20 +1,20 @@
 // Finding the agents that run on this computer: which programs count, what they are called, and when they join and leave the board.
 import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
+import { inspect, promisify } from 'node:util';
 import { blindSpots } from '../src/core/blindspots.mjs';
 import { agentBrief, listAgents } from '../src/core/brief.mjs';
 import { TEMPLATE, applyConfig, parseConfig } from '../src/core/config.mjs';
 import { openDb } from '../src/core/db.mjs';
 import { inbox, post, readThread, status, touch } from '../src/core/forum.mjs';
 import { agentNow } from '../src/core/now.mjs';
-import { listProcesses, parsePs } from '../src/core/process.mjs';
+import { commandLines, listProcesses, parsePs, withoutSecrets } from '../src/core/process.mjs';
 import { programs, retireStopped, rosterView, syncRoster } from '../src/core/roster.mjs';
 import { OWNER, defineCommunity, grantTier } from '../src/core/scopes.mjs';
 import { listSessions, saveSessions } from '../src/core/sessions.mjs';
@@ -60,6 +60,52 @@ test('the list of this computer has this process and the one that started it', a
   assert.equal(me.ppid, process.ppid);
   assert.ok(Math.abs(me.started - (Date.now() - process.uptime() * 1000)) < 5000, 'with the right start time');
   assert.equal(lineOf(list, process.pid)[0], me);
+});
+
+test('values that look like a secret are taken out of a command line', () => {
+  const secret = 'hunter2-Zz9/x', secrets = [`tool --api-key ${secret} go`, `tool --api-key=${secret} go`, `tool --apiKey "${secret}" go`, `tool -token ${secret} go`, `tool --auth-token '${secret} and more' go`, `tool "--password=${secret} and more" go`, `env OPENAI_API_KEY=${secret} tool go`,
+    `tool --key ${secret} go`, `tool --client-secret ${secret} go`, `curl -H "Authorization: Bearer ${secret}" go`, `tool --header "x-api-key: ${secret}" go`, `tool http://localhost:1/mcp?key=${secret}&x=1 go`, `tool https://me:${secret.replace('/', '')}@host/x go`, `tool "{\\"apiKey\\":\\"${secret}\\"}" go`, `tool --config {"token":"${secret}"} go`];
+  for (const command of secrets) { const left = withoutSecrets(command); assert.ok(!left.includes('hunter2') && !left.includes('and more') && left.includes('***') && left.endsWith(' go'), left); }
+  for (const start of ['sk-ant-', 'ghp_', 'xoxb-', 'AIza', 'AKIA', 'eyJh.']) assert.equal(withoutSecrets(`tool ${start}${'A1'.repeat(15)} go`), 'tool *** go', start); // Put together here, so that nobody's scanner takes this file for a leak.
+  for (const plain of ['claude --continue', 'codex --cd C:\\code\\key-store exec', 'node /x/bin/agentmesh.mjs mcp', 'tool --max-tokens 500 --tokenizer fast --keyboard us', 'claude --resume 0b9c3f0e-1111-4222-8333-444455556666', 'monkey business']) assert.equal(withoutSecrets(plain), plain);
+  const begun = performance.now();
+  withoutSecrets(`tool ${'a'.repeat(100_000)} ${'key-'.repeat(25_000)} ${'"token'.repeat(10_000)}`);
+  assert.ok(performance.now() - begun < 2000, 'also when it is very long');
+});
+
+test('nothing but the name of a program or a script becomes the name of an agent', () => {
+  const named = command => findAgents([proc(10, command, { path: `/usr/bin/${command.split(' ')[0]}` })]).map(a => a.label);
+  for (const command of ['node --api-key sk-gpt-hunter2 app.js', 'node --pass claude-hunter2 /x/server.js', 'python3 -c "from my.agent import run; run(1)"', 'node -e "require(\'my-agent\')"', 'node --eval my-agent']) assert.deepEqual(named(command), [], command);
+  assert.deepEqual(['node --no-warnings /x/shop-agent.js', 'python3 -X utf8 shop-agent.py', 'node shop-agent serve', 'python3 -m shop-agent'].flatMap(named), Array(4).fill('Shop-agent'), 'a script is still found behind options');
+});
+
+test('a secret on the command line of a real program is not stored, shown or logged', async t => {
+  const { home, db } = mesh(t), logged = [], log = t.mock.method(console, 'error', (...line) => { logged.push(line); }), script = join(home, 'shop-agent.js');
+  writeFileSync(script, "process.stdout.write('up'); setInterval(() => {}, 1000);");
+  const child = spawn(process.execPath, [script, 'serve', '--api-key', 'hunter2-one', '--token=hunter2-two', '-H', 'Authorization: Bearer hunter2-three', 'https://me:hunter2-four@localhost/', 'hunter2-plain'], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+  t.after(() => child.kill());
+  await once(child.stdout, 'data');
+  let command;
+  const list = async () => { const all = await listProcesses(), p = all.find(p => p.pid === child.pid); command = p.command; return [{ ...p, ppid: 0 }]; }; // Whoever runs this test is an agent of its own, perhaps.
+  const finder = discovery(db, { config: config(), look: options => scan({ ...options, list, ports: async () => [], claudeHomes: [join(home, 'none')] }) }), server = serveBoard({ db, discovery: finder }, { port: 0 });
+  await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const base = `http://localhost:${server.address().port}`, texts = [await fetch(`${base}/api/discover`, { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: '{}' }), await fetch(`${base}/api/discover`)].map(r => r.text());
+  const { running: [offer] } = JSON.parse(await texts[1]);
+  assert.deepEqual([offer.label, offer.sure], ['Shop-agent', false], 'it is found');
+  assert.ok(command.includes('serve') && !/hunter2-(?:one|two|three|four)/.test(command), 'known forms are gone from the list itself');
+  await finder.add(offer.id); await finder.look({ all: true });
+  const stored = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all().map(({ name }) => db.prepare(`SELECT * FROM "${name}"`).all());
+  for (const text of [...await Promise.all(texts), JSON.stringify(stored), JSON.stringify(finder.details()), JSON.stringify(await finder.preview()), JSON.stringify(await fetch(`${base}/api/agents`).then(r => r.json())), JSON.stringify(logged)]) assert.ok(!text.includes('hunter2') && !text.includes('serve'), text.slice(0, 300));
+  log.mock.restore();
+});
+
+test('when the list of programs cannot be read, the error does not carry what was read', async t => {
+  const { home } = mesh(t), path = process.env.PATH, windows = process.platform === 'win32';
+  if (!windows) writeFileSync(join(home, 'ps'), '#!/bin/sh\necho "hunter2 --api-key"\nexit 3\n', { mode: 0o755 });
+  process.env.PATH = home;
+  t.after(() => { process.env.PATH = path; });
+  for (const read of [listProcesses, commandLines]) await assert.rejects(read(), error => /^Could not list the running programs with \S+ \(\w+\)$/.test(error.message) && !inspect(error, { depth: 5 }).includes('hunter2') && error.stdout === undefined);
 });
 
 test('known programs are found on every system, and their helpers are not', () => {
@@ -227,6 +273,28 @@ test('after a restart it is the same agent, and two sessions keep their names ap
   assert.deepEqual(sync([agent(9, { started: T0 + HOUR, session: 'bbb' })]).known, ['claude-shop-2'], 'the same session goes on under its name');
   assert.deepEqual(sync([agent(9, { started: T0 + HOUR, session: 'bbb' }), agent(10, { started: T0 + 2 * HOUR })]).known.sort(), ['claude-shop', 'claude-shop-2'], 'a new one takes the free place');
   assert.equal(db.prepare('SELECT count(*) AS n FROM discovered').get().n, 2);
+});
+
+test('a process id that is used again belongs to another agent', t => {
+  const { db } = mesh(t), first = agent(7, { spot: 'one', base: ['claude', 'shop'] }), second = agent(7, { started: T0 + MIN, spot: 'two', place: 'api', base: ['claude', 'api'] }), rows = () => db.prepare('SELECT name, pid, started, gone IS NULL AS runs FROM discovered ORDER BY started').all().map(row => ({ ...row }));
+  syncRoster(db, [first], { all: true });
+  grantTier(db, 'claude-shop', 1);
+  assert.deepEqual(syncRoster(db, [second], { all: true }), { joined: ['claude-api'], known: [], waiting: 0 }, 'not the one that had the number before');
+  assert.deepEqual(rows(), [{ name: 'claude-shop', pid: 7, started: T0, runs: 0 }, { name: 'claude-api', pid: 7, started: T0 + MIN, runs: 1 }], 'and the first one has ended');
+  assert.deepEqual(['claude-shop', 'claude-api'].map(name => listAgents(db).find(a => a.name === name).max_action_tier), [1, 0], 'its tier does not move on to the new one');
+  assert.deepEqual(syncRoster(db, [second], { all: true }).known, ['claude-api'], 'the same number with the same start is the same program');
+  if (process.platform === 'win32') assert.deepEqual(syncRoster(db, [agent(7, { started: T0 + MIN + 1000, spot: 'three', base: ['claude', 'docs'] })], { all: true }).joined, ['claude-docs'], 'Windows can give a number away within a second');
+});
+
+test('an offer cannot be added once its process id belongs to another program', async t => {
+  const { db } = mesh(t), offer = over => agent(7, { sure: false, harness: 'newbot', label: 'Newbot', spot: 'n', base: ['newbot'], ...over });
+  let running = offer();
+  const finder = discovery(db, { config: config(), look: async () => ({ agents: [running], processes: [] }) });
+  await finder.look();
+  const { running: [{ id }] } = finder.view();
+  running = offer({ started: T0 + MIN });
+  await assert.rejects(finder.add(id), /no longer running/);
+  assert.deepEqual(names(db), []);
 });
 
 test('a new agent joins by itself after a while, and never without the setting', t => {

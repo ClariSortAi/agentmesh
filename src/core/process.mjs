@@ -50,12 +50,32 @@ export function findCommand(name, { path = process.env.PATH ?? '' } = {}) {
   throw new Error(`Cannot find "${name}" on the PATH`);
 }
 
-/** The command line of every process this user can see. */
+const SECRET = String.raw`(?<![\w.-])-{0,2}(?:[\w.-]*(?:api[-_]?key|access[-_]?key|private[-_]?key|secret|token|passw(?:or)?d|passphrase|credentials?|authorization|cookie|bearer)|(?:[\w.-]*[-_.])?(?:key|auth|pwd))`;
+const VALUE = String.raw`(?:\\?"[^"]*"?|'[^']*'?|[^\s"'&,;]+)`;
+const SECRETS = [
+  [new RegExp(String.raw`"(${SECRET})(\s*[=:]\s*)[^"]*"`, 'gi'), '"$1$2***"'], // The whole argument is in quotes: "--password=a b c".
+  [/\b(bearer|basic)\s+[\w.~+/=-]+/gi, '$1 ***'],
+  [new RegExp(String.raw`(${SECRET})(\\?["']?\s*[=:]\s*)${VALUE}`, 'gi'), '$1$2***'], // --token=x, API_KEY=x, ?key=x and "apiKey":"x"
+  [new RegExp(String.raw`(?<=\s)(?=-)(${SECRET})\s+(?!-)${VALUE}`, 'gi'), '$1=***'], // --token x
+  [/:\/\/[^\s/@"']+@/g, '://***@'],
+  [/\b(?:(?:sk|pk|rk)[-_][\w-]{8,}|gh[a-z]_\w{16,}|github_pat_\w+|glpat-[\w-]+|xox[a-z]-[\w-]+|AIza[\w-]{20,}|A[KS]IA[A-Z0-9]{12,}|hf_\w{16,}|npm_\w{20,}|eyJ[\w-]+\.[\w.-]+)/g, '***'], // Keys that can be told by how they begin, wherever they are.
+];
+/** A command line without the values that look like a secret. Nobody can know every form of one, so what is left is still not stored, shown or logged. */
+export const withoutSecrets = command => SECRETS.reduce((text, [pattern, blank]) => text.replace(pattern, blank), command);
+
+/** Runs a system command that prints command lines. The error of Node would carry its output along, and that must not end up in a log. */
+async function printed(command, args, read) {
+  try { return read((await run(command, args, { windowsHide: true, timeout: 30_000, maxBuffer: 64 * 1024 * 1024, env: windows ? process.env : { ...process.env, LC_ALL: 'C' } })).stdout); } catch (error) {
+    throw new Error(`Could not list the running programs with ${command} (${error.code ?? error.signal ?? error.name})`);
+  }
+}
+
+/** The command line of every process this user can see, to compare with. */
 export async function commandLines() {
   const [command, args] = windows
     ? ['powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'Get-CimInstance Win32_Process -ErrorAction Stop | ForEach-Object { $_.CommandLine }']]
     : ['ps', ['-axww', '-o', 'args=']];
-  return (await run(command, args, { windowsHide: true, timeout: 30_000, maxBuffer: 64 * 1024 * 1024 })).stdout.split(/\r?\n/);
+  return printed(command, args, text => text.split(/\r?\n/));
 }
 
 const WINDOWS_LIST = `[Console]::OutputEncoding = [Text.Encoding]::UTF8
@@ -72,21 +92,22 @@ export function parsePs(rows, paths) {
   });
 }
 
+/** Whether two start times of the same process id belong to one process. A system gives the number of a program that has ended to a new one, and Windows does so soon. */
+export const sameStart = (a, b) => Math.abs(a - b) < (windows ? 50 : 5000); // Windows knows the exact time. ps rounds it, and on Linux it can shift by a second.
+
 /**
- * Every process this user can see: [{ pid, ppid, name, path, command, started }]. A command line can hold a secret, so it is only compared
- * in memory and never stored, shown or logged. Throws when the list is not complete, so that nobody takes a missing program for a closed one.
+ * Every process this user can see: [{ pid, ppid, name, path, command, started }]. A command line can hold a secret, so known forms of one are
+ * taken out here, and the rest is only compared in memory. Throws when the list is not complete, so that nobody takes a missing program for a closed one.
  */
 export async function listProcesses() {
-  const options = { windowsHide: true, timeout: 30_000, maxBuffer: 64 * 1024 * 1024 };
   let list;
-  if (windows) list = JSON.parse((await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_LIST], options)).stdout).map(p => ({ ...p, name: p.name ?? '', path: p.path ?? '', command: p.command ?? '' }));
+  if (windows) list = await printed('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_LIST], JSON.parse);
   else {
-    const ps = columns => run('ps', ['-axww', ...columns.flatMap(column => ['-o', `${column}=`])], { ...options, env: { ...process.env, LC_ALL: 'C' } }); // One -o each: macOS reads a comma after "=" as part of the title.
-    const [rows, paths] = await Promise.all([ps(['pid', 'ppid', 'lstart', 'args']), ps(['pid', 'comm'])]);
-    list = parsePs(rows.stdout, paths.stdout);
+    const ps = columns => printed('ps', ['-axww', ...columns.flatMap(column => ['-o', `${column}=`])], text => text); // One -o each: macOS reads a comma after "=" as part of the title.
+    list = parsePs(...await Promise.all([ps(['pid', 'ppid', 'lstart', 'args']), ps(['pid', 'comm'])]));
   }
   if (!list.some(p => p.pid === process.pid)) throw new Error('The list of processes is not complete');
-  return list;
+  return list.map(p => ({ ...p, name: p.name ?? '', path: p.path ?? '', command: withoutSecrets(p.command ?? '') }));
 }
 
 /** A value that stays the same for one process and differs if its id is reused. Null when the process is gone or cannot be read. */

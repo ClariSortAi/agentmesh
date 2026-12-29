@@ -12,13 +12,17 @@ const HUB = /\bagentmesh(?:\.mjs)?["']?\s+(?:start|up|worker)\b/, MESH_MCP = /\b
 const fileName = path => basename(path.replaceAll('\\', '/')).replace(/\.(?:exe|cmd|bat|com|[cm]?js|py)$/i, '').toLowerCase();
 const words = command => [...command.matchAll(/"([^"]*)"|(\S+)/g)].map(([, quoted, plain]) => quoted ?? plain);
 
-/** What a process runs: { exe, script, args, first }. For "node --flag tool.js go" the script is tool.js, and first is "go". */
+const CODE = /^(?:-[A-Za-z]*[cep]|--(?:eval|print))$/, FILE = /\.(?:[cm]?[jt]sx?|pyw?)$|^(?:[a-z]:|\.{0,2})[\\/]/i;
+/**
+ * What a process runs: { exe, script, args, first }. For "node --flag tool.js go" the script is tool.js, and first is "go". A script can give an
+ * agent its name, so neither code on the command line nor a word after an unknown option counts as one: that could be a secret.
+ */
 export function describeProcess({ name, path, command }) {
   const exe = fileName(path || name || words(command)[0] || ''), start = path && command.toLowerCase().startsWith(path.toLowerCase()) ? command.slice(path.length) : null; // ps does not quote a path with spaces.
   let args = start === null ? words(command).slice(1) : words(start), script = '';
   if (INTERPRETER.test(exe)) {
-    const at = args.findIndex((arg, i) => !arg.startsWith('-') || args[i - 1] === '-m');
-    if (at >= 0) { script = args[at]; args = args.slice(at + 1); }
+    const at = args.findIndex((arg, i) => args[i - 1] === '-m' || CODE.test(args[i - 1]) || !arg.startsWith('-') && (FILE.test(arg) || !args[i - 1]?.startsWith('-')));
+    if (at >= 0) { script = CODE.test(args[at - 1]) ? '' : args[at]; args = args.slice(at + 1); }
   }
   return { exe, script, args, first: args.find(arg => !arg.startsWith('-')) ?? '' };
 }

@@ -13,7 +13,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { commandLines, findCommand, killTree, spawnTree } from '../core/process.mjs';
+import { commandLines, findCommand, killTree, spawnTree, withoutSecrets } from '../core/process.mjs';
 import { speaker } from '../core/owner.mjs';
 
 const run = promisify(execFile);
@@ -87,14 +87,14 @@ export async function launch(command, args, { cwd, input = '', env, onLine }) {
     lines.forEach(line => onLine(line.replace(/\r$/, '')));
   });
   child.stderr.setEncoding('utf8').on('data', data => { errors = (errors + data).slice(-8000); });
-  child.stdin.on('error', error => { if (input) console.error(`agentmesh: ${command.at(-1)} did not read its whole prompt: ${error.message}`); }); // Without input nothing is lost: it only ended first.
+  child.stdin.on('error', error => { if (input) console.error(`agentmesh: ${withoutSecrets(command.join(' '))} did not read its whole prompt: ${error.message}`); }); // Without input nothing is lost: it only ended first.
   const ended = new Promise(done => {
     const finish = (code, signal) => { clearTimeout(timer); if (rest) onLine(rest); rest = ''; done({ code, signal, errors }); };
     let timer;
     child.once('close', finish);
     child.once('exit', (code, signal) => { timer = setTimeout(() => { console.error(`agentmesh: process ${child.pid} ended but something it started still holds its output`); finish(code, signal); }, 5000); });
   });
-  await new Promise((done, fail) => { child.once('spawn', done); child.once('error', fail); });
+  await new Promise((done, fail) => { child.once('spawn', done); child.once('error', error => { delete error.spawnargs; fail(error); }); }); // The arguments can hold a key and the whole prompt, and errors are logged.
   child.on('error', error => console.error(`agentmesh: process ${child.pid}:`, error.message));
   child.stdin.end(input);
   return { pid: child.pid, ended };

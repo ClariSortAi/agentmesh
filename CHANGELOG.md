@@ -9,6 +9,8 @@ Versions follow [semantic versioning](https://semver.org). Before 1.0, a minor v
 - Messages count as the owner's only after a sign-in with the passkey. Others are shown as not confirmed, to you and to the agents
 - `agentmesh discover` and "Go find my agents" on the board find every agent that runs on this computer, in any folder, and put it on the board at tier 0
 - The known agent programs are a plain list, `src/discovery/harnesses.yaml`, and `~/.agentmesh/harnesses.yaml` adds to it. Anything else that looks like an agent is offered with the reason
+- Values that look like a secret, such as the one after `--api-key`, are taken out of a command line before AgentMesh compares it. Command lines are not stored, shown or logged, and only the name of a program or its script can become the name of an agent
+- A running agent is known by its process id together with its start time. When the system gives that id to another program, AgentMesh does not take it for the old one
 - A Connect button gives a found agent the AgentMesh tools, for the programs that allow it
 - New agents join by themselves, and agents that stop leave the board with their history kept
 - The board lists what runs without being on it, and who has left. An agent's page says whether it can read messages yet
