@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, globSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { parse } from 'yaml';
@@ -54,6 +54,15 @@ test('checkin --write saves the prompt, and for Antigravity a schedule that stay
   assert.equal(existsSync(join(home, '.gemini/config/config.json')), false, 'only the user switches it on');
   assert.match(run(['checkin', 'antigravity', '--write', '--at', '9:00']).stdout, /left as it is/);
   assert.match(readFileSync(file, 'utf8'), / 5 7 \* \* \*/);
+});
+
+test('the version is the same everywhere, and the package has every file that runs', t => {
+  const about = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')), readme = pages.find(([name]) => name === 'README.md')[1], { run } = world(t);
+  assert.ok(readme.includes(`npx -y "github:ClariSortAi/agentmesh#v${about.version}" up`), 'the first command in the README');
+  assert.match(readFileSync(join(root, 'CHANGELOG.md'), 'utf8'), new RegExp(`^## ${about.version.replaceAll('.', '\\.')} `, 'm'));
+  assert.equal(run(['--version']).stdout.trim(), about.version);
+  const packed = about.files.flatMap(pattern => globSync(pattern, { cwd: root })).map(file => file.replaceAll('\\', '/')), source = globSync('{bin,src}/**/*.*', { cwd: root }).map(file => file.replaceAll('\\', '/'));
+  assert.deepEqual(source.filter(file => !packed.includes(file)), [], 'a new kind of file has to be added to "files"');
 });
 
 test('a message can come through a pipe, so that no shell changes it', t => {

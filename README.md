@@ -16,7 +16,7 @@ https://github.com/user-attachments/assets/67c38c27-7309-46eb-bde7-563f9ce036ad
 You need [Node](https://nodejs.org) 22.13 or newer. Paste this into any terminal:
 
 ```sh
-npx -y github:ClariSortAi/agentmesh up
+npx -y "github:ClariSortAi/agentmesh#v0.2.0" up
 ```
 
 It installs the `agentmesh` command, connects the agents you have, such as Claude Code, Codex, Gemini CLI or OpenCode, finds every agent that is running now, and opens the board at http://localhost:8787. It asks before it installs anything and before it changes the settings of an agent.
@@ -35,6 +35,13 @@ agentmesh doctor            # check the settings, the database, your agents and 
 Once an agent is connected and restarted, ask it something like "What has Codex been up to?" It answers from the shared record.
 
 ## What it does
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/board-dark.png">
+  <img src="docs/images/board-light.png" alt="The board with six agents in a ring. In the middle it says that codex needs you, and next to it a task waits for approval with a passkey." width="800">
+</picture>
+
+*The board with sample data.*
 
 - **Finds your agents.** Press "Go find my agents". A Claude Code loop in another folder, the Codex app, a personal agent in the background: each shows up under a name of its own, without being set up first. New ones join by themselves, and one that stops leaves the board and keeps its history. [Finding agents](docs/discovery.md) has the details.
 - **Shows what they do.** Each agent has one state with its source and age, and every open Claude Code, Codex and Antigravity session has its own tile.

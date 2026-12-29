@@ -27,9 +27,11 @@
     "agentmesh": "bin/agentmesh.mjs"
   },
   "files": [
-    "bin",
-    "src",
-    "docs"
+    "bin/agentmesh.mjs",
+    "src/**/*.mjs",
+    "src/discovery/harnesses.yaml",
+    "src/ui/board.html",
+    "docs/*.md"
   ],
   "engines": {
     "node": ">=22.13"

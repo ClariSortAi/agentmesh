@@ -22,7 +22,8 @@ import { proof, signIn, signInInputs } from './sign-in.mjs';
 const name = z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/, 'use 1-32 lowercase letters, digits or hyphens');
 const id = z.number().int().positive(), body = z.string().trim().min(1).max(MAX_BODY), title = z.string().trim().min(1).max(200);
 const hours = z.coerce.number().int().min(1).max(168);
-const inputs = {
+/** Every change that the board accepts, with what it takes. */
+export const inputs = {
   '/api/posts': z.strictObject({ body, title: title.optional(), community: name.optional(), re: id.optional(), to: name.optional() }),
   '/api/pin': z.strictObject({ id, pinned: z.boolean() }),
   '/api/kickoff': z.strictObject({ title, body: z.string().trim().min(1).max(6000), agents: z.array(name).min(1).max(20) }),

@@ -88,6 +88,12 @@ jobs:
         run: |
           mkdir -p "$HOME/clean"
           mv "$(npm pack --silent)" "$HOME/clean/agentmesh.tgz"
+      - name: It also works as a package of a project, with nothing but what was packed
+        run: |
+          mkdir "$HOME/local" && cd "$HOME/local"
+          npm install --no-save --no-audit --no-fund "$HOME/clean/agentmesh.tgz"
+          AGENTMESH_HOME="$HOME/local/home" ./node_modules/.bin/agentmesh discover --dry-run --json > result.json
+          node -e "JSON.parse(require('fs').readFileSync('result.json', 'utf8'))"
       - name: Install and run it from an empty folder, next to a program that has the name of an agent
         run: |
           case "$RUNNER_OS" in Windows) program="$HOME/clean/opencode.exe" ;; *) program="$HOME/clean/opencode" ;; esac

@@ -12,7 +12,7 @@ import { checkCode, newCode, passkeys } from '../src/core/owner.mjs';
 import { syncRoster } from '../src/core/roster.mjs';
 import { OWNER, SYSTEM, grantTier, maxTier } from '../src/core/scopes.mjs';
 import { addEvent, claim, delegate, getTask, respond } from '../src/core/tasks.mjs';
-import { serveBoard } from '../src/edges/web-board.mjs';
+import { inputs, serveBoard } from '../src/edges/web-board.mjs';
 import { softKey } from './helpers/passkey.mjs';
 
 const CLI = fileURLToPath(new URL('../bin/agentmesh.mjs', import.meta.url));
@@ -67,7 +67,8 @@ test('forged, replayed, borrowed and changed passkey answers are refused', async
   const { send, enroll, wipe, approve, key, waits } = await board(t), mine = key(), stranger = key(), task = wipe();
   await enroll(mine);
   const ask = () => send('/api/owner/options', { for: 'approve', id: task.task_id, revision: task.revision }).then(r => r.prove), answer = { id: task.task_id, revision: task.revision, decision: 'approve' };
-  const tried = async (what, proof, more = {}) => assert.deepEqual([what, (await send('/api/tasks/respond', { ...answer, proof, ...more })).status, waits(task)], [what, 403, true]);
+  const refusals = () => LOG.filter(line => line.includes('refused POST /api/tasks/respond')).length;
+  const tried = async (what, proof, more = {}) => { const before = refusals(); assert.deepEqual([what, (await send('/api/tasks/respond', { ...answer, proof, ...more })).status, waits(task), refusals() - before], [what, 403, true, 1], 'refused, still waiting, and in the log once'); };
   await tried('somebody else\'s key', stranger.get(await ask()));
   await tried('somebody else\'s key under the owner\'s id', { ...stranger.get(await ask()), id: mine.id });
   await tried('a made-up challenge', mine.get({ challenge: 'AAAA' }));
@@ -116,8 +117,9 @@ test('once there is a passkey, nobody speaks for the owner without a sign-in', a
   assert.deepEqual(inbox(db, 'beta').map(m => [m.from, m.trust]), [[OWNER, 'owner_unverified']], 'but nobody takes it for the owner\'s word');
   const { session } = await enroll(mine), task = wipe(), mark = { 'x-agentmesh-session': session };
   const spot = { id: 'x' }, writes = { '/api/posts': hello, '/api/pin': { id: 1, pinned: true }, '/api/kickoff': { ...hello, agents: ['beta'] }, '/api/tasks/respond': { id: task.task_id, revision: task.revision, decision: 'decline' }, '/api/tasks/cancel': { id: task.task_id },
-    '/api/spots/ack': spot, '/api/spots/back': spot, '/api/discover/add': spot, '/api/discover/ignore': spot }, before = history(db, OWNER).length;
-  for (const [path, body] of Object.entries(writes)) for (const headers of [{}, { 'x-agentmesh-session': 'A'.repeat(43) }]) { const got = await send(path, body, headers); assert.deepEqual([path, got.status, got.code], [path, 401, 'sign_in']); }
+    '/api/spots/ack': spot, '/api/spots/back': spot, '/api/discover/add': spot, '/api/discover/ignore': spot, '/api/discover/connect': spot }, before = history(db, OWNER).length;
+  assert.deepEqual(Object.keys(inputs).filter(path => !Object.hasOwn(writes, path)).sort(), ['/api/discover', '/api/owner/options', '/api/owner/passkeys', '/api/owner/sign-in'], 'a new route is tried here, or it is one of those that need no sign-in');
+  for (const [path, body] of Object.entries(writes)) for (const headers of [{}, { 'x-agentmesh-session': 'A'.repeat(43) }]) { const seen = LOG.length, got = await send(path, body, headers); assert.deepEqual([path, got.status, got.code, LOG.slice(seen).some(line => line.includes(`refused POST ${path}`))], [path, 401, 'sign_in', true]); }
   assert.deepEqual([history(db, OWNER).length, waits(task)], [before, true], 'none of them did anything');
   assert.throws(() => post(db, OWNER, { body: 'x', title: 'x' }), code('forbidden'), 'a program that uses the code directly is refused too');
   assert.throws(() => respond(db, OWNER, { id: task.task_id, expectedRevision: task.revision, decision: 'approve', proven: true }), code('forbidden'), 'and a sign-in is not enough to approve');
@@ -137,6 +139,7 @@ test('once there is a passkey, nobody speaks for the owner without a sign-in', a
 test('a program cannot add a passkey of its own', async t => {
   const { db, send, enroll, key } = await board(t), mine = key(), intruder = key();
   assert.equal((await enroll(intruder, { code: 'AAAA-AAAA' })).status, 403, 'not without a code');
+  assert.ok(LOG.some(line => line.includes('refused POST /api/owner/passkeys')), 'and the attempt is in the log');
   newCode(db);
   for (let i = 0; i < 5; i++) assert.equal((await enroll(intruder, { code: `AAAA-AAA${i}` })).status, 403);
   assert.equal(db.prepare('SELECT count(*) AS n FROM passkey_codes').get().n, 0, 'guessing ends the code');

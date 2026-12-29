@@ -78,7 +78,7 @@ Started by agents, not by you
 
 const home = meshHome(), self = fileURLToPath(import.meta.url), print = text => console.log(text);
 const remoteFile = join(home, 'remote.json');
-const INSTALL = 'npm install -g https://github.com/ClariSortAi/agentmesh/archive/refs/heads/main.tar.gz';
+const INSTALL = `npm install -g https://github.com/ClariSortAi/agentmesh/archive/refs/tags/v${VERSION}.tar.gz`; // Not "github:...", because npm on Windows then links the command to its own cache.
 const listening = server => new Promise((done, fail) => { server.once('listening', done); server.once('error', fail); });
 
 /** Creates what is missing in the settings folder and leaves the rest alone. True when there were no settings yet. */
