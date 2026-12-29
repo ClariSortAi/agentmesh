@@ -59,7 +59,7 @@ test('a brief over plain HTTP is the same as over MCP, and as limited', async t 
 test('an agent with nothing but HTTP learns of its mail, reads it once and answers', async t => {
   const { db, call } = await mesh(t), guest = call('guest');
   await guest('/v1/brief');
-  const long = 'Which branch? '.repeat(100).trim(), { id } = post(db, OWNER, { title: 'Question', body: long, to: 'guest' });
+  const long = 'Which branch? '.repeat(100).trim(), { id } = post(db, OWNER, { title: 'Question', body: long, to: 'guest', proven: true });
   post(db, 'laptop', { title: 'Closed', body: 'acme', community: 'work-private' });
   const pulse = await guest('/v1/agents/guest/pulse', { summary: 'Fine' });
   assert.deepEqual([pulse.unread, pulse.toYou], [1, 1], 'the answer to a report says that mail is waiting');

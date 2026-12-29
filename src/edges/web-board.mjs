@@ -1,4 +1,4 @@
-// The web board. Whoever opens it acts as the owner and can approve tier 2 work, so it answers this machine only.
+// The web board, for the owner. It answers this machine only. Any program here can send it a request, so a passkey proves that it is the owner.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -12,10 +12,12 @@ import { HEARTBEAT_MS, reconcile } from '../core/reconciler.mjs';
 import { MAX_NOTE, acknowledge, bringBack, spots } from '../core/blindspots.mjs';
 import { agentNow } from '../core/now.mjs';
 import { programs, rosterView } from '../core/roster.mjs';
+import { hasPasskey } from '../core/owner.mjs';
 import { OWNER } from '../core/scopes.mjs';
 import { listSessions } from '../core/sessions.mjs';
 import { cancel, listTasks, respond } from '../core/tasks.mjs';
 import { readBody, sendJson } from '../protocols/http.mjs';
+import { proof, signIn, signInInputs } from './sign-in.mjs';
 
 const name = z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/, 'use 1-32 lowercase letters, digits or hyphens');
 const id = z.number().int().positive(), body = z.string().trim().min(1).max(MAX_BODY), title = z.string().trim().min(1).max(200);
@@ -24,14 +26,17 @@ const inputs = {
   '/api/posts': z.strictObject({ body, title: title.optional(), community: name.optional(), re: id.optional(), to: name.optional() }),
   '/api/pin': z.strictObject({ id, pinned: z.boolean() }),
   '/api/kickoff': z.strictObject({ title, body: z.string().trim().min(1).max(6000), agents: z.array(name).min(1).max(20) }),
-  '/api/tasks/respond': z.strictObject({ id: z.string(), revision: id, reply: z.string().max(MAX_BODY).optional(), decision: z.enum(['approve', 'decline']).optional() }),
+  '/api/tasks/respond': z.strictObject({ id: z.string(), revision: id, reply: z.string().max(MAX_BODY).optional(), decision: z.enum(['approve', 'decline']).optional(), proof: proof.optional() }),
   '/api/tasks/cancel': z.strictObject({ id: z.string() }),
   '/api/spots/ack': z.strictObject({ id: z.string().max(64), note: z.string().max(MAX_NOTE).optional() }),
   '/api/spots/back': z.strictObject({ id: z.string().max(64) }),
   '/api/discover': z.strictObject({}),
   '/api/discover/add': z.strictObject({ id: z.string().max(64) }),
   '/api/discover/ignore': z.strictObject({ id: z.string().max(64) }),
+  ...signInInputs,
 };
+/** What needs no sign-in: looking for agents, the sign-in itself, and an approval, which carries a proof of its own. */
+const isFree = (path, input) => path === '/api/discover' || Object.hasOwn(signInInputs, path) || (path === '/api/tasks/respond' && input.decision === 'approve');
 
 function loadPage(file) {
   const html = readFileSync(file, 'utf8').replaceAll('\r\n', '\n'); // Browsers hash the text after this same normalization.
@@ -41,9 +46,9 @@ function loadPage(file) {
 }
 
 /** Starts one thread and addresses every chosen agent in it, all or nothing. */
-export const kickoff = (db, { title, body, agents }) => tx(db, () => {
-  const team = [...new Set(agents)], root = post(db, OWNER, { title, body: `${team.map(a => `@${a}`).join(' ')}\n\n${body}` });
-  for (const agent of team) post(db, OWNER, { to: agent, re: root.id, body: `@${agent} you're on this one. Read the first post, say what you can take on, and build on what the others say.` });
+export const kickoff = (db, { title, body, agents }, proven = false) => tx(db, () => {
+  const team = [...new Set(agents)], root = post(db, OWNER, { proven, title, body: `${team.map(a => `@${a}`).join(' ')}\n\n${body}` });
+  for (const agent of team) post(db, OWNER, { proven, to: agent, re: root.id, body: `@${agent} you're on this one. Read the first post, say what you can take on, and build on what the others say.` });
   return { id: root.id };
 });
 
@@ -54,11 +59,13 @@ export function serveBoard({ db, host = hostname(), starts = [], discovery = nul
   const isLocal = req => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress)
     && [`localhost:${server.address().port}`, `127.0.0.1:${server.address().port}`].includes((req.headers.host ?? '').toLowerCase());
 
+  const origin = () => `http://localhost:${server.address().port}`, owner = signIn(db, origin);
   const said = db.prepare('SELECT sender, body FROM messages WHERE id = ?');
   /** The list shows the start of the newest message, so a thread can be followed without opening it. */
   const withLast = t => { const m = said.get(t.lastId); return { ...t, last: { from: m.sender, text: m.body.replace(/\s+/g, ' ').trim().slice(0, 280) } }; };
 
-  const read = (path, query) => {
+  const read = (path, query, session) => {
+    if (path === '/api/owner') return owner.view(session);
     if (path === '/api/communities') return { communities: listCommunities(db, OWNER) };
     if (path === '/api/threads') return { threads: listThreads(db, OWNER, query.get('community')).map(withLast) };
     if (path === '/api/timeline') return timeline(db, OWNER, { hours: hours.parse(query.get('hours') ?? 24) });
@@ -72,14 +79,16 @@ export function serveBoard({ db, host = hostname(), starts = [], discovery = nul
     }
     throw new MeshError('not_found', 'Not found');
   };
-  const write = async (path, input) => {
+  /** proven: the owner signed in with a passkey. */
+  const write = async (path, input, proven) => {
+    if (Object.hasOwn(signInInputs, path)) return owner.act(path, input);
     if (path === '/api/posts') {
       if (input.re == null && !input.title) throw new MeshError('invalid', 'A new thread needs a title');
-      return post(db, OWNER, { ...input, to: input.to ?? /^@([a-z0-9][a-z0-9-]{0,31})(?![a-z0-9-])/.exec(input.body)?.[1] }); // Starting with "@name" addresses that agent.
+      return post(db, OWNER, { ...input, proven, to: input.to ?? /^@([a-z0-9][a-z0-9-]{0,31})(?![a-z0-9-])/.exec(input.body)?.[1] }); // Starting with "@name" addresses that agent.
     }
     if (path === '/api/pin') { pinThread(db, OWNER, input.id, input.pinned); return { ok: true }; }
-    if (path === '/api/kickoff') return kickoff(db, input);
-    if (path === '/api/spots/ack') return acknowledge(db, OWNER, input);
+    if (path === '/api/kickoff') return kickoff(db, input, proven);
+    if (path === '/api/spots/ack') return acknowledge(db, OWNER, input, { proven });
     if (path === '/api/spots/back') return bringBack(db, input.id);
     if (path.startsWith('/api/discover')) {
       if (!discovery) throw new MeshError('invalid', 'This board cannot look for agents');
@@ -88,28 +97,33 @@ export function serveBoard({ db, host = hostname(), starts = [], discovery = nul
       const { running, joined, known, left } = await discovery.look({ all: true });
       return { running, joined, known, left };
     }
-    if (path === '/api/tasks/respond') return { task: respond(db, OWNER, { id: input.id, expectedRevision: input.revision, reply: input.reply, decision: input.decision, surface: 'board' }) };
-    const { task, kill } = cancel(db, OWNER, { id: input.id, surface: 'board' });
+    if (path === '/api/tasks/respond') return { task: respond(db, OWNER, { id: input.id, expectedRevision: input.revision, reply: input.reply, decision: input.decision, surface: 'board', proven, proof: input.proof && owner.approval(input.proof), origin: origin() }) };
+    const { task, kill } = cancel(db, OWNER, { id: input.id, surface: 'board', proven });
     if (kill?.host === host) await reconcile(db, { host });
     return { task };
   };
 
   const server = createServer(async (req, res) => {
+    /** A refused change goes into the log, so that an attempt to act as the owner does not stay unseen. */
+    const refuse = (status, error, code) => { console.error(`agentmesh: the board refused ${req.method} ${req.url.split('?')[0].slice(0, 80)}: ${error}`); return sendJson(res, status, { error, ...(code && { code }) }); };
     try {
       if (!isLocal(req)) return res.writeHead(404).end();
       const { pathname: path, searchParams } = new URL(req.url, 'http://localhost');
       if (req.method === 'GET' && path === '/') {
         return res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': csp, 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'cache-control': 'no-store' }).end(html);
       }
-      if (req.method === 'GET') return sendJson(res, 200, read(path, searchParams));
+      if (req.method === 'GET') return sendJson(res, 200, read(path, searchParams, req.headers['x-agentmesh-session']));
       if (req.method !== 'POST' || !Object.hasOwn(inputs, path)) return sendJson(res, 404, { error: 'Not found' });
       // Another website cannot send JSON here without a permission check that this server never grants. Browsers always name the page a post comes
       // from, so a program that posts here by mistake, and would speak as the owner, is refused as well.
       if (!/^application\/json\b/i.test(req.headers['content-type'] ?? '')) return sendJson(res, 415, { error: 'Send application/json' });
-      if (!req.headers.origin) return sendJson(res, 403, { error: 'This page speaks for the owner. An agent uses its MCP tools, or "agentmesh send" with AGENTMESH_AGENT set to its own name' });
-      if (req.headers.origin !== `http://${req.headers.host}`) return sendJson(res, 403, { error: 'Cross-origin request refused' });
-      return sendJson(res, 200, await write(path, inputs[path].parse(JSON.parse(await readBody(req, 65_536)))));
+      if (!req.headers.origin) return refuse(403, 'This page speaks for the owner. An agent uses its MCP tools, or "agentmesh send" with AGENTMESH_AGENT set to its own name');
+      if (req.headers.origin !== `http://${req.headers.host}`) return refuse(403, 'Cross-origin request refused');
+      const input = inputs[path].parse(JSON.parse(await readBody(req, 65_536))), proven = owner.has(req.headers['x-agentmesh-session']);
+      if (!proven && !isFree(path, input) && hasPasskey(db)) return refuse(401, 'Sign in with your passkey, so that the board knows it is you', 'sign_in');
+      return sendJson(res, 200, await write(path, input, proven));
     } catch (error) {
+      if (error instanceof MeshError && req.method === 'POST' && ['forbidden', 'passkey_needed'].includes(error.code)) return refuse(error.status, error.message, error.code);
       if (error instanceof MeshError) return sendJson(res, error.status, { error: error.message, code: error.code });
       if (error instanceof z.ZodError) return sendJson(res, 400, { error: error.issues.map(i => `${i.path.join('.') || 'input'}: ${i.message}`).join('; ') });
       if (error instanceof SyntaxError) return sendJson(res, 400, { error: 'The request is not valid JSON' });

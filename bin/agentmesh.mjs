@@ -13,9 +13,10 @@ import { acknowledge } from '../src/core/blindspots.mjs';
 import { agentBrief, listAgents } from '../src/core/brief.mjs';
 import { TEMPLATE, applyConfig, issueToken, loadConfig, loadPeerTokens, loadTokens } from '../src/core/config.mjs';
 import { meshHome, openDb } from '../src/core/db.mjs';
-import { inbox, listThreads, post, readThread, register } from '../src/core/forum.mjs';
+import { inbox, insertMessage, listThreads, post, readThread, register } from '../src/core/forum.mjs';
+import { hasPasskey, newCode, passkeys, removePasskeys } from '../src/core/owner.mjs';
 import { startReconciler } from '../src/core/reconciler.mjs';
-import { assertAgent, callerOf } from '../src/core/scopes.mjs';
+import { OWNER, SYSTEM, assertAgent, callerOf } from '../src/core/scopes.mjs';
 import { HARNESS, addPeer, automation, bridgeText, checkInText, connectText, peerSetup, scheduleText, sensorFor } from '../src/core/setup.mjs';
 import { installForGood, installedPrograms, isTemporary, packageOf } from '../src/discovery/connect.mjs';
 import { discovery } from '../src/discovery/index.mjs';
@@ -38,6 +39,8 @@ On the hub machine
                             up to date (--open also opens the board). Creates the settings when there are none
   discover [--dry-run] [--json]
                             find every agent that runs on this computer and put it on the board, at tier 0
+  passkey [--reset]         a code for adding a passkey on the board, which is what approves work. Only for you, in your own
+                            terminal (--reset forgets every passkey, for when you have lost yours)
   init                      only create the settings folder and database
   worker                    run queued tasks with the agents that have a driver in mesh.yaml
   connect <agent> [--write] show how to connect an agent on this machine, and a sensor that watches it
@@ -135,6 +138,7 @@ async function up(args) {
   if (await isOurs(config.board.port)) { print(`\nAgentMesh is already running: http://localhost:${config.board.port}/`); if (!values['no-open']) openBoard(config.board.port); return; }
   print('');
   await start(values['no-open'] ? [] : ['--open'], { worker: drivers });
+  await offerPasskey(config);
   print('Press Ctrl+C to stop.');
 }
 /** Whether an AgentMesh board answers on this port. */
@@ -214,6 +218,36 @@ async function ownName() {
     for (let tries = 0; !name && tries < 5; tries++) { await wait(1000); name = await finder.nameOf(process.pid, { now: tries === 4 }); } // A session starts its MCP servers before it has written down where it works.
     if (!name) throw new Error('AGENTMESH_AGENT is "auto", but this was not started by an agent that AgentMesh knows. Set it to a name of your choice');
     return name;
+  } finally { db.close(); }
+}
+
+/** Stops unless a person opened this terminal. An agent with a code could add a passkey of its own and then approve its own work. */
+async function onlyOwner(db, config) {
+  const how = 'Open a terminal window of your own and run it there, so that it is certain that no agent did it';
+  if (process.env.AGENTMESH_AGENT || process.env.AGENTMESH_SELF || !process.stdin.isTTY || !process.stdout.isTTY) throw new Error(`This is only for the owner, at a terminal. ${how}.`);
+  const program = await seeker(db, config).startedBy(process.pid);
+  if (program) throw new Error(`${program} opened this terminal. ${how}.`);
+}
+const codeText = (code, port) => `Your code: ${code}  (for 10 minutes, once)\nType it on the board: http://localhost:${port}/#/passkey`;
+
+async function passkey(args) {
+  const { values } = parseArgs({ args, options: { reset: { type: 'boolean' } } }), config = loadConfig(home), db = openDb();
+  try {
+    await onlyOwner(db, config);
+    if (!values.reset) return print(`${codeText(newCode(db), config.board.port)}\nThe board then asks for your face, finger or PIN${hasPasskey(db) ? ', first with a passkey that you already have' : ''}.`);
+    const count = removePasskeys(db);
+    if (count) insertMessage(db, { sender: SYSTEM, recipient: OWNER, community: 'general', title: 'The passkeys were reset', body: 'Somebody ran "agentmesh passkey --reset" in a terminal. Until you add a passkey again, nothing can be approved.', trust: 'peer_agent' });
+    print(count ? `Forgot ${count} passkey(s). Nothing can be approved until you add one: agentmesh passkey` : 'There was no passkey.');
+  } finally { db.close(); }
+}
+/** At the end of "up": the code, or how to get one. */
+async function offerPasskey(config) {
+  const db = openDb();
+  try {
+    if (hasPasskey(db)) return;
+    let refused = false;
+    try { await onlyOwner(db, config); } catch (error) { refused = true; print(`\nNobody can approve work yet. To change that, run "agentmesh passkey" in a terminal of your own. (${error.message.split('. ')[0]}.)`); }
+    if (!refused) print(`\nTo approve work, add a passkey, such as Windows Hello or Touch ID.\n${codeText(newCode(db), config.board.port)}`);
   } finally { db.close(); }
 }
 
@@ -371,6 +405,7 @@ async function doctor() {
       return `healthy, ${listAgents(db).length} agent(s) on the board`;
     } finally { db.close(); }
   });
+  await check('Passkey', () => withDb(db => { const [first, ...more] = passkeys(db); return first ? `${first.label}${more.length ? ` and ${more.length} more` : ''}` : 'none yet, so nothing can be approved; run "agentmesh passkey" in a terminal of your own'; }));
   if (config) await check('Discovery', async () => {
     const empty = openDb(':memory:');
     try {
@@ -413,6 +448,7 @@ const commands = {
   connect,
   checkin,
   peer,
+  passkey,
   token([agent]) { print(`Token for ${assertAgent(agent)} (shown once here, stored in ${join(home, 'secrets.json')}):\n${issueToken(agent, home)}\nRestart the hub to use it.`); },
   join: join_,
   doctor,

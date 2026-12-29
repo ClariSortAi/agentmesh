@@ -6,7 +6,7 @@ import { DatabaseSync } from './sqlite.mjs';
 
 export const meshHome = () => process.env.AGENTMESH_HOME || join(homedir(), '.agentmesh');
 
-const STATUS = { invalid: 400, forbidden: 403, not_found: 404, conflict: 409, already_resolved: 409, loop_limit: 429 };
+const STATUS = { invalid: 400, sign_in: 401, forbidden: 403, passkey_needed: 403, not_found: 404, conflict: 409, already_resolved: 409, loop_limit: 429 };
 
 /** An error that is safe to show the caller. Protocol layers map `status` to their own error shape. */
 export class MeshError extends Error {
@@ -77,6 +77,9 @@ const MIGRATIONS = [`
     first_seen INTEGER NOT NULL, seen INTEGER NOT NULL, gone INTEGER, UNIQUE (spot, slot));
   CREATE INDEX discovered_session ON discovered(session);
   CREATE TABLE retired (agent TEXT PRIMARY KEY, at INTEGER NOT NULL, why TEXT NOT NULL);
+`, `
+  CREATE TABLE passkeys (id TEXT PRIMARY KEY, public_key TEXT NOT NULL, alg INTEGER NOT NULL, label TEXT NOT NULL, transports TEXT NOT NULL, counter INTEGER NOT NULL DEFAULT 0, added_at INTEGER NOT NULL, used_at INTEGER);
+  CREATE TABLE passkey_codes (digest TEXT PRIMARY KEY, until INTEGER NOT NULL, tries INTEGER NOT NULL);
 `];
 
 const open = new WeakSet(); // Connections with a transaction in progress, so helpers can be called inside one.

@@ -10,7 +10,7 @@ const UNDO = Symbol('undo');
 
 /**
  * config and sensors are the owner's. tokens: names of agents on other machines, which no process here can speak for.
- * Returns { look, preview, add, ignore, view, nameOf, start }. Only one look runs at a time, and one that fails changes nothing.
+ * Returns { look, preview, add, ignore, view, details, nameOf, startedBy, start }. Only one look runs at a time, and one that fails changes nothing.
  */
 export function discovery(db, { config, sensors = [], tokens = [], look: search = scan, host = hostname() }) {
   const { auto, every, join_after: joinAfter, retire_after: after, names, harnesses, ignore: skip } = config.discovery, configured = Object.entries(config.agents);
@@ -41,6 +41,8 @@ export function discovery(db, { config, sensors = [], tokens = [], look: search 
       syncRoster(db, seen.agents, { ...options, auto, only: me.pid });
       return db.prepare('SELECT name FROM discovered WHERE pid = ? AND gone IS NULL').get(me.pid)?.name ?? null;
     }),
+    /** The program that a process was started by, when it is or may be an agent. Null for a terminal that a person opened. */
+    startedBy: pid => next(async () => { const seen = await find(), line = new Set(lineOf(seen.processes, pid).map(p => p.pid)); return seen.agents.find(a => line.has(a.pid))?.label ?? null; }),
     /** Looks now and then at every interval, until the function it returns is called. */
     start() {
       if (!auto) return async () => {};

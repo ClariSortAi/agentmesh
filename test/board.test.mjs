@@ -16,6 +16,7 @@ import { claimWake, history, inbox, listThreads, markMail, post, status } from '
 import { OWNER, SYSTEM, defineCommunity, grantTier } from '../src/core/scopes.mjs';
 import { claim, delegate, finish, pause } from '../src/core/tasks.mjs';
 import { kickoff, serveBoard } from '../src/edges/web-board.mjs';
+import { softKey } from './helpers/passkey.mjs';
 
 const CLI = fileURLToPath(new URL('../bin/agentmesh.mjs', import.meta.url));
 
@@ -25,10 +26,13 @@ const board = async (t, starts = []) => {
   const server = serveBoard({ db, host: 'test-host', starts }, { port: 0 });
   await once(server, 'listening');
   t.after(async () => { server.closeAllConnections(); await new Promise(done => server.close(done)); db.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); });
-  const base = `http://localhost:${server.address().port}`;
+  const base = `http://localhost:${server.address().port}`, key = softKey({ page: base });
+  let session = null;
   const get = async path => { const r = await fetch(base + path); return { status: r.status, ...await r.json() }; };
-  const send = async (path, body, headers = {}) => { const r = await fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json', origin: base, ...headers }, body: typeof body === 'string' ? body : JSON.stringify(body) }); return { status: r.status, ...await r.json() }; };
-  return { db, base, get, send, port: server.address().port };
+  const send = async (path, body, headers = {}) => { const r = await fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json', origin: base, ...(session && { 'x-agentmesh-session': session }), ...headers }, body: typeof body === 'string' ? body : JSON.stringify(body) }); return { status: r.status, ...await r.json() }; };
+  /** Adds a passkey and signs in with it, so that send() speaks for the owner from here on. */
+  const signIn = async () => { key.enroll(db); ({ session } = await send('/api/owner/sign-in', { proof: key.get((await send('/api/owner/options', { for: 'sign-in' })).prove) })); return key; };
+  return { db, base, get, send, signIn, port: server.address().port };
 };
 const raw = (port, options) => new Promise((done, fail) => request({ host: '127.0.0.1', port, path: '/', ...options }, res => { res.resume(); done(res.statusCode); }).on('error', fail).end());
 
@@ -83,7 +87,8 @@ test('a message to an agent shows whether it was read, and who answers without b
 });
 
 test('the board shows threads and restricted communities, and posts as the owner', async t => {
-  const { db, get, send } = await board(t);
+  const { db, get, send, signIn } = await board(t);
+  await signIn();
   defineCommunity(db, { name: 'work-private', restricted: true, members: ['alpha'] });
   const { id } = await send('/api/posts', { title: 'Plan', body: '@beta please look', community: 'ideas' });
   assert.deepEqual(inbox(db, 'beta').map(m => [m.from, m.to, m.trust]), [[OWNER, 'beta', 'owner_verified']]);
@@ -103,14 +108,15 @@ test('the board shows threads and restricted communities, and posts as the owner
 });
 
 test('approving, declining, answering and canceling from the board', async t => {
-  const { db, get, send } = await board(t);
+  const { db, get, send, signIn } = await board(t), key = await signIn();
   const ask = prompt => delegate(db, 'alpha', { target: 'beta', prompt, tier: 2 });
   const deploy = ask('Deploy'), wipe = ask('Wipe');
   assert.equal((await get('/api/attention')).tasks.length, 2);
   assert.equal((await get('/api/threads?community=general')).threads[0].taskState, 'input_required');
   const answer = { id: deploy.task_id, revision: deploy.revision };
   assert.equal((await send('/api/tasks/respond', { ...answer, reply: 'ok' })).status, 400, 'text alone does not approve');
-  assert.equal((await send('/api/tasks/respond', { ...answer, decision: 'approve' })).task.state, 'submitted');
+  assert.equal((await send('/api/tasks/respond', { ...answer, decision: 'approve' })).status, 403, 'nor does a sign-in');
+  assert.equal(key.approve(db, deploy).state, 'submitted');
   assert.deepEqual(await send('/api/tasks/respond', { ...answer, decision: 'approve' }).then(r => [r.status, r.code]), [409, 'already_resolved'], 'a second click changes nothing');
   assert.equal((await send('/api/tasks/respond', { id: wipe.task_id, revision: wipe.revision, decision: 'decline' })).task.state, 'canceled');
   const run = claim(db, 'beta', { host: 'test-host' });
@@ -144,8 +150,7 @@ test('the timeline shows who did what and when, and only what the reader may see
   const { db, get, send } = await board(t);
   defineCommunity(db, { name: 'work-private', restricted: true, members: ['alpha', 'beta'] });
   const task = delegate(db, 'alpha', { target: 'beta', prompt: 'Deploy\nwith care', tier: 2 });
-  const { revision } = (await send('/api/tasks/respond', { id: task.task_id, revision: task.revision, decision: 'approve' })).task;
-  assert.ok(revision);
+  softKey().enroll(db).approve(db, task);
   finish(db, { ...claim(db, 'beta', { host: 'test-host' }), summary: 'Live' });
   delegate(db, 'alpha', { target: 'beta', prompt: 'Secret work', community: 'work-private' });
   post(db, 'alpha', { title: 'Secret plan', body: '@beta not a report', community: 'work-private' });

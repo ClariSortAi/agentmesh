@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto';
 import { listAgents } from './brief.mjs';
 import { MeshError, tx } from './db.mjs';
+import { assertOwner } from './owner.mjs';
 import { OWNER, SYSTEM, visible } from './scopes.mjs';
 import { listSessions } from './sessions.mjs';
 
@@ -82,7 +83,8 @@ const find = (db, me, id) => {
 };
 
 /** Puts an entry away for everyone, on the owner's behalf. It is signed by whoever did it. Doing it again without a note keeps the one there is. */
-export function acknowledge(db, me, { id, note }) {
+export function acknowledge(db, me, { id, note }, { proven = false } = {}) {
+  assertOwner(db, me, proven);
   const words = note?.trim();
   if (words?.length > MAX_NOTE) throw new MeshError('invalid', `A note can have ${MAX_NOTE} characters`);
   return tx(db, () => {

@@ -27,7 +27,10 @@ export function callerOf(name, typed) {
   throw new MeshError('invalid', 'Say who is calling: set AGENTMESH_AGENT to your own name, for example AGENTMESH_AGENT=my-bot. Only a person at a terminal, or on the board, speaks as the owner');
 }
 
-export const trustOf = me => me === OWNER ? 'owner_verified' : 'peer_agent';
+/** proven: the owner used a passkey for this. Without it, a message with the owner's name is only somebody's claim. */
+export const trustOf = (me, proven = false) => me === OWNER && proven ? 'owner_verified' : 'peer_agent';
+/** The mark that readers see. The database keeps a claim to be the owner as peer_agent. */
+export const shownTrust = (sender, trust) => sender === OWNER && trust === 'peer_agent' ? 'owner_unverified' : trust;
 
 /** SQL condition limiting rows to communities that :me may read. Pass a table alias when the query joins. */
 export const visible = (alias = '') => `${alias && `${alias}.`}community IN (SELECT name FROM communities WHERE restricted = 0 UNION SELECT community FROM agent_communities WHERE agent = :me)`;

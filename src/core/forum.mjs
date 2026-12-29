@@ -1,6 +1,7 @@
 // The shared room: posts, inboxes, history and the limits on automatic wake-ups.
 import { MeshError, tx } from './db.mjs';
-import { OWNER, SYSTEM, assertAgent, assertName, canSee, requireCommunity, trustOf, visible } from './scopes.mjs';
+import { assertOwner } from './owner.mjs';
+import { OWNER, SYSTEM, assertAgent, assertName, canSee, requireCommunity, shownTrust, trustOf, visible } from './scopes.mjs';
 
 export const MAX_HOPS = 3; // How far one human action can travel through agents triggering agents.
 export const MAX_BODY = 8000;
@@ -14,7 +15,7 @@ const unread = `id > COALESCE((SELECT seen FROM agents WHERE name = :me), ${star
 const counting = 'agent = :me AND ended IS NULL AND (until > :now OR (seen_at IS NULL AND started > :now - 86400000) OR max(COALESCE(seen_at, 0), COALESCE(last_post, 0)) > :now - span)';
 
 const format = m => ({ id: m.id, at: new Date(m.at).toISOString(), from: m.sender, ...(m.recipient && { to: m.recipient }), ...(m.re && { re: m.re }), thread: m.thread,
-  community: m.community, ...(m.title && { title: m.title }), body: m.body, trust: m.trust_level });
+  community: m.community, ...(m.title && { title: m.title }), body: m.body, trust: shownTrust(m.sender, m.trust_level) });
 
 /** Records that an agent is here. Its first check-in creates it. */
 export const touch = (db, me) => {
@@ -45,8 +46,10 @@ export function insertMessage(db, { sender, recipient = null, re = null, communi
   });
 }
 
-export function post(db, me, { body, to, re, title, community, artifact = false }) {
+/** proven: the owner used a passkey. Only the board passes it. */
+export function post(db, me, { body, to, re, title, community, artifact = false, proven = false }) {
   assertCaller(me);
+  assertOwner(db, me, proven);
   if (to != null) assertName(to);
   if (typeof body !== 'string' || !body.trim() || body.length > MAX_BODY) throw new MeshError('invalid', `A message needs 1-${MAX_BODY} characters`);
   return tx(db, () => {
@@ -59,7 +62,7 @@ export function post(db, me, { body, to, re, title, community, artifact = false 
     const now = Date.now();
     // Replying to another agent goes one hop deeper even if the run that caused it is no longer tracked. A person's post starts again at 0.
     const hops = me === OWNER ? 0 : Math.max(runDepth(db, me, now), parent ? parent.hops + (parent.sender === me ? 0 : 1) : 0);
-    const id = insertMessage(db, { sender: me, recipient: to, re, community: room, title: parent ? null : title, body, hops, trust: artifact ? 'untrusted_artifact' : trustOf(me) });
+    const id = insertMessage(db, { sender: me, recipient: to, re, community: room, title: parent ? null : title, body, hops, trust: artifact ? 'untrusted_artifact' : trustOf(me, proven) });
     db.prepare(`UPDATE wakes SET last_post = :now WHERE ${counting}`).run({ me, now });
     const known = to == null || to === OWNER || db.prepare('SELECT 1 FROM agents WHERE name = :to UNION SELECT 1 FROM agent_cards WHERE name = :to').get({ to });
     const left = known && to != null && db.prepare('SELECT 1 FROM retired WHERE agent = ?').get(to);

@@ -19,6 +19,7 @@ import { readAnswer } from '../src/drivers/interface.mjs';
 import { loadDrivers, startWorker } from '../src/drivers/worker.mjs';
 import { serveHub } from '../src/protocols/http.mjs';
 import { meshServer } from '../src/protocols/mcp.mjs';
+import { softKey } from './helpers/passkey.mjs';
 
 // These must never reach an agent. Set once, because the tests run side by side.
 process.env.CLAUDE_CODE_MESSAGING_TOKEN = 'private'; process.env.AGENTMESH_TOKEN = 'private';
@@ -81,7 +82,7 @@ test('Claude Code runs with the limits of each tier, and its answer becomes the 
   const edit = m.ask('cl', 'Fix it', { tier: 1, workspace: m.repo2 }); await reached(m, edit, 'completed');
   const ship = m.ask('cl', 'Ship it', { tier: 2, workspace: m.repo2 });
   await sleep(200); assert.equal(m.runs().length, 2, 'tier 2 waits for the owner');
-  respond(m.db, OWNER, { id: ship.task_id, expectedRevision: m.state(ship.task_id).revision, decision: 'approve', reply: 'Only to staging' }); await reached(m, ship, 'completed');
+  softKey().enroll(m.db).approve(m.db, m.state(ship.task_id), 'Only to staging'); await reached(m, ship, 'completed');
 
   const [first, second, third] = m.runs();
   assert.ok(has(first.args, '--permission-mode', 'dontAsk') && has(first.args, '--tools', 'Read,Grep,Glob') && first.args.includes('--restricted') && first.args.includes('--strict-mcp-config') && has(first.args, '--model', 'small'));
@@ -181,7 +182,7 @@ test('an agent that can read the whole machine needs approval for a request from
   const asked = m.ask('cx', 'Read some file', {}, 'guest'), waiting = await reached(m, asked, 'input_required');
   assert.equal(waiting.waiting_for.kind, 'approval'); assert.equal(m.runs().length, 0);
   assert.throws(() => respond(m.db, 'guest', { id: asked.task_id, expectedRevision: waiting.revision, reply: 'yes', decision: 'approve' }), /Only the owner/);
-  respond(m.db, OWNER, { id: asked.task_id, expectedRevision: waiting.revision, decision: 'approve' });
+  softKey().enroll(m.db).approve(m.db, waiting);
   await reached(m, asked, 'completed'); assert.equal(m.runs().length, 1, 'approved once, then it runs');
   await reached(m, m.ask('cx', 'From someone trusted'), 'completed');
   await reached(m, m.ask('cl', 'A confined agent just runs', {}, 'guest'), 'completed');

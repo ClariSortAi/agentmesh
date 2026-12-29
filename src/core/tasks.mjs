@@ -4,8 +4,9 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { MeshError, tx } from './db.mjs';
 import { MAX_BODY, MAX_HOPS, insertMessage, runDepth } from './forum.mjs';
+import { approvalText, assertOwner, challengeOf, checkProof, hasPasskey, markUsed } from './owner.mjs';
 import { contains, evaluate, workspaceKey } from './policy.mjs';
-import { OWNER, SYSTEM, assertAgent, canSee, maxTier, requireCommunity, trustOf, visible } from './scopes.mjs';
+import { OWNER, SYSTEM, assertAgent, canSee, maxTier, requireCommunity, shownTrust, trustOf, visible } from './scopes.mjs';
 
 export const LEASE_MS = 90_000; // Workers renew about every 30s; a missed lease means the worker is gone.
 export const QUEUE_TTL_MS = 24 * 3_600_000; // How long a task may wait for a worker.
@@ -54,7 +55,7 @@ function view(db, me, t) {
   const pause = t.state === 'input_required' ? latest(db, t.id, 'input_required') : null;
   const summary = ['completed', 'failed'].includes(t.state) ? latest(db, t.id, t.state)?.summary : null;
   return { task_id: t.id, context_id: t.context_id, thread_id: t.thread_id, state: t.state, revision: t.revision, requester: t.requester, target: t.target, community: t.community,
-    skill: t.skill, action_tier: t.action_tier, trust: t.trust_level, prompt: t.input_prompt, artifacts: parse(t.artifacts_json), created_at: iso(t.created_at), updated_at: iso(t.updated_at),
+    skill: t.skill, action_tier: t.action_tier, trust: shownTrust(t.requester, t.trust_level), prompt: t.input_prompt, artifacts: parse(t.artifacts_json), created_at: iso(t.created_at), updated_at: iso(t.updated_at),
     ...(pause && { waiting_for: pause }), ...(summary && { summary }), ...(involved && { target_mode: t.target_mode, session_id: t.session_id, workspace: t.workspace, worker_host: t.worker_host, worker_pid: t.worker_pid }) };
 }
 
@@ -90,6 +91,7 @@ export async function waitForTask(db, me, id, seconds) {
  */
 export function delegate(db, me, { target, prompt, skill = null, contextId, threadId, community, targetMode = 'fresh', sessionId = null, workspace = null, tier = 0, idempotencyKey, repos = [], surface = null }) {
   if (![OWNER, SYSTEM].includes(me)) assertAgent(me);
+  assertOwner(db, me, false); // The board has no way to give out work yet.
   assertAgent(target);
   if (typeof prompt !== 'string' || !prompt.trim()) throw new MeshError('invalid', 'A task needs a prompt');
   if (!MODES.includes(targetMode)) throw new MeshError('invalid', `target_mode must be one of ${MODES.join(', ')}`);
@@ -136,17 +138,52 @@ export function delegate(db, me, { target, prompt, skill = null, contextId, thre
   });
 }
 
+/** The part of an approval that belongs to the pause: which revision is waiting, and why. */
+const approvalOf = (db, task) => ({ revision: task.revision, reason: latest(db, task.id, 'input_required').prompt });
+/** The text that the owner signs to approve a waiting task. */
+export function textToApprove(db, { id, revision, reply = '', nonce }) {
+  const task = requireTask(db, OWNER, id);
+  if (task.state !== 'input_required' || task.revision !== revision || latest(db, id, 'input_required').kind !== 'approval') throw new MeshError('already_resolved', `This task no longer waits for an approval; it is now ${task.state} at revision ${task.revision}`);
+  return approvalText(task, { ...approvalOf(db, task), reply, nonce });
+}
+
 /** What a worker needs to know from a task's past: the latest answer, which approvals were given, and whether a run already began. */
 function past(db, id) {
-  const found = { reply: null, replyFrom: null, question: null, approvals: [], started: false };
+  const found = { reply: null, replyFrom: null, replyProven: false, question: null, approvals: [], started: false };
   let asked = null;
   for (const { kind, actor, payload_json: json } of db.prepare("SELECT kind, actor, payload_json FROM task_events WHERE task_id = ? AND kind IN ('input_required', 'approved', 'replied', 'started') ORDER BY id").all(id)) {
     if (kind === 'input_required') asked = parse(json);
     else if (kind === 'approved') found.approvals.push(asked.prompt);
     else if (kind === 'started') found.started = true;
-    else if (asked.kind !== 'blocked') Object.assign(found, { reply: parse(json).reply, replyFrom: actor, question: asked.kind === 'question' ? asked.prompt : null }); // "Try again now" is not an answer to the agent's own question.
+    else if (asked.kind !== 'blocked') Object.assign(found, { reply: parse(json).reply, replyFrom: actor, replyProven: Boolean(parse(json).proven), question: asked.kind === 'question' ? asked.prompt : null }); // "Try again now" is not an answer to the agent's own question.
   }
   return found;
+}
+
+/**
+ * Whether the owner's passkey signed every approval that a queued task needed. The hub checked that once already. This check catches an approval
+ * that was written past the hub, or a task that was changed after it. Such a task fails in the open.
+ */
+function approved(db, task) {
+  let asked = null, given = 0, problem = null;
+  for (const { kind, payload_json: json } of db.prepare("SELECT kind, payload_json FROM task_events WHERE task_id = ? AND kind IN ('input_required', 'approved') ORDER BY id").all(task.id)) {
+    const payload = parse(json);
+    if (kind === 'input_required') { if (asked) problem = 'an approval is missing'; asked = payload.kind === 'approval' ? payload.prompt : null; continue; }
+    if (!asked) continue;
+    try { checkProof(db, payload?.proof, { challenge: challengeOf(approvalText(task, { ...payload?.proof, reason: asked, reply: payload?.reply })) }); } catch (error) {
+      if (!(error instanceof MeshError)) throw error;
+      problem = error.message;
+    }
+    asked = null; given++;
+  }
+  if (asked || (task.action_tier === 2 && !given)) problem = 'an approval is missing';
+  if (!problem) return true;
+  console.error(`agentmesh: task ${task.id} was not started, because its approval could not be checked: ${problem}`);
+  const summary = 'This task was not started, because its approval could not be checked. Give it again, and approve it on the board with your passkey.';
+  addEvent(db, task.id, 'failed', SYSTEM, { summary });
+  announce(db, task, { sender: SYSTEM, body: summary });
+  transition(db, task, 'failed', { lease_until: null });
+  return false;
 }
 
 /** Takes the oldest runnable task for an agent, or null. Changing work in one folder runs one task at a time per machine. */
@@ -157,9 +194,8 @@ export function claim(db, agent, { host, leaseMs = LEASE_MS }) {
     // A lock counts for as long as its row exists. Only the reconciler clears an abandoned one, after making sure its process is gone.
     const held = db.prepare('SELECT workspace FROM workspace_locks WHERE host = ?').all(host).map(l => l.workspace);
     const needsLock = t => t.action_tier >= 1 && t.workspace && t.target_mode !== 'worktree';
-    const task = db.prepare(`SELECT * FROM tasks WHERE target = ? AND state = 'submitted' AND (ttl_until IS NULL OR ttl_until > ?)
-      AND (action_tier < 2 OR EXISTS (SELECT 1 FROM task_events e WHERE e.task_id = tasks.id AND e.kind = 'approved')) ORDER BY created_at, rowid`).all(agent, now)
-      .find(t => !needsLock(t) || !held.some(w => contains(w, t.workspace) || contains(t.workspace, w)));
+    const task = db.prepare(`SELECT * FROM tasks WHERE target = ? AND state = 'submitted' AND (ttl_until IS NULL OR ttl_until > ?) ORDER BY created_at, rowid`).all(agent, now)
+      .filter(t => approved(db, t)).find(t => !needsLock(t) || !held.some(w => contains(w, t.workspace) || contains(t.workspace, w)));
     if (!task) return null;
     if (needsLock(task)) db.prepare('INSERT INTO workspace_locks (host, workspace, task_id, acquired_at, lease_until) VALUES (?, ?, ?, ?, ?)').run(host, task.workspace, task.id, now, leaseUntil);
     const claimed = transition(db, task, 'working', { worker_host: host, worker_pid: null, lease_until: leaseUntil });
@@ -225,8 +261,11 @@ export function finish(db, { id, revision, ok = true, summary = '', artifacts = 
   });
 }
 
-/** Answers a paused task. An approval needs the owner and an explicit decision; text alone is never read as a yes. */
-export function respond(db, me, { id, expectedRevision, reply = '', decision, surface = null }) {
+/**
+ * Answers a paused task. An approval needs an explicit decision and `proof`, the owner's passkey signature for exactly this task; text alone is never read as a yes.
+ * proven: the owner has signed in with a passkey, which is enough for everything but an approval. Only the board passes it.
+ */
+export function respond(db, me, { id, expectedRevision, reply = '', decision, surface = null, proven = false, proof = null, origin = null }) {
   return tx(db, () => {
     const task = requireTask(db, me, id);
     if (task.state !== 'input_required' || task.revision !== expectedRevision) throw new MeshError('already_resolved', `This task was already answered; it is now ${task.state} at revision ${task.revision}`);
@@ -236,10 +275,17 @@ export function respond(db, me, { id, expectedRevision, reply = '', decision, su
     if (approval && !['approve', 'decline'].includes(decision)) throw new MeshError('invalid', 'This task is waiting for approval: set decision to "approve" or "decline"');
     if (!approval && decision) throw new MeshError('invalid', 'This task asked a question, so it takes a reply and no decision');
     if (!approval && !reply.trim()) throw new MeshError('invalid', 'A reply is needed');
+    const signed = decision === 'approve', verified = signed || proven;
+    if (signed) {
+      if (!hasPasskey(db)) throw new MeshError('passkey_needed', 'Add a passkey first. It is what proves that an approval comes from you');
+      if (!proof) throw new MeshError('forbidden', 'An approval needs the passkey of the owner');
+      markUsed(db, checkProof(db, proof, { challenge: challengeOf(approvalText(task, { ...approvalOf(db, task), reply, nonce: proof.nonce })), origin }));
+    } else assertOwner(db, me, proven);
 
-    if (approval) addEvent(db, id, decision === 'approve' ? 'approved' : 'declined', me, reply ? { reply } : null, surface);
-    if (reply.trim()) addEvent(db, id, 'replied', me, { reply }, surface);
-    announce(db, task, { sender: me, to: decision === 'decline' ? task.requester : null, body: [decision && `${decision === 'approve' ? 'Approved' : 'Declined'}.`, reply.trim()].filter(Boolean).join(' ') });
+    if (signed) addEvent(db, id, 'approved', me, { ...(reply && { reply }), proof: { ...proof, revision: task.revision } }, surface);
+    else if (approval) addEvent(db, id, 'declined', me, reply ? { reply } : null, surface);
+    if (reply.trim()) addEvent(db, id, 'replied', me, { reply, ...(me === OWNER && verified && { proven: true }) }, surface);
+    announce(db, task, { sender: me, trust: trustOf(me, verified), to: decision === 'decline' ? task.requester : null, body: [decision && `${decision === 'approve' ? 'Approved' : 'Declined'}.`, reply.trim()].filter(Boolean).join(' ') });
     transition(db, task, decision === 'decline' ? 'canceled' : 'submitted', { ttl_until: Date.now() + QUEUE_TTL_MS }); // The wait for a person does not use up the queue time.
     return getTask(db, me, id);
   });
@@ -249,13 +295,14 @@ export function respond(db, me, { id, expectedRevision, reply = '', decision, su
  * Cancels a task. When a process was running, its details stay on the row (and its folder stays locked) until reap() confirms
  * it is gone; `kill` tells the caller which process to stop, and the reconciler finishes the job if the caller cannot.
  */
-export function cancel(db, me, { id, reason = '', surface = null }) {
+export function cancel(db, me, { id, reason = '', surface = null, proven = false }) {
+  assertOwner(db, me, proven);
   return tx(db, () => {
     const task = requireTask(db, me, id);
     if (![OWNER, task.requester, task.target].includes(me)) throw new MeshError('forbidden', 'Only the owner, the requester or the assigned agent can cancel this task');
     transition(db, task, 'canceled');
     addEvent(db, id, 'canceled', me, { reason }, surface);
-    announce(db, task, { sender: me, to: me === task.requester ? null : task.requester, body: `Canceled. ${reason}`.trim() });
+    announce(db, task, { sender: me, trust: trustOf(me, proven), to: me === task.requester ? null : task.requester, body: `Canceled. ${reason}`.trim() });
     return { task: getTask(db, me, id), kill: task.worker_pid ? { host: task.worker_host, pid: task.worker_pid, stamp: latest(db, id, 'started')?.stamp ?? null } : null };
   });
 }

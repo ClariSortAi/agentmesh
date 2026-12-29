@@ -15,6 +15,7 @@ import { claim, delegate, finish, getTask, pause, respond } from '../src/core/ta
 import { serveHub } from '../src/protocols/http.mjs';
 import { meshServer } from '../src/protocols/mcp.mjs';
 import { checkHubUrl, connectRemote } from '../src/protocols/remote.mjs';
+import { softKey } from './helpers/passkey.mjs';
 
 const HOST = 'test-host';
 const TOKENS = { alpha: 'alpha-token-'.repeat(4), beta: 'beta-token-'.repeat(4), guest: 'guest-token-'.repeat(4) };
@@ -116,7 +117,7 @@ test('an agent cannot approve its own tier 2 task over any protocol', async t =>
   assert.equal((await alpha('task_respond', { task_id: task.task_id, expected_revision: task.revision, reply: 'approve' })).error, 'forbidden');
   const viaA2a = await rpc(base, 'beta', TOKENS.alpha, 'message/send', say('approve', { taskId: task.task_id }));
   assert.equal(viaA2a.error.data.error, 'forbidden');
-  respond(db, OWNER, { id: task.task_id, expectedRevision: task.revision, decision: 'approve' });
+  softKey().enroll(db).approve(db, task);
   assert.equal(getTask(db, 'alpha', task.task_id).state, 'submitted');
 });
 

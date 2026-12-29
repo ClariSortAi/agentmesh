@@ -13,6 +13,7 @@ import { isAlive, killTree, processStamp, spawnTree } from '../src/core/process.
 import { reconcile } from '../src/core/reconciler.mjs';
 import { OWNER, defineCommunity, grantTier } from '../src/core/scopes.mjs';
 import { attachWorker, cancel, claim, delegate, finish, getTask, listTasks, pause, processEnded, renewLease, respond } from '../src/core/tasks.mjs';
+import { softKey } from './helpers/passkey.mjs';
 
 const HOST = 'test-host';
 const code = expected => error => { assert.equal(error.code, expected, `${error.code}: ${error.message}`); return true; };
@@ -112,7 +113,9 @@ test('an inbox delivers each message once across sessions, and reserved names ar
   assert.throws(() => status(a, 'agentmesh'), code('invalid'));
   assert.throws(() => post(a, 'Bad Name', { body: 'x' }), code('invalid'));
   assert.equal(history(a, OWNER)[0].trust, 'peer_agent');
-  post(a, OWNER, { body: 'from the owner' });
+  post(a, OWNER, { body: 'from the board' });
+  assert.equal(history(a, 'alpha').at(-1).trust, 'owner_unverified', 'the name alone is no proof');
+  post(a, OWNER, { body: 'from the owner', proven: true });
   assert.equal(history(a, 'alpha').at(-1).trust, 'owner_verified');
 });
 
@@ -165,12 +168,15 @@ test('tier limits and approvals hold, and text alone never approves', t => {
   assert.throws(() => respond(db, 'alpha', { ...answer, decision: 'approve' }), code('forbidden'), 'the requester cannot approve its own task');
   assert.throws(() => respond(db, OWNER, { ...answer, reply: 'no, stop' }), code('invalid'));
   assert.equal(getTask(db, 'alpha', task.task_id).state, 'input_required');
-  respond(db, OWNER, { ...answer, decision: 'approve', reply: 'staging only', surface: 'board' });
+  assert.throws(() => respond(db, OWNER, { ...answer, decision: 'approve' }), code('passkey_needed'), 'nobody can approve before there is a passkey');
+  const early = delegate(db, 'alpha', { target: 'beta', prompt: 'Delete it', tier: 2 });
+  assert.equal(respond(db, OWNER, { id: early.task_id, expectedRevision: early.revision, decision: 'decline' }).state, 'canceled', 'but anyone at the board can stop a task');
+  softKey().enroll(db).approve(db, task, 'staging only');
   const run = claim(db, 'beta', { host: HOST });
   assert.deepEqual([run.id, run.reply], [task.task_id, 'staging only']);
 
   const declined = delegate(db, 'alpha', { target: 'beta', prompt: 'Delete it', tier: 2 });
-  assert.equal(respond(db, OWNER, { id: declined.task_id, expectedRevision: declined.revision, decision: 'decline' }).state, 'canceled');
+  assert.equal(respond(db, OWNER, { id: declined.task_id, expectedRevision: declined.revision, decision: 'decline', proven: true }).state, 'canceled');
   db.prepare("UPDATE tasks SET state = 'submitted' WHERE id = ?").run(declined.task_id);
   assert.equal(claim(db, 'beta', { host: HOST }), null, 'an unapproved tier 2 task cannot be claimed even if it reaches the queue');
 });
@@ -373,7 +379,7 @@ test('tasks nobody picks up expire, but waiting for a person does not count', as
   db.prepare('UPDATE tasks SET ttl_until = 1').run();
   assert.equal((await reconcile(db, { host: HOST })).expired, 1);
   assert.equal(getTask(db, 'alpha', stale.task_id).state, 'failed');
-  respond(db, OWNER, { id: approval.task_id, expectedRevision: approval.revision, decision: 'approve' });
+  softKey().enroll(db).approve(db, approval);
   assert.equal((await reconcile(db, { host: HOST })).expired, 0);
   assert.equal(claim(db, 'beta', { host: HOST }).id, approval.task_id);
 });

@@ -18,6 +18,7 @@ import { cancel, claim, delegate, finish, getTask, listTasks, pause, respond } f
 import { isConflictCopy, startFolderDrop } from '../src/edges/folder-drop.mjs';
 import { runCheck } from '../src/sensors/builtins.mjs';
 import { alertsOf, loadSensors, parseSensor, record, retire, startSensors } from '../src/sensors/runner.mjs';
+import { softKey } from './helpers/passkey.mjs';
 
 const CLI = fileURLToPath(new URL('../bin/agentmesh.mjs', import.meta.url)), DAY = 86_400_000;
 const code = expected => error => { assert.equal(error.code, expected, `${error.code}: ${error.message}`); return true; };
@@ -167,14 +168,14 @@ test('an incident gets a witness and a fix, and an external fix waits for the ow
   assert.equal(claim(db, 'alpha', { host: 'h' }), null);
   assert.throws(() => respond(db, 'alpha', { id: fix.task_id, expectedRevision: fix.revision, decision: 'approve' }), code('forbidden'));
 
-  respond(db, OWNER, { id: fix.task_id, expectedRevision: fix.revision, decision: 'approve' });
+  softKey().enroll(db).approve(db, fix);
   record(db, sensor, { ok: true, meta: {} }); assert.equal(incident().state, 'open');
   assert.deepEqual([tasks('witness').length, tasks('fix').length], [1, 1], 'an open incident starts nothing twice');
   const run = claim(db, 'alpha', { host: 'h' }); finish(db, { ...run, summary: 'Restarted' });
   record(db, sensor, { ok: true, meta: { state: 'up' } }); assert.equal(incident(), undefined);
   assert.match(readThread(db, OWNER, thread).messages.at(-1).body, /Back to normal/);
 
-  const flap = now => { record(db, sensor, { ok: true, meta: {} }, { now }); const open = tasks('fix')[0]; record(db, sensor, { ok: true, meta: { state: 'up' } }, { now }); for (const x of tasks('witness')) if (x.state === 'submitted') cancel(db, OWNER, { id: x.task_id }); return getTask(db, OWNER, open.task_id); };
+  const flap = now => { record(db, sensor, { ok: true, meta: {} }, { now }); const open = tasks('fix')[0]; record(db, sensor, { ok: true, meta: { state: 'up' } }, { now }); for (const x of tasks('witness')) if (x.state === 'submitted') cancel(db, OWNER, { id: x.task_id, proven: true }); return getTask(db, OWNER, open.task_id); };
   const second = flap(Date.now());
   assert.equal(second.state, 'canceled', 'a fix that never started is withdrawn when the problem goes away');
   flap(Date.now()); flap(Date.now());
