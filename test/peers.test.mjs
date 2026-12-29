@@ -245,7 +245,7 @@ test('from peer add to a report on the hub, with the real commands', async t => 
   session(sessions, 'one', '/work/shop');
   const env = (home, extra) => ({ ...process.env, NODE_NO_WARNINGS: '1', AGENTMESH_HOME: home, ...extra }), run = (home, args, extra) => sh(process.execPath, [cli, ...args], { env: env(home, extra) });
   await run(hubHome, ['init']);
-  writeFileSync(join(hubHome, 'mesh.yaml'), 'hub: { port: 0 }\nboard: { port: 0 }\n');
+  writeFileSync(join(hubHome, 'mesh.yaml'), 'hub: { port: 0 }\nboard: { port: 0 }\ndiscovery: { auto: false }\n');
   const { stdout: setup } = await run(hubHome, ['peer', 'add', 'laptop', '--tier', '0']), token = loadTokens(hubHome).laptop;
   assert.ok(setup.includes(token)); assert.match(setup, /Tier 0: read and discuss only/);
   await assert.rejects(run(hubHome, ['peer', 'add', 'laptop']), /already has a token/);

@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir, hostname } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
@@ -69,6 +70,7 @@ Started by agents, not by you
 
 const home = meshHome(), self = fileURLToPath(import.meta.url), print = text => console.log(text);
 const remoteFile = join(home, 'remote.json');
+const INSTALL = 'npm install -g https://github.com/ClariSortAi/agentmesh/archive/refs/heads/main.tar.gz';
 const listening = server => new Promise((done, fail) => { server.once('listening', done); server.once('error', fail); });
 
 /** Creates what is missing in the settings folder and leaves the rest alone. True when there were no settings yet. */
@@ -135,16 +137,19 @@ async function discover(args) {
     const rows = agents.map(a => [a.name ?? '-', a.program, a.project ?? (a.private ? '(private)' : '-'), age(a.since), told[a.status]]), wide = [0, 1, 2, 3].map(i => Math.max(...[['NAME', 'PROGRAM', 'PROJECT', 'RUNNING'], ...rows].map(row => row[i].length)));
     print([['NAME', 'PROGRAM', 'PROJECT', 'RUNNING', ''], ...rows].map(row => row.map((cell, i) => i < 4 ? cell.padEnd(wide[i]) : cell).join('  ').trimEnd()).join('\n'));
     const count = n => `${n} agent${n === 1 ? '' : 's'}`;
-    print(`\n${dry ? `${count(joined.size)} would join. Nothing was saved.` : `${count(joined.size)} joined, at tier 0: they can read and discuss. To give one more, set its tier in ${join(home, 'mesh.yaml')}.`}${result.left.length ? `\nLeft the board: ${result.left.join(', ')}.` : ''}`);
+    print(`\n${dry ? `${count(joined.size)} would join. Nothing was saved.` : joined.size ? `${count(joined.size)} joined. Unless your settings say otherwise, that is at tier 0: they can read and discuss. To allow one more, set its tier in ${join(home, 'mesh.yaml')}.` : 'Nobody new.'}${result.left.length ? `\nLeft the board: ${result.left.join(', ')}.` : ''}`);
     if (!dry) print('While "agentmesh start" runs, the board keeps this list up to date. An agent can read its messages once it is connected: agentmesh connect <name>');
   } finally { db.close(); }
 }
 
-/** For AGENTMESH_AGENT=auto: the name of the agent that started this command. */
+/** For AGENTMESH_AGENT=auto: the name of the agent that started this command. The worker tells its own runs who they are. */
 async function ownName() {
+  if (process.env.AGENTMESH_SELF) return assertAgent(process.env.AGENTMESH_SELF);
   const db = openDb();
   try {
-    const name = await seeker(db, loadConfig(home)).nameOf(process.pid);
+    const finder = seeker(db, loadConfig(home));
+    let name = await finder.nameOf(process.pid);
+    for (let tries = 0; !name && tries < 5; tries++) { await wait(1000); name = await finder.nameOf(process.pid); } // A session starts its MCP servers before it has written down where it works.
     if (!name) throw new Error('AGENTMESH_AGENT is "auto", but this was not started by an agent that AgentMesh knows. Set it to a name of your choice');
     return name;
   } finally { db.close(); }
@@ -153,9 +158,11 @@ async function ownName() {
 function connect(args) {
   const { values, positionals: [agent] } = parseArgs({ args, allowPositionals: true, options: { write: { type: 'boolean' } } });
   assertAgent(agent);
+  if (/[\\/]_npx[\\/]/.test(self)) throw new Error(`npx keeps AgentMesh in a temporary folder, so an agent would lose its connection when npm cleans up. Install it first, then run this again:\n  ${INSTALL}`);
   const db = openDb();
-  try { register(db, agent); } finally { db.close(); }
-  print(connectText(agent, self));
+  let found;
+  try { register(db, agent); found = db.prepare('SELECT harness, label FROM discovered WHERE name = ?').get(agent); } finally { db.close(); }
+  print(connectText(agent, self, found));
   const harness = Object.hasOwn(HARNESS, agent) && HARNESS[agent];
   const file = join(home, 'sensors', `${agent}.yaml`), text = harness && sensorFor(harness, agent);
   if (!text) return values.write && console.error(`\nagentmesh: nothing to save, because no sensor can watch "${agent}". The steps above are all it needs.`);
@@ -299,8 +306,16 @@ async function doctor() {
     try {
       const { quick_check: result } = db.prepare('PRAGMA quick_check').get();
       if (result !== 'ok') throw new Error(result);
-      return `healthy, ${listAgents(db).length} agent(s) known`;
+      return `healthy, ${listAgents(db).length} agent(s) on the board`;
     } finally { db.close(); }
+  });
+  if (config) await check('Discovery', async () => {
+    const empty = openDb(':memory:');
+    try {
+      applyConfig(empty, config);
+      const { joined, agents } = await seeker(empty, config).preview();
+      return `${agents.length} program(s) found, ${joined.length} of them agents for certain${config.discovery.auto ? '' : '; they only join when you run "agentmesh discover"'}`;
+    } finally { empty.close(); }
   });
   if (config) for (const [agent, { driver }] of Object.entries(await driversFor(config, check))) await check(`Agent ${agent}`, async () => { const { ok, detail } = await driver.health(); if (!ok) throw new Error(detail); return detail; });
   const planned = openDb(':memory:'); // What the hub will have after its next start, so a community that was just added counts.
@@ -378,5 +393,6 @@ const [command, ...args] = process.argv.slice(2);
 try {
   if (process.env.AGENTMESH_AGENT === 'auto' && ['mcp', 'send', 'brief', 'inbox', 'read', 'ack'].includes(command)) process.env.AGENTMESH_AGENT = await ownName();
   if (Object.hasOwn(commands, command ?? '')) await commands[command](args);
+  else if (['version', '--version', '-v'].includes(command)) print(JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version);
   else { print(USAGE); if (command && !['help', '--help', '-h'].includes(command)) process.exitCode = 1; }
 } catch (error) { console.error(`agentmesh: ${error.message}`); process.exitCode = 1; }

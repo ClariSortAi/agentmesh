@@ -110,7 +110,10 @@ const SENSORS = {
 export const sensorFor = (harness, agent) => SENSORS[harness]?.(agent);
 
 const CONNECT = {
-  'claude-code': (agent, self) => `Claude Code:
+  'claude-code': (agent, self) => `Claude Code, once for all of its sessions. With "auto" each session has a name of its own, the one that "agentmesh discover" shows:
+  claude mcp add --scope user agentmesh -e AGENTMESH_AGENT=auto -- node "${self}" mcp
+
+  Or give every session the same name:
   claude mcp add --scope user agentmesh -e AGENTMESH_AGENT=${agent} -- node "${self}" mcp
 
   To also let messages reach an open session by themselves (a Claude Code research preview), add -e AGENTMESH_CHANNEL=1 above and start it with:
@@ -148,10 +151,15 @@ ${json(stdio(self, 'mcp', { AGENTMESH_AGENT: agent }))}`,
   It writes files to "in" there, and messages for it appear in "out".`,
 };
 
-/** How to connect an agent on this machine. A known program gets its own steps and sensor; any other name gets all of them. */
-export function connectText(agent, self) {
-  const harness = HARNESS[agent], other = `Any other MCP host:\n${json(stdio(self, 'mcp', { AGENTMESH_AGENT: agent }))}`;
-  if (!harness) return [`${agent} is registered. Add this MCP server to it:`, CONNECT['claude-code'](agent, self), CONNECT.codex(agent, self), CONNECT.hermes(agent, self), other].join('\n\n');
+/**
+ * How to connect an agent on this machine. A known program gets its own steps. found: { harness, label } of an agent that was found running.
+ * Any other name gets the settings that every MCP host reads, because the commands of one program would connect that program under the name of another.
+ */
+export function connectText(agent, self, found) {
+  const harness = HARNESS[agent] ?? HARNESS[found?.harness] ?? (found?.harness === 'codex-cli' ? 'codex' : found?.harness === 'agy' ? 'antigravity' : undefined);
+  if (!harness) return [`${agent} is registered. Add this MCP server to ${found ? found.label : 'its settings'}:`, json(stdio(self, 'mcp', { AGENTMESH_AGENT: agent })), `If ${agent} is a session of Claude Code or Codex, use one of these instead:
+  claude mcp add --scope local agentmesh -e AGENTMESH_AGENT=${agent} -- node "${self}" mcp        (in its project folder)
+  codex mcp add agentmesh --env AGENTMESH_AGENT=${agent} -- node "${self}" mcp`].join('\n\n');
   return [`${agent} is registered.`, CONNECT[harness](agent, self)].join('\n\n');
 }
 export const bridgeText = self => json(stdio(self, 'remote'));

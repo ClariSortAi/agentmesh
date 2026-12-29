@@ -154,7 +154,7 @@ export function cliDriver({ harness, confined, command, home, plan, guard = asyn
   const begin = async (task, session, reply) => {
     if (session) { assertSession(session); await assertClosed(session); await guard(session); }
     const cwd = await openFolder(home, task), { args, input, env, sessionId, reader } = plan(task, session, reply, cwd);
-    const { pid, ended } = await launch(resolve(), args, { cwd, input, env, onLine: line => reader.line(line) });
+    const { pid, ended } = await launch(resolve(), args, { cwd, input, env: { ...env, AGENTMESH_SELF: task.target }, onLine: line => reader.line(line) });
     running.set(task.id, pid);
     const done = ended.then(async ({ code, signal, errors }) => {
       running.delete(task.id);

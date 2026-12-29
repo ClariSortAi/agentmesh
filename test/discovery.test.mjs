@@ -1,0 +1,325 @@
+// Finding the agents that run on this computer: which programs count, what they are called, and when they join and leave the board.
+import test, { describe } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { once } from 'node:events';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { blindSpots } from '../src/core/blindspots.mjs';
+import { agentBrief, listAgents } from '../src/core/brief.mjs';
+import { TEMPLATE, applyConfig, parseConfig } from '../src/core/config.mjs';
+import { openDb } from '../src/core/db.mjs';
+import { inbox, post, readThread, status, touch } from '../src/core/forum.mjs';
+import { agentNow } from '../src/core/now.mjs';
+import { listProcesses, parsePs } from '../src/core/process.mjs';
+import { programs, retireStopped, rosterView, syncRoster } from '../src/core/roster.mjs';
+import { OWNER, defineCommunity, grantTier } from '../src/core/scopes.mjs';
+import { listSessions, saveSessions } from '../src/core/sessions.mjs';
+import { connectText } from '../src/core/setup.mjs';
+import { claim, delegate, finish } from '../src/core/tasks.mjs';
+import { findAgents, lineOf } from '../src/discovery/harnesses.mjs';
+import { discovery } from '../src/discovery/index.mjs';
+import { scan } from '../src/discovery/scan.mjs';
+import { digest } from '../src/sensors/collectors/shared.mjs';
+import { serveBoard } from '../src/edges/web-board.mjs';
+
+const CLI = fileURLToPath(new URL('../bin/agentmesh.mjs', import.meta.url));
+const MIN = 60_000, HOUR = 60 * MIN, T0 = Date.now() - 6 * HOUR;
+const clean = (t, dir, first = () => {}) => t.after(() => { first(); rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
+function mesh(t) {
+  const home = mkdtempSync(join(tmpdir(), 'mesh-')), db = openDb(join(home, 'mesh.db'));
+  clean(t, home, () => db.close());
+  return { home, db };
+}
+/** One process. The path is taken from the command when that is enough. */
+const proc = (pid, command, { ppid = 1, path = /^"([^"]+)"/.exec(command)?.[1] ?? command.split(' ')[0], started = T0 } = {}) => ({ pid, ppid, name: path.split(/[\\/]/).at(-1), path, command, started });
+/** What scan() returns for one session, without a computer behind it. */
+const agent = (pid, over = {}) => ({ pid, started: T0, harness: 'claude-code', label: 'Claude Code', sure: true, silent: false, spot: 'spot-shop', place: 'shop', hidden: false, session: null, state: 'running', at: T0, wanted: [], base: ['claude', 'shop'], ...over });
+const names = db => listAgents(db).map(a => a.name).sort();
+
+describe('discovery', { concurrency: 6 }, () => {
+
+test('ps output becomes a list of processes, also when a path has spaces', () => {
+  const rows = '    1     0 Mon Dec 28 08:00:00 2026 /sbin/launchd\n  420     1 Mon Dec 28 09:05:07 2026 /Applications/Grok Bot.app/Contents/MacOS/Grok Bot --hidden\n  421   420 Tue Dec  1 09:05:07 2026 node /x/cli.js mcp\nnonsense\n';
+  const list = parsePs(rows, '    1 /sbin/launchd\n  420 /Applications/Grok Bot.app/Contents/MacOS/Grok Bot\n  421 node\n');
+  assert.deepEqual(list.map(p => [p.pid, p.ppid, p.name]), [[1, 0, 'launchd'], [420, 1, 'Grok Bot'], [421, 420, 'node']]);
+  assert.equal(list[1].path, '/Applications/Grok Bot.app/Contents/MacOS/Grok Bot');
+  assert.equal(list[1].started, new Date(2026, 11, 28, 9, 5, 7).getTime());
+  assert.deepEqual(findAgents(list).map(a => a.harness), ['grok-bot']);
+});
+
+test('the list of this computer has this process and the one that started it', async () => {
+  const list = await listProcesses(), me = list.find(p => p.pid === process.pid);
+  assert.equal(me.ppid, process.ppid);
+  assert.ok(Math.abs(me.started - (Date.now() - process.uptime() * 1000)) < 5000, 'with the right start time');
+  assert.equal(lineOf(list, process.pid)[0], me);
+});
+
+test('known programs are found on every system, and their helpers are not', () => {
+  const kinds = list => findAgents(list).map(a => a.harness);
+  assert.deepEqual(kinds([
+    proc(10, 'C:\\Users\\me\\.local\\bin\\claude.exe --continue'),
+    proc(11, '"C:\\Program Files\\nodejs\\node.exe" "C:\\npm\\node_modules\\@openai\\codex\\bin\\codex.js"'),
+    proc(12, '"C:\\Program Files\\WindowsApps\\Claude_1.2_x64__abc\\app\\claude.exe"'), proc(13, '"C:\\Program Files\\WindowsApps\\Claude_1.2_x64__abc\\app\\claude.exe" --type=renderer', { ppid: 12 }),
+    proc(14, '"C:\\Users\\me\\AppData\\Local\\Programs\\Antigravity\\Antigravity.exe"'), proc(15, '"C:\\Users\\me\\AppData\\Local\\Programs\\Grok Bot\\Grok Bot.exe"'),
+  ]), ['claude-code', 'codex-cli', 'claude-desktop', 'antigravity', 'grok-bot']);
+  assert.deepEqual(kinds([proc(10, '/usr/local/bin/claude'), proc(11, 'node /usr/lib/node_modules/@google/gemini-cli/dist/index.js', { path: '/usr/bin/node' }), proc(12, '/usr/bin/python3 -m hermes_cli.main gateway run'), proc(13, '/home/me/.opencode/bin/opencode')]), ['claude-code', 'gemini', 'hermes', 'opencode']);
+  assert.deepEqual(kinds([proc(10, '/usr/local/bin/claude mcp list'), proc(11, '/usr/bin/vim claude'), proc(12, '/usr/bin/grep codex'), proc(13, '/usr/local/bin/codex login')]), [], 'a name in an argument, or a command that is no session, does not count');
+});
+
+test('a program inside another counts once, unless it has a session of its own', () => {
+  const list = [proc(10, '/usr/local/bin/claude'), proc(11, '/usr/local/bin/claude -p hi', { ppid: 10 }), proc(12, '/usr/local/bin/codex exec go', { ppid: 10 })];
+  assert.deepEqual(findAgents(list).map(a => [a.pid, a.headless]), [[10, false], [12, true]]);
+  assert.deepEqual(findAgents(list, { isSession: p => p.pid === 11 }).map(a => a.pid), [10, 11, 12]);
+});
+
+test('what AgentMesh started for a message is not a new agent', () => {
+  const list = [proc(10, 'node /x/bin/agentmesh.mjs worker', { path: '/usr/bin/node' }), proc(11, '/usr/local/bin/claude --print', { ppid: 10 }), proc(12, '/usr/local/bin/claude')];
+  assert.deepEqual(findAgents(list).map(a => a.pid), [12]);
+});
+
+test('a parent that began later only has the number of the real one', () => {
+  const list = [proc(10, 'node /x/bin/agentmesh.mjs worker', { path: '/usr/bin/node', started: T0 + HOUR }), proc(11, '/usr/local/bin/claude', { ppid: 10 })];
+  assert.deepEqual(lineOf(list, 11).map(p => p.pid), [11]);
+  assert.deepEqual(findAgents(list).map(a => a.pid), [11]);
+});
+
+test('an unknown program with an MCP server is offered, and one that uses AgentMesh is an agent', () => {
+  const list = [proc(10, '/opt/newbot/newbot'), proc(11, 'node /x/some-mcp-server/index.js', { ppid: 10, path: '/usr/bin/node' }), proc(20, '/opt/ours/ours'), proc(21, 'node /x/bin/agentmesh.mjs mcp', { ppid: 20, path: '/usr/bin/node' }),
+    proc(30, '/usr/bin/bash'), proc(31, 'node /x/some-mcp-server/index.js', { ppid: 30, path: '/usr/bin/node' })];
+  assert.deepEqual(findAgents(list).map(a => [a.harness, a.sure]), [['newbot', false], ['ours', true]]);
+  assert.deepEqual(findAgents(list, { ignore: ['ours'], harnesses: [{ name: 'my-bot', match: 'newbot' }] }).map(a => [a.harness, a.sure]), [['my-bot', true]], 'the settings can add a program and leave one out');
+});
+
+/** A folder that looks like a home with Claude Code sessions: { list, look } for processes with the given folder, start and record. */
+function claudeHome(t, sessions) {
+  const dir = mkdtempSync(join(tmpdir(), 'mesh-')), home = join(dir, '.claude');
+  clean(t, dir);
+  mkdirSync(join(home, 'sessions'), { recursive: true });
+  for (const { pid, folder, started = T0, ...record } of sessions) {
+    mkdirSync(join(dir, folder), { recursive: true });
+    writeFileSync(join(home, 'sessions', `${pid}.json`), JSON.stringify({ pid, sessionId: `session-${pid}`, cwd: join(dir, folder), startedAt: started, status: 'idle', statusUpdatedAt: started, entrypoint: 'cli', ...record }));
+  }
+  const list = async () => sessions.map(({ pid, processStart, started = T0 }) => proc(pid, '/usr/local/bin/claude', { started: processStart ?? started }));
+  return { dir, look: options => scan({ list, claudeHomes: [home], codexHome: join(dir, '.codex'), ...options }) };
+}
+
+test('every session gets a name of its own, made from its project', async t => {
+  const { db } = mesh(t), { look } = claudeHome(t, [{ pid: 101, folder: 'Web Shop' }, { pid: 102, folder: 'Web Shop', started: T0 + MIN, status: 'busy' }, { pid: 103, folder: 'Web Shop', entrypoint: 'sdk-cli' }, { pid: 104, folder: 'api', status: 'waiting' }]);
+  const { agents } = await look();
+  assert.deepEqual(agents.map(a => a.state), ['running', 'working', 'running', 'waiting']);
+  assert.deepEqual(syncRoster(db, agents, { all: true }).joined.sort(), ['claude-api', 'claude-web-shop', 'claude-web-shop-2', 'claude-web-shop-run']);
+  assert.equal(db.prepare("SELECT pid FROM discovered WHERE name = 'claude-web-shop'").get().pid, 101, 'the oldest one has the plain name');
+  assert.ok(listAgents(db).every(a => a.max_action_tier === 0), 'being found gives no rights');
+  assert.ok(!JSON.stringify(db.prepare('SELECT * FROM discovered').all()).includes('session-101') && !JSON.stringify(db.prepare('SELECT * FROM discovered').all()).includes('mesh-'), 'no session id and no path is stored');
+});
+
+test('a record that is older than its process belongs to a program that is gone', async t => {
+  const { look } = claudeHome(t, [{ pid: 101, folder: 'shop', processStart: T0 + HOUR }]);
+  const { agents: [found] } = await look();
+  assert.deepEqual([found.session, found.place], [null, null]);
+});
+
+test('a name that somebody chose comes first, and a session in a window comes before a run', async t => {
+  const { db } = mesh(t), { dir, look } = claudeHome(t, [{ pid: 101, folder: 'shop', entrypoint: 'sdk-cli' }, { pid: 102, folder: 'shop', started: T0 + MIN }, { pid: 103, folder: 'api' }, { pid: 104, folder: 'odd' }, { pid: 105, folder: 'plain' }]);
+  const declare = (folder, text) => writeFileSync(join(dir, folder, '.mcp.json'), text), named = name => JSON.stringify({ mcpServers: { mesh: { command: 'x', env: { AGENTMESH_AGENT: name } } } });
+  declare('shop', named('shopkeeper')); declare('odd', '{ broken'); declare('plain', named('claude-code'));
+  const { agents } = await look({ names: [{ path: join(dir, 'api'), name: 'api-bot' }] });
+  syncRoster(db, agents, { all: true });
+  const nameOf = pid => db.prepare('SELECT name FROM discovered WHERE pid = ?').get(pid).name;
+  assert.deepEqual([102, 101, 103, 104, 105].map(nameOf), ['shopkeeper', 'claude-shop-run', 'api-bot', 'claude-odd', 'claude-plain'], 'a name that all sessions share is no name for one of them');
+});
+
+test('a private project does not give its name to anything that agents can read', async t => {
+  const { db } = mesh(t), { look } = claudeHome(t, [{ pid: 101, folder: 'secret-client', status: 'busy' }, { pid: 102, folder: 'open-source' }]);
+  defineCommunity(db, { name: 'work-private', restricted: true, members: ['alpha'] });
+  const sensors = [{ community: 'activity', check: { type: 'claude_sessions', scope_rules: [{ match: /open-source/, community: 'activity' }], default_community: 'work-private', redact_patterns: [] } }];
+  const { agents } = await look({ sensors, isOpen: room => room !== 'work-private' });
+  assert.deepEqual(syncRoster(db, agents, { all: true }).joined.sort(), ['claude-open-source', 'claude-private']);
+  for (const me of ['alpha', 'stranger']) assert.ok(!JSON.stringify([agentBrief(db, me, {}), agentBrief(db, me, { agent: 'claude-private' }), listAgents(db)]).includes('secret-client'), `${me} does not see it`);
+  assert.equal(programs(db).get('claude-private').place, 'secret-client', 'the owner does');
+  assert.match(agentNow(db, 'alpha', listAgents(db).find(a => a.name === 'claude-private')).doing, /^Working in a private project$/);
+});
+
+test('a made-up name never takes over an agent that is there already', t => {
+  const { db } = mesh(t);
+  grantTier(db, 'claude-shop', 2); touch(db, 'claude-shop-2');
+  assert.deepEqual(syncRoster(db, [agent(1)], { all: true, reserved: new Set(['claude-shop-3']) }).joined, ['claude-shop-4']);
+  assert.equal(listAgents(db).find(a => a.name === 'claude-shop-4').max_action_tier, 0);
+  const long = syncRoster(db, [agent(1), ...[2, 3].map(pid => agent(pid, { spot: 'long', base: ['claude', 'a'.repeat(40)] }))], { all: true }).joined;
+  assert.ok(new Set(long).size === 2 && long.every(name => /^[a-z0-9][a-z0-9-]{0,31}$/.test(name)), long.join());
+});
+
+test('after a restart it is the same agent, and two sessions keep their names apart', t => {
+  const { db } = mesh(t), sync = (list, now = Date.now()) => syncRoster(db, list, { all: true, now });
+  assert.deepEqual(sync([agent(1), agent(2, { started: T0 + MIN, session: 'bbb' })]).joined, ['claude-shop', 'claude-shop-2']);
+  assert.deepEqual(sync([agent(2, { started: T0 + MIN, session: 'bbb' })]).known, ['claude-shop-2'], 'the second keeps its name when the first ends');
+  sync([]);
+  assert.deepEqual(sync([agent(9, { started: T0 + HOUR, session: 'bbb' })]).known, ['claude-shop-2'], 'the same session goes on under its name');
+  assert.deepEqual(sync([agent(9, { started: T0 + HOUR, session: 'bbb' }), agent(10, { started: T0 + 2 * HOUR })]).known.sort(), ['claude-shop', 'claude-shop-2'], 'a new one takes the free place');
+  assert.equal(db.prepare('SELECT count(*) AS n FROM discovered').get().n, 2);
+});
+
+test('a new agent joins by itself after a while, and never without the setting', t => {
+  const { db } = mesh(t), now = Date.now(), young = agent(1, { started: now - 30_000 }), unsure = agent(2, { spot: 'x', sure: false, harness: 'newbot', base: ['newbot'] });
+  assert.deepEqual(syncRoster(db, [young, unsure], { now, joinAfter: 2 * MIN }), { joined: [], known: [], waiting: 2 });
+  const [first, second] = rosterView(db, { now, joinAfter: 2 * MIN }).running;
+  assert.deepEqual([first.sure, Date.parse(first.joins_at) - now, second.sure, second.joins_at], [true, 90_000, false, undefined], 'the owner sees both, and when the first will join');
+  assert.deepEqual(syncRoster(db, [young, unsure], { now: now + 2 * MIN, joinAfter: 2 * MIN, auto: false }).joined, []);
+  assert.deepEqual(syncRoster(db, [young, unsure], { now: now + 2 * MIN, joinAfter: 2 * MIN }).joined, ['claude-shop']);
+  assert.deepEqual(syncRoster(db, [young], { now: now + 3 * MIN, all: true }).known, ['claude-shop']);
+  assert.equal(rosterView(db).running.length, 0, 'one that ended before it joined leaves no trace');
+  assert.deepEqual(names(db), ['claude-shop']);
+});
+
+test('an agent that stops leaves the board after a while, and what it wrote stays', t => {
+  const { db } = mesh(t), now = Date.now(), after = 15 * MIN;
+  syncRoster(db, [agent(1)], { all: true, now });
+  const { thread } = post(db, 'claude-shop', { title: 'Result', body: 'It works' });
+  syncRoster(db, [], { now: now + MIN });
+  assert.equal(agentNow(db, OWNER, listAgents(db)[0]).state, 'ended');
+  assert.deepEqual(retireStopped(db, { now: now + MIN + after - 1, after }), [], 'not at once: it may only be restarting');
+  assert.deepEqual(retireStopped(db, { now: now + MIN + after, after }), ['claude-shop']);
+  assert.deepEqual([names(db), agentBrief(db, 'alpha', {}).agents.length, status(db, 'alpha', 'x').map(a => a.name)], [[], 0, ['alpha']], 'nobody lists it');
+  assert.match(JSON.stringify(readThread(db, 'alpha', thread)), /It works/);
+  assert.equal(agentBrief(db, 'alpha', { agent: 'claude-shop' }).agent.left_board.why, 'Its program was closed');
+  assert.match(post(db, 'alpha', { to: 'claude-shop', title: 'Hi', body: 'there?' }).warning, /not running any more/);
+  assert.deepEqual(rosterView(db).left.map(a => [a.name, a.running]), [['claude-shop', false]]);
+  assert.deepEqual(syncRoster(db, [agent(5, { started: now + HOUR })], { all: true, now: now + HOUR }).joined, ['claude-shop'], 'it comes back under its name');
+  assert.deepEqual([names(db), inbox(db, 'claude-shop').length], [['alpha', 'claude-shop'], 1], 'and finds the message');
+});
+
+test('making contact brings an agent back at once', t => {
+  const { db } = mesh(t), now = Date.now();
+  touch(db, 'script'); touch(db, 'other');
+  assert.deepEqual(retireStopped(db, { now: now + 8 * 24 * HOUR, keep: new Set(['other']) }), ['script'], 'a week without a sign of life');
+  touch(db, 'script');
+  assert.deepEqual(names(db), ['other', 'script']);
+});
+
+test('an agent with work under way, a driver or a place in the settings stays', t => {
+  const { db } = mesh(t), now = Date.now(), later = { now: now + 8 * 24 * HOUR, after: MIN };
+  syncRoster(db, [agent(1)], { all: true, now }); syncRoster(db, [], { now });
+  delegate(db, 'alpha', { target: 'claude-shop', prompt: 'Go' }); const run = claim(db, 'claude-shop', { host: 'h' });
+  assert.ok(!retireStopped(db, later).includes('claude-shop'), 'while it works');
+  finish(db, { ...run, state: 'completed', summary: 'Done' });
+  assert.ok(!retireStopped(db, { ...later, keep: new Set(['claude-shop']) }).includes('claude-shop'), 'when it is to be kept');
+  assert.ok(retireStopped(db, { ...later, known: new Set(['claude-shop']) }).includes('claude-shop'), 'a name in the settings alone does not keep a program that was seen to end');
+});
+
+test('an agent with a name of its own that stops is something the owner may be missing', t => {
+  const { db } = mesh(t), now = Date.now();
+  syncRoster(db, [agent(1, { wanted: [{ name: 'night-loop', given: true }] }), agent(2, { spot: 'y', base: ['claude', 'api'] })], { all: true, now }); syncRoster(db, [], { now });
+  retireStopped(db, { now: now + HOUR });
+  assert.deepEqual(blindSpots(db, OWNER).filter(s => s.kind === 'stopped').map(s => s.text), ['night-loop is no longer running']);
+});
+
+test('a session is shown once, under its own agent, and only to those who may see it', t => {
+  const { db } = mesh(t), id = digest('session-1').slice(0, 12);
+  defineCommunity(db, { name: 'work-private', restricted: true, members: ['alpha'] });
+  syncRoster(db, [agent(1, { session: id, hidden: true, base: ['claude', 'private'] })], { all: true });
+  saveSessions(db, { source: 'sensor', agent: 'claude-code' }, [{ id, project: 'secret-client', state: 'working', at: new Date().toISOString(), community: 'work-private', private_step: { text: 'Plan', at: new Date().toISOString() } }], Date.now() + HOUR);
+  const seen = (me, options) => listSessions(db, me, options).map(s => s.agent);
+  assert.deepEqual([seen(OWNER, { agent: 'claude-private', once: true }), seen(OWNER, { agent: 'claude-code', once: true }), seen(OWNER, { agent: 'claude-code' })], [['claude-private'], [], ['claude-private']]);
+  assert.deepEqual([seen('alpha', {}), seen('stranger', {})], [['claude-private'], []], 'a stranger gets nothing');
+  assert.deepEqual(['alpha', 'claude-private', OWNER].map(me => listSessions(db, me, {})[0]?.step), [undefined, undefined, 'Plan'], 'the step is for the owner, and for the agent itself where it may read the room');
+});
+
+const config = (more = {}) => parseConfig(JSON.stringify(more));
+test('a look that fails changes nothing, and the next one goes ahead', async t => {
+  const { db } = mesh(t), good = async () => ({ agents: [agent(1)], processes: [] });
+  let look = good;
+  const finder = discovery(db, { config: config(), look: () => look() });
+  assert.deepEqual((await finder.look({ all: true })).joined, ['claude-shop']);
+  look = async () => { throw new Error('no list'); };
+  const [failed, next] = [finder.look(), (async () => { await failedOnce(finder); look = good; return finder.look(); })()];
+  await assert.rejects(failed, /no list/);
+  assert.deepEqual((await next).known, ['claude-shop']);
+  assert.equal(db.prepare('SELECT gone FROM discovered').get().gone, null);
+});
+const failedOnce = finder => finder.look().then(() => assert.fail('it should not work'), error => assert.match(error.message, /no list/));
+
+test('the hub looks by itself until it is stopped', async t => {
+  const { db } = mesh(t);
+  let looks = 0;
+  const stop = discovery(db, { config: { ...config(), discovery: { ...config().discovery, every: 5 } }, look: async () => { looks++; return { agents: [agent(1)], processes: [] }; } }).start();
+  while (looks < 3) await new Promise(done => setTimeout(done, 5));
+  await stop();
+  const before = looks;
+  await new Promise(done => setTimeout(done, 40));
+  assert.deepEqual([looks, names(db)], [before, ['claude-shop']]);
+  await discovery(db, { config: config({ discovery: { auto: false } }), look: () => assert.fail('it was switched off') }).start()();
+});
+
+test('a dry run says what would happen and saves nothing', async t => {
+  const { db } = mesh(t), finder = discovery(db, { config: config(), look: async () => ({ agents: [agent(1)], processes: [] }) });
+  const { joined, agents } = await finder.preview();
+  assert.deepEqual([joined, agents.map(a => a.name)], [['claude-shop'], ['claude-shop']]);
+  assert.deepEqual([names(db), rosterView(db).running, rosterView(db).checked_at], [[], [], null]);
+});
+
+test('a command finds out which agent started it', async t => {
+  const { db } = mesh(t), processes = [proc(1, '/usr/local/bin/claude'), proc(2, '/usr/bin/bash', { ppid: 1 }), proc(3, 'node /x/bin/agentmesh.mjs send', { ppid: 2, path: '/usr/bin/node' }), proc(4, '/usr/bin/bash', { ppid: 0 })];
+  const finder = discovery(db, { config: config({ discovery: { auto: false } }), look: async () => ({ agents: [agent(1), agent(7, { spot: 'z' })], processes }) });
+  assert.deepEqual([await finder.nameOf(3), await finder.nameOf(4)], ['claude-shop', null]);
+  assert.deepEqual(names(db), ['claude-shop'], 'only the one that asked has joined');
+});
+
+test('the settings keep agents with a driver or "keep", and give a found agent its tier', async t => {
+  const { db } = mesh(t), settings = config({ agents: { runner: { driver: 'codex' }, loop: { keep: true }, 'shop-bot': { tier: 1 } } });
+  applyConfig(db, settings);
+  let agents = ['runner', 'loop', 'shop-bot'].map((name, i) => agent(i + 1, { spot: name, wanted: [{ name, given: true }] }));
+  const finder = discovery(db, { config: { ...settings, discovery: { ...settings.discovery, retire_after: -1 } }, look: async () => ({ agents, processes: [] }) });
+  await finder.look({ all: true });
+  assert.equal(listAgents(db).find(a => a.name === 'shop-bot').max_action_tier, 1);
+  agents = [];
+  assert.deepEqual((await finder.look()).left, ['shop-bot']);
+  const all = parseConfig(TEMPLATE.replace(/^# (discovery:|  auto|  names|    - \{ path|  harnesses|    - \{ name: my-agent|  ignore)/gm, '$1'));
+  assert.deepEqual([all.discovery.auto, all.discovery.names[0]?.name, all.discovery.harnesses[0]?.name, all.discovery.ignore], [false, 'shop-bot', 'my-agent', ['claude-desktop']], 'the example in the settings file is valid');
+});
+
+test('the board looks, adds and leaves off, for the owner only', async t => {
+  const { db } = mesh(t), all = [agent(1), agent(2, { spot: 'n', sure: false, harness: 'newbot', label: 'Newbot', place: null, base: ['newbot'] })];
+  const server = serveBoard({ db, discovery: discovery(db, { config: config(), look: async () => ({ agents: all, processes: [] }) }) }, { port: 0 });
+  await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const base = `http://localhost:${server.address().port}`, get = path => fetch(base + path).then(r => r.json());
+  const send = (path, body, origin = base) => fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json', ...(origin && { origin }) }, body: JSON.stringify(body) }).then(async r => ({ status: r.status, ...await r.json() }));
+  for (const origin of ['', 'https://evil.example']) for (const [path, body] of [['/api/discover', {}], ['/api/discover/add', { id: 'x' }], ['/api/discover/ignore', { id: 'x' }]]) assert.equal((await send(path, body, origin)).status, 403);
+  assert.deepEqual(names(db), []);
+  assert.deepEqual((await send('/api/discover', {})).joined, ['claude-shop']);
+  const { running: [offer] } = await get('/api/discover');
+  assert.deepEqual([offer.label, offer.sure], ['Newbot', false]);
+  assert.equal((await send('/api/discover/add', { id: offer.id })).name, 'newbot');
+  assert.equal((await send('/api/discover/add', { id: 'nope' })).status, 404);
+  const { agents } = await get('/api/agents'), shop = agents.find(a => a.name === 'claude-shop').program;
+  assert.deepEqual([shop.label, shop.place, shop.connected], ['Claude Code', 'shop', false]);
+  await send('/api/discover/ignore', { id: shop.id });
+  assert.deepEqual((await send('/api/discover', {})).joined, [], 'it stays off, also when the owner looks again');
+  assert.deepEqual((await get('/api/discover')).left.map(a => [a.name, a.running]), [['claude-shop', true]]);
+  assert.equal((await send('/api/discover/add', { id: shop.id })).name, 'claude-shop');
+  assert.deepEqual(names(db), ['claude-shop', 'newbot']);
+});
+
+test('connect gives a program its own steps, and never the commands of another one', () => {
+  const claude = connectText('claude-code', '/x/agentmesh.mjs'), found = connectText('claude-shop', '/x/agentmesh.mjs', { harness: 'claude-code', label: 'Claude Code' }), cursor = connectText('cursor', '/x/agentmesh.mjs');
+  for (const text of [claude, found]) assert.match(text, /claude mcp add --scope user agentmesh -e AGENTMESH_AGENT=auto /);
+  assert.ok(cursor.indexOf('"mcpServers"') > 0 && !/--scope user/.test(cursor));
+  assert.match(connectText('opencode', '/x/agentmesh.mjs', { harness: 'opencode', label: 'OpenCode' }), /Add this MCP server to OpenCode:/);
+});
+
+test('the command line looks at the real computer, and says which version it is', async t => {
+  const { home } = mesh(t), dir = join(home, 'fresh'), env = { ...process.env, AGENTMESH_HOME: dir, AGENTMESH_AGENT: '', AGENTMESH_SELF: '', NODE_NO_WARNINGS: '1' };
+  const cli = (args, more) => promisify(execFile)(process.execPath, [CLI, ...args], { env: { ...env, ...more } }).then(r => ({ code: 0, ...r }), e => ({ code: e.code, stdout: e.stdout, stderr: e.stderr }));
+  const [version, dry] = await Promise.all([cli(['--version']), cli(['discover', '--dry-run', '--json'])]);
+  assert.match(version.stdout, /^\d+\.\d+\.\d+\s*$/); assert.equal(version.code, 0);
+  const answer = JSON.parse(dry.stdout);
+  assert.ok(answer.dry_run && Array.isArray(answer.agents) && answer.agents.every(a => !a.private || a.project === null), 'a program does not learn the names of private projects');
+  assert.ok(existsSync(join(dir, 'mesh.yaml')));
+  assert.match((await cli(['brief'], { AGENTMESH_AGENT: 'auto', AGENTMESH_SELF: 'runner' })).stdout, /"agents"/, 'a run of the worker is told who it is');
+});
+
+});

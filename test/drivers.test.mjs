@@ -88,7 +88,7 @@ test('Claude Code runs with the limits of each tier, and its answer becomes the 
   assert.ok(!first.args.some(a => a.includes('Bash') || a.includes('Look at')), 'the prompt never becomes an argument');
   assert.ok(first.input.includes('Look at "this" & that') && first.input.includes('the agent "alpha"') && first.input.includes('Tier 0'));
   assert.ok(first.cwd.toLowerCase().endsWith(join('work', 'cl')), 'without a workspace it gets an empty folder of its own');
-  assert.ok(!first.env.some(key => /^(AGENTMESH_|CLAUDE_CODE_MESSAGING)/i.test(key)), 'no tokens reach the agent');
+  assert.deepEqual(first.env.filter(key => /^(AGENTMESH_|CLAUDE_CODE_MESSAGING)/i.test(key)), ['AGENTMESH_SELF'], 'its own name reaches the agent, and no tokens do');
   assert.ok(has(second.args, '--permission-mode', 'acceptEdits') && has(second.args, '--tools', 'Read,Grep,Glob,Edit,Write,Bash') && has(second.args, '--allowedTools', 'Bash(npm test *)') && second.args.includes('--restricted'));
   assert.equal(second.cwd, realpathSync.native(m.repo2), 'the folder keeps its real spelling');
   assert.ok(!third.args.includes('--restricted') && third.input.includes('Only to staging'));

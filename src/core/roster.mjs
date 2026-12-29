@@ -26,7 +26,7 @@ function nameFor(db, agent, reserved) {
 /** The card of an agent that nothing else reports on. Every agent can read a card, so it does not name a private project. */
 function writeCard(db, row, host, now, every) {
   const where = row.place ? ` in ${row.hidden ? 'a private project' : row.place}` : '', ended = row.gone !== null;
-  const doing = ended ? 'Its program was closed' : { working: `Working${where}`, waiting: `Waiting for an answer${where}` }[row.state] ?? `Open${where}`;
+  const doing = ended ? 'Its program was closed' : { working: `Working${where}`, waiting: `Waiting for an answer${where}` }[row.state] ?? (where ? `Open${where}` : 'Its program is running');
   const meta = { watched: true, now: { state: ended ? 'ended' : row.state, doing, at: iso(ended ? row.gone : row.state_at) }, running_since: iso(row.started), checked_at: iso(now), expected_by: iso(now + 3 * every) };
   db.prepare(`INSERT INTO agent_cards (name, host, harness, health, summary, meta_json) VALUES (:name, :host, :harness, 'ok', :summary, :meta) ON CONFLICT(name) DO UPDATE SET host = excluded.host, harness = CASE WHEN last_heartbeat > :fresh THEN harness ELSE excluded.harness END,
     summary = excluded.summary, meta_json = excluded.meta_json, health = CASE WHEN last_heartbeat > :fresh THEN health ELSE 'ok' END
@@ -56,7 +56,7 @@ export function syncRoster(db, found, { now = Date.now(), host = null, joinAfter
     }
     const save = db.prepare(`UPDATE discovered SET label = :label, place = :place, hidden = :hidden, session = :session, pid = :pid, started = :started, state = :state, state_at = :at, sure = :sure, seen = :now, gone = NULL WHERE id = :id`);
     const read = db.prepare('SELECT * FROM discovered WHERE id = ?'), away = db.prepare('SELECT 1 FROM retired WHERE agent = ?');
-    for (const [agent, before] of [...rowOf].sort(([a], [b]) => a.started - b.started)) {
+    for (const [agent, before] of [...rowOf].sort(([a], [b]) => Boolean(a.silent) - Boolean(b.silent) || a.started - b.started)) { // A session somebody works in has the first claim to the name of its project.
       save.run({ id: before.id, label: agent.label, place: agent.place ?? null, hidden: agent.hidden ? 1 : 0, session: agent.session ?? null, pid: agent.pid, started: agent.started, state: agent.state, at: agent.at, sure: agent.sure ? 1 : 0, now });
       const wasHere = Boolean(before.name) && !away.get(before.name), due = agent.sure && (all || auto && now - agent.started >= joinAfter);
       if (before.ignored && agent.pid !== only) continue;
@@ -130,9 +130,11 @@ export function retireStopped(db, { now = Date.now(), after = 15 * MINUTE, quiet
 /** For the owner's board: what runs here without being on the board, and who has left it. The projects are named, so no agent may get this. */
 export function rosterView(db, { now = Date.now(), joinAfter = 2 * MINUTE, auto = true } = {}) {
   const at = db.prepare("SELECT at FROM ingested_keys WHERE key = 'discovery'").get()?.at;
-  const running = db.prepare(`SELECT d.*, r.agent AS away FROM discovered d LEFT JOIN retired r ON r.agent = d.name WHERE d.gone IS NULL AND (d.name IS NULL OR r.agent IS NOT NULL) ORDER BY d.ignored, d.sure DESC, d.started`).all()
-    .map(d => ({ id: d.id, label: d.label, place: d.place, since: iso(d.started), sure: Boolean(d.sure), ignored: Boolean(d.ignored), ...(auto && d.sure && !d.ignored && { joins_at: iso(Math.max(now, d.started + joinAfter)) }) }));
-  const left = db.prepare('SELECT r.*, d.label, d.place FROM retired r LEFT JOIN discovered d ON d.name = r.agent ORDER BY r.at DESC LIMIT 50').all().map(r => ({ name: r.agent, at: iso(r.at), why: r.why, label: r.label, place: r.place }));
+  const running = db.prepare(`SELECT d.* FROM discovered d LEFT JOIN retired r ON r.agent = d.name WHERE d.gone IS NULL AND d.ignored = 0 AND (d.name IS NULL OR r.agent IS NOT NULL) ORDER BY d.sure DESC, d.started`).all()
+    .map(d => ({ id: d.id, name: d.name, label: d.label, place: d.place, since: iso(d.started), sure: Boolean(d.sure), ...(auto && d.sure && { joins_at: iso(Math.max(now, d.started + joinAfter)) }) }));
+  const left = db.prepare(`SELECT d.id, d.label, d.place, d.gone, r.agent, r.at, r.why FROM retired r LEFT JOIN discovered d ON d.name = r.agent WHERE d.id IS NULL OR d.gone IS NOT NULL OR d.ignored = 1
+    UNION ALL SELECT id, label, place, gone, NULL, NULL, NULL FROM discovered WHERE ignored = 1 AND name IS NULL AND gone IS NULL ORDER BY at DESC LIMIT 50`).all()
+    .map(r => ({ id: r.id, name: r.agent, label: r.label, place: r.place, at: r.at ? iso(r.at) : null, why: r.why ?? 'You left it off the board', running: r.id !== null && r.gone === null }));
   return { checked_at: at ? iso(at) : null, auto, running, left };
 }
 

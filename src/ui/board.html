@@ -54,7 +54,9 @@ a{color:inherit}
 .top{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:.75rem 1.25rem 0 .9rem;font-size:.9375rem}
 .logo{display:inline-flex;align-items:center;gap:.6rem;min-block-size:2.25rem;font-weight:650;text-decoration:none}
 .logo svg{inline-size:1.6rem;block-size:1.6rem}
-.top p{color:var(--on-soft)}
+.top p{margin-inline-start:auto;color:var(--on-soft)}
+.top .btn{min-block-size:2.25rem;padding:.1rem .9rem;white-space:nowrap}
+.btn[aria-disabled=true]{opacity:.65;cursor:progress}
 .ring{position:relative;flex:1;min-block-size:23rem;--orb:6rem;--label:12rem}
 #wires{position:absolute;inset:0;inline-size:100%;block-size:100%;overflow:visible;pointer-events:none}
 #wires .orbit{fill:none;stroke:var(--hair);stroke-width:1.5}
@@ -85,6 +87,8 @@ a{color:inherit}
 .ring.small .label{margin-block-start:.2rem;padding-block:0}
 .ring.small .name{font-size:.875rem}
 .ring.small .word{font-size:.8125rem}
+.ring.rows .name{font-size:.8125rem}
+.ring.rows .word{font-size:.75rem}
 .is-working .orb{background:var(--on);color:var(--stage)}
 .is-waiting .orb{background:var(--sun);color:var(--navy)}
 .is-bad .orb{background:var(--hot);color:var(--maroon)}
@@ -210,9 +214,11 @@ pre{max-block-size:26rem;overflow:auto;padding:.9rem 1.1rem;border-radius:.8rem;
 .missed a:hover{text-decoration:underline;text-underline-offset:.2em}
 .missed .noting{display:block}
 .missed label{margin-block:.5rem .35rem}
-#away{margin-block:0 2.6rem}
-#away .missed{margin-block-end:0}
-#away summary{color:var(--soft)}
+:is(#away,#gone){margin-block:0 2.6rem}
+:is(#away,#gone) .missed{margin-block-end:0}
+:is(#away,#gone) summary{color:var(--soft)}
+.missed b{font-weight:650;line-height:1.4}
+.missed .acts{display:flex;gap:1.1rem}
 #missed:not([hidden])+#away{margin-block-start:-1.6rem}
 .missed p{grid-column:1;font-size:.875rem;line-height:1.5;color:var(--soft);overflow-wrap:anywhere}
 .sess{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,15.5rem),1fr));gap:.6rem;margin-block:.4rem 2.6rem}
@@ -261,6 +267,8 @@ pre{max-block-size:26rem;overflow:auto;padding:.9rem 1.1rem;border-radius:.8rem;
 .face .meta{margin-block:.35rem 0}
 .agent-say{margin-block:1.6rem 1.4rem;font-size:1.1875rem;line-height:1.6}
 .agent-say>*+*{margin-block-start:.8rem}
+.agent-program{margin-block:0 1.4rem;font-size:.9375rem;line-height:1.55;color:var(--soft)}
+.agent-program code{color:var(--ink)}
 .agent-say>.source{margin-block-start:.1rem;font-size:.8125rem}
 h3.part{margin-block:2.75rem .4rem;font-size:1.0625rem;font-weight:650}
 .log li{display:grid;grid-template-columns:6rem minmax(0,1fr);gap:1rem;padding-block:.75rem;border-block-start:1px solid var(--line)}
@@ -311,6 +319,7 @@ body:not([data-view=home]) .sheet{border-radius:0;margin:0;min-block-size:100dvh
 .scroll{min-block-size:50svh}
 }
 @media (max-width:560px){
+.top p{display:none}
 .replay{grid-template-columns:auto minmax(0,1fr)}
 .range{grid-column:1/-1;grid-row:2;justify-content:space-between}
 .children{margin-inline-start:.4rem;padding-inline-start:.9rem}
@@ -328,7 +337,7 @@ body:not([data-view=home]) .sheet{border-radius:0;margin:0;min-block-size:100dvh
 <body data-view="home">
 <a class="skip" href="#pane" id="skip">Skip to conversations</a>
 <section class="stage" id="stage" aria-labelledby="verdict">
-  <div class="top"><a class="logo" href="#/"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="12" fill="none" stroke="currentColor" stroke-width="3.5" stroke-dasharray="17.6 7.53"/><circle cx="16" cy="16" r="4.2" fill="currentColor"/></svg>AgentMesh</a><p id="tally"></p></div>
+  <div class="top"><a class="logo" href="#/"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="12" fill="none" stroke="currentColor" stroke-width="3.5" stroke-dasharray="17.6 7.53"/><circle cx="16" cy="16" r="4.2" fill="currentColor"/></svg>AgentMesh</a><p id="tally"></p><button type="button" class="btn" id="discover">Discover agents</button></div>
   <div class="ring" id="ring">
     <svg id="wires" aria-hidden="true"></svg>
     <div class="say" id="say"><h1 id="verdict">One moment.</h1><p class="when" id="when" hidden></p><p id="aside"></p></div>
@@ -350,6 +359,8 @@ body:not([data-view=home]) .sheet{border-radius:0;margin:0;min-block-size:100dvh
       <section id="missed" aria-labelledby="missed-h" hidden><div class="list-head"><h2 id="missed-h" tabindex="-1">You may be missing</h2></div><ul class="missed" id="missed-list"></ul></section>
       <details id="away" hidden><summary id="away-h"></summary><ul class="missed" id="away-list"></ul></details>
       <section id="sessions" aria-labelledby="sess-h" hidden><div class="list-head"><h2 id="sess-h">Open sessions</h2><button type="button" class="link" id="sess-all" aria-controls="sess-list" hidden></button></div><ul class="sess" id="sess-list"></ul></section>
+      <section id="found" aria-labelledby="found-h" hidden><div class="list-head"><h2 id="found-h" tabindex="-1">Running, not on the board</h2></div><ul class="missed" id="found-list"></ul></section>
+      <details id="gone" hidden><summary id="gone-h"></summary><ul class="missed" id="gone-list"></ul></details>
       <div class="list-head"><h2 id="list-h" tabindex="-1">Conversations</h2><button type="button" class="link" id="mark-read" hidden>Mark all read</button></div>
       <nav aria-label="Rooms"><ul class="rooms" id="rooms"></ul></nav>
       <p class="quiet" id="list-status">Loading conversations</p>
@@ -359,6 +370,7 @@ body:not([data-view=home]) .sheet{border-radius:0;margin:0;min-block-size:100dvh
       <a class="back" href="#/">Back</a>
       <div class="face"><span class="av" id="agent-face" aria-hidden="true"></span><div><h2 id="agent-h" tabindex="-1"></h2><p class="meta" id="agent-meta"></p></div></div>
       <div class="agent-say" id="agent-say"></div>
+      <div class="agent-program" id="agent-program" hidden></div>
       <button type="button" class="btn main" id="agent-write"></button>
       <h3 class="part" id="agent-sess-h" hidden>Sessions</h3><ul class="sess" id="agent-sess" aria-labelledby="agent-sess-h"></ul>
       <h3 class="part" id="agent-log-h"></h3><ol class="log" id="agent-log"></ol>
@@ -459,7 +471,7 @@ const S = {
   route: null, room: null, token: 0, timer: 0, busy: false, again: false, online: true, failures: 0, ready: false,
   at: null, // The moment being replayed; null means now.
   seen: storedSeen || {}, firstVisit: !storedSeen, drafts: load('board.drafts', {}), mine: new Set(), baseTitle: 'AgentMesh', missed: 0, homeScroll: 0, focusAfter: null,
-  hours: RANGES.some(([n]) => n === storedView.hours) ? storedView.hours : 24, communities: [], agents: [], attention: [], timeline: null, spots: [], away: [],
+  hours: RANGES.some(([n]) => n === storedView.hours) ? storedView.hours : 24, communities: [], agents: [], attention: [], timeline: null, spots: [], away: [], found: [], gone: [],
   list: { room: undefined, items: new Map(), last: new Map(), days: new Map(), loaded: false, threads: [] },
   thread: { id: null, built: false, nodes: new Map(), room: null, rootBox: null, prevSeen: undefined, focusOnLoad: false, data: null, about: null },
 };
@@ -610,15 +622,16 @@ async function refresh() {
   S.busy = true;
   const token = S.token, route = S.route, room = S.room, hours = S.hours, thread = route.view === 'thread';
   const results = await Promise.allSettled([api('/api/communities'), api('/api/agents'), api('/api/attention'), api(`/api/timeline?hours=${hours}`),
-    api(room ? `/api/threads?community=${encodeURIComponent(room)}` : '/api/threads'), thread ? api(`/api/threads/${route.id}`) : null]);
-  const [c, a, n, t, l, d] = results;
+    api(room ? `/api/threads?community=${encodeURIComponent(room)}` : '/api/threads'), thread ? api(`/api/threads/${route.id}`) : null, api('/api/discover')]);
+  const [c, a, n, t, l, d, f] = results;
   try {
     if (c.status === 'fulfilled') applyRooms(c.value.communities);
     if (n.status === 'fulfilled') { S.attention = (Array.isArray(n.value.tasks) ? n.value.tasks : []).filter(x => x && x.waiting_for); const entries = list => (Array.isArray(list) ? list : []).filter(x => x && typeof x.id === 'string' && typeof x.text === 'string'); S.spots = entries(n.value.missed); S.away = entries(n.value.away); }
     if (t.status === 'fulfilled' && hours === S.hours) S.timeline = cleanTimeline(t.value);
     if (a.status === 'fulfilled') S.agents = (Array.isArray(a.value.agents) ? a.value.agents : []).filter(x => x && typeof x.name === 'string' && SLUG.test(x.name) && x.name !== HUMAN && x.name !== HUB).sort((x, y) => x.name < y.name ? -1 : 1);
     if (a.status === 'fulfilled') S.ready = true;
-    if ([a, n, t].some(r => r.status === 'fulfilled')) applyAgents();
+    if (f.status === 'fulfilled') applyFound(f.value);
+    if ([a, n, t, f].some(r => r.status === 'fulfilled')) applyAgents();
     if (room === S.room) { if (l.status === 'fulfilled') applyThreads(l.value.threads, false); else listError(l.reason); }
     if (token === S.token && thread) { if (d.status === 'fulfilled') applyThread(d.value); else threadError(route, d.reason); }
     const offline = results.some(r => r.status === 'rejected' && r.reason.offline);
@@ -661,6 +674,9 @@ function presence(a) {
   if (busy) return { lamp: 'working', word: 'Working' };
   const { state, at, from } = a.known, when = at ? ago(at) : 'earlier';
   if (state === 'working') return { lamp: 'working', word: 'Working' };
+  if (state === 'waiting') return { lamp: 'waiting', word: 'Waiting on you' };
+  if (state === 'running') return { lamp: 'on', word: 'Running' };
+  if (state === 'ended') return { lamp: '', word: `Closed ${when}` };
   if (state === 'silent') return { lamp: 'bad', word: 'Not reporting' };
   if (state === 'idle') return { lamp: '', word: `Active ${when}` };
   if (state === 'said') return { lamp: Date.now() - Date.parse(at) < 60 * MIN ? 'on' : '', word: `Said ${when}` };
@@ -735,6 +751,44 @@ function drawMissed() {
   $('away-list').replaceChildren(...away.map(s => h('li', null, spotLink(s),
     linkButton('Bring back', s.text, async () => { if (await changeSpot('/api/spots/back', { id: s.id }, () => { S.away = S.away.filter(x => x.id !== s.id); S.spots = [s, ...S.spots]; })) focusSpots(); }),
     h('p', null, s.acknowledged_by === HUMAN ? 'By you' : `By ${s.acknowledged_by}, for you`, timeEl(s.acknowledged_at, ', '), s.note ? `: ${s.note}` : ''))));
+}
+// Programs that run here without being on the board, and agents that have left it.
+function applyFound(d) {
+  const rows = list => (Array.isArray(list) ? list : []).filter(x => x && typeof x === 'object');
+  S.found = rows(d.running).filter(x => typeof x.id === 'string' && typeof x.label === 'string'); S.gone = rows(d.left).filter(x => x.name === null ? typeof x.id === 'string' : SLUG.test(x.name));
+}
+const inPlace = x => x.place ? `${x.label} in ${x.place}` : x.label ?? '';
+async function changeRoster(path, id, done) {
+  let result;
+  try { result = await api(path, { id }); } catch (error) { console.warn(`board: ${path} failed`, error); notice(`That did not work: ${error.message}`); return refresh(); }
+  notice(done(result)); refresh();
+  if (S.route.view === 'home') ($('found').hidden ? $('list-h') : $('found-h')).focus({ preventScroll: true });
+}
+const addToBoard = id => changeRoster('/api/discover/add', id, r => `${r.name} is on the board.`), leaveOff = (id, what) => changeRoster('/api/discover/ignore', id, () => `${what} stays off the board until you add it again.`);
+function drawFound() {
+  const key = JSON.stringify(S.found), goneKey = JSON.stringify(S.gone), wait = x => x.sure ? x.joins_at ? 'It joins by itself in a moment' : 'Not on the board yet' : 'It uses an MCP server, so it may be an agent';
+  $('found').hidden = !S.found.length; $('gone').hidden = !S.gone.length;
+  if ($('found-list').dataset.key !== key) {
+    $('found-list').dataset.key = key;
+    $('found-list').replaceChildren(...S.found.map(x => h('li', null, h('b', null, inPlace(x)), h('span', { class: 'acts' }, linkButton('Add', inPlace(x), () => addToBoard(x.id)), linkButton('Leave off', inPlace(x), () => leaveOff(x.id, inPlace(x)))), h('p', null, wait(x), timeEl(x.since, ', started ')))));
+  }
+  if ($('gone-list').dataset.key === goneKey) return;
+  $('gone-list').dataset.key = goneKey;
+  setText($('gone-h'), `Left the board (${S.gone.length})`);
+  $('gone-list').replaceChildren(...S.gone.map(x => h('li', null, x.name ? h('a', { href: `#/a/${x.name}` }, x.name) : h('b', null, inPlace(x)), x.running ? linkButton('Put back', x.name ?? inPlace(x), () => addToBoard(x.id)) : '',
+    h('p', null, [x.name && inPlace(x), x.why].filter(Boolean).join('. '), x.at ? timeEl(x.at, ', ') : ''))));
+}
+let looking = false;
+async function discover() {
+  if (looking) return;
+  const button = $('discover');
+  looking = true; button.setAttribute('aria-disabled', 'true'); setText(button, 'Looking...'); // Not "disabled": that would drop the focus.
+  try {
+    const { known, joined, left } = await api('/api/discover', {});
+    notice(joined.length ? `${plural(joined.length, 'agent')} joined the board: ${listOf(joined)}.` : `Nobody new. ${known.length ? `${known.length === 1 ? 'The one agent' : `All ${known.length} agents`} found on this computer ${known.length === 1 ? 'is' : 'are'} on the board already.` : 'No agent that AgentMesh knows runs on this computer right now.'}${left.length ? ` ${listOf(left)} left the board.` : ''}`);
+  } catch (error) { console.warn('board: could not look for agents', error); notice(`Could not look for agents: ${error.message}`); }
+  looking = false; button.removeAttribute('aria-disabled'); setText(button, 'Discover agents');
+  refresh();
 }
 const said = a => (typeof a.workingOn === 'string' && a.workingOn.trim()) || (typeof a.summary === 'string' ? a.summary.trim() : '');
 
@@ -815,7 +869,7 @@ function applyAgents() {
   if (S.timeline) R.moments = momentsOf(S.timeline);
   if (S.at != null && S.timeline && S.at < S.timeline.from) S.at = null;
   $('kickoff-open').hidden = S.agents.length < 2;
-  applyAsks(); drawMissed(); drawSessions(); drawAgent(); syncWho(); drawStage();
+  applyAsks(); drawMissed(); drawSessions(); drawFound(); drawAgent(); syncWho(); drawStage();
 }
 function drawStage() { drawNodes(); place(); drawSay(); drawStrip(); }
 function drawNodes() {
@@ -851,6 +905,10 @@ function drawNodes() {
 function place() {
   const box = $('ring'), w = box.clientWidth, high = box.clientHeight, n = S.agents.length, rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
   if (w < 50) return; // The stage is hidden on this page.
+  const rows = w < 30 * rem && n > 8; // Too many for a ring on a phone.
+  box.classList.toggle('rows', rows);
+  if (rows) return placeRows(box, w, n, rem);
+  box.style.blockSize = '';
   const small = w < 30 * rem || high < 32 * rem || n > 9, tight = small || n > 7 || high < 42 * rem, orb = Math.min(6.75 * rem, Math.max((n > 14 ? 2.5 : 3.4) * rem, Math.min(w, high) * (n > 9 ? .1 : .145)));
   const label = Math.min((small ? 7 : 11.5) * rem, w * (n > 14 ? .2 : .3)), under = (small ? 2.9 : tight ? 3.4 : 6.2) * rem, rx = (w - label) / 2, ry = Math.max(4 * rem, Math.min((high - orb - under) / 2, rx * 1.3));
   const cx = w / 2, cy = orb / 2 + (high - orb - under) / 2, around = [[cx, cy - ry, 0]];
@@ -871,6 +929,19 @@ function place() {
   for (const [key, value] of [['--orb', `${orb}px`], ['--label', `${label}px`], ['--free', `${free}px`], ['--big', `${Math.min(5 * rem, Math.max(1.65 * rem, Math.min(free / 5.4, (reach * 2 - (roomy ? 5 : 1) * rem) / 2.2)))}px`]]) box.style.setProperty(key, value);
   $('say').style.left = `${cx}px`; $('say').style.top = `${cy}px`;
   R.orbit = { cx, cy, rx, ry };
+  drawTies();
+}
+function placeRows(box, w, n, rem) {
+  const across = Math.max(3, Math.floor(w / (6 * rem))), cell = w / across, top = 7.5 * rem, high = 7.9 * rem, orb = 2.9 * rem;
+  R.orb = orb; R.centre = { x: w / 2, y: top / 2 }; R.spots.clear(); R.orbit = { cx: w / 2, cy: top / 2, rx: 0, ry: 0 };
+  box.classList.add('small', 'tight'); box.style.blockSize = `${top + Math.ceil(n / across) * high}px`;
+  $('aside').hidden = S.at == null && S.route?.view !== 'new';
+  for (const [key, value] of [['--orb', `${orb}px`], ['--label', `${cell - .4 * rem}px`], ['--free', `${w - 2 * rem}px`], ['--big', `${2.1 * rem}px`]]) box.style.setProperty(key, value);
+  $('say').style.left = `${w / 2}px`; $('say').style.top = `${top / 2}px`;
+  S.agents.forEach((a, i) => {
+    const last = n % across, row = Math.floor(i / across), short = last && row === Math.floor(n / across) ? (across - last) * cell / 2 : 0, x = (i % across + .5) * cell + short, y = top + row * high + orb / 2, li = R.nodes.get(a.name).li;
+    R.spots.set(a.name, { x, y }); li.style.left = `${x}px`; li.style.top = `${y}px`;
+  });
   drawTies();
 }
 // Who the open page is about. Everyone else steps back.
@@ -930,7 +1001,7 @@ function drawSay() {
     title = open.length === 1 ? `${open[0].target ?? open[0].sensor} has a problem.` : `${inWords(open.length)} problems are open.`;
     aside = open.length === 1 ? `${open[0].invariant}, since ${ago(open[0].first_seen)}` : `On ${listOf([...new Set(open.map(i => i.target ?? i.sensor))])}`;
   } else if (S.agents.length) { title = 'Nothing needs you.'; const spots = spotsNow().length; aside = `${busy.length ? `${listOf(busy)} ${busy.length === 1 ? 'is' : 'are'} working.` : 'All quiet.'}${spots ? `\n${spots === 1 ? 'One thing' : `${inWords(spots)} things`} you may be missing.` : ''}`; }
-  else if (S.ready) { title = 'No agents yet.'; aside = 'Run "agentmesh connect <agent>" to bring in the first one.'; }
+  else if (S.ready) { title = 'No agents yet.'; aside = 'Discover finds the ones that run on this computer.'; }
   setText($('verdict'), title);
   const m = S.at == null ? null : momentAt(S.at), other = S.at != null ? new Date(S.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : S.route?.view === 'new' ? 'Who should answer?' : '';
   $('verdict').classList.toggle('sr-only', !!other); $('when').hidden = !other; setText($('when'), other);
@@ -1034,18 +1105,36 @@ let agentKey = '';
 const SOURCE = { sessions: 'From its session files', task: 'From the task it is running', check: 'From a check on its machine', agent: 'In its own words', contact: 'From its last contact' };
 function drawAgent() {
   if (!S.route || S.route.view !== 'agent') return;
-  const name = S.route.name, a = S.agents.find(x => x.name === name), d = S.timeline, box = $('agent-face');
+  const name = S.route.name, a = S.agents.find(x => x.name === name), box = $('agent-face');
   if (box.dataset.name !== name) { box.dataset.name = name; box.replaceChildren(sigil(name)); }
   setClass(box, `av ${a ? a.now.lamp : ''}`);
   setText($('agent-h'), name); setText($('agent-write'), `Write to ${name}`);
-  if (!a) { setText($('agent-meta'), S.agents.length ? 'No agent has used this name yet.' : ''); $('agent-say').replaceChildren(); $('agent-sess-h').hidden = $('agent-sess').hidden = true; return; }
+  const gone = !a && S.gone.find(x => x.name === name);
+  $('agent-write').hidden = !a && S.ready;
+  drawProgram(a, gone);
+  if (!a) { setText($('agent-meta'), gone ? `Not on the board any more. ${gone.why}, ${ago(gone.at)}.` : S.ready ? 'No agent has used this name yet.' : ''); $('agent-say').replaceChildren(); delete $('agent-say').dataset.key; $('agent-sess-h').hidden = $('agent-sess').hidden = true; if (gone) drawLog(name); else { $('agent-log').replaceChildren(); setText($('agent-log-h'), ''); agentKey = ''; } return; }
   $('agent-meta').replaceChildren(h('span', { class: `flag ${a.now.lamp}` }, a.now.word), a.lastSeen && a.known.from !== 'contact' ? timeEl(String(a.lastSeen), 'last contact ') : '', a.harness ? h('span', null, `runs in ${a.harness}`) : '');
   const known = a.known, parts = [known.doing && [known.doing, SOURCE[known.from], known.at], a.workingOn && known.from !== 'agent' && [a.workingOn, SOURCE.agent, a.workingOnSince],
-    a.summary && known.from !== 'sessions' && a.summary !== known.doing && [a.summary, 'From its last report', a.checkedAt]].filter(Boolean), sayKey = JSON.stringify(parts);
+    a.summary && known.from !== 'sessions' && a.summary !== known.doing && a.summary !== a.program?.label && [a.summary, 'From its last report', a.checkedAt]].filter(Boolean), sayKey = JSON.stringify(parts);
   if ($('agent-say').dataset.key !== sayKey) { $('agent-say').dataset.key = sayKey; $('agent-say').replaceChildren(...(parts.length ? parts.flatMap(([text, source, at]) => [renderBody(String(text)), h('p', { class: 'soft source' }, source, at ? timeEl(at, ', ') : '')]) : [h('p', { class: 'soft' }, 'No status shared yet.')])); }
   const sessions = sessionsOf(a);
   $('agent-sess-h').hidden = $('agent-sess').hidden = !sessions.length;
   fillSessions($('agent-sess'), sessions.slice(0, 40));
+  drawLog(name);
+}
+/** Where an agent that was found here runs, and whether it can read what you write to it. */
+function drawProgram(a, gone) {
+  const box = $('agent-program'), p = a?.program, back = gone && gone.running, key = JSON.stringify([a?.name, p, back && gone]);
+  box.hidden = !p && !back;
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  if (back) return box.replaceChildren(linkButton('Put it back on the board', null, () => addToBoard(gone.id)));
+  if (!p) return box.replaceChildren();
+  box.replaceChildren(h('p', null, inPlace(p), p.ended ? timeEl(p.ended, ', closed ') : timeEl(p.since, ', started ')),
+    ...(p.connected || p.ended ? [] : [h('p', null, 'It is here because it was found running. It cannot read messages until you connect it: ', h('code', null, `agentmesh connect ${a.name}`))]), linkButton('Take it off the board', null, () => leaveOff(p.id, a.name)));
+}
+function drawLog(name) {
+  const d = S.timeline;
   if (!d) return;
   const mine = R.moments.filter(m => m.from === name || m.to === name).reverse(), range = RANGES.find(([n]) => n === S.hours)[2];
   setText($('agent-log-h'), mine.length ? range : `Nothing in the ${range.toLowerCase()}`);
@@ -1284,8 +1373,9 @@ function replyForm(re, from, { visibleLabel, onCancel, onDone }) {
 const C = { form: $('composer'), title: $('c-title'), body: $('c-body'), room: $('c-room'), who: $('c-who'), err: $('c-error'), submit: $('c-submit') };
 const picked = () => [...C.who.querySelectorAll('input:checked')].map(b => b.value);
 let whoKey = '';
+const deaf = a => !!a.program && !a.program.connected && a.answers !== true; // Found running, but it has not been in touch since it was started.
 function syncWho() {
-  const names = S.agents.map(a => a.name), key = S.agents.map(a => `${a.name}:${a.answers === true}`).join(' ');
+  const names = S.agents.map(a => a.name), key = S.agents.map(a => `${a.name}:${a.answers === true}:${deaf(a)}`).join(' ');
   if (key === whoKey) return;
   whoKey = key;
   const chosen = new Set((S.drafts['new:who'] || '').split(' '));
@@ -1294,6 +1384,8 @@ function syncWho() {
 }
 // Only an agent that the worker may start answers by itself. The rest read it when they next look, so the form does not promise more.
 function whoAnswers(who) {
+  const cut = who.filter(n => deaf(S.agents.find(a => a.name === n) ?? {}));
+  if (cut.length) return `${listOf(cut)} ${cut.length > 1 ? 'are' : 'is'} not connected yet, so ${cut.length > 1 ? 'they read' : 'it reads'} this once you run agentmesh connect.${who.length > cut.length ? ` ${whoAnswers(who.filter(n => !cut.includes(n)))}` : ''}`;
   const alone = who.filter(n => S.agents.find(a => a.name === n)?.answers === true), rest = who.length - alone.length;
   if (!alone.length) return who.length > 1 ? 'They see it the next time they check the board.' : 'It sees it the next time it checks the board.';
   if (!rest) return who.length > 1 ? 'They answer by themselves.' : 'It answers by itself.';
@@ -1508,6 +1600,7 @@ function onRoute() {
 try { history.scrollRestoration = 'manual'; } catch (error) { console.warn('board: scroll restoration is not adjustable', error); }
 for (const a of document.querySelectorAll('.back')) a.prepend(icon('M15 5l-7 7 7 7'));
 $('skip').addEventListener('click', event => { event.preventDefault(); $('pane').focus(); $('pane').scrollIntoView(); });
+$('discover').addEventListener('click', discover);
 $('retry').addEventListener('click', () => { setText($('banner-text'), 'Trying again'); refresh(); });
 $('kickoff-open').addEventListener('click', () => writeTo(S.agents.map(a => a.name), KICKOFF));
 $('agent-write').addEventListener('click', () => writeTo([S.route.name]));

@@ -199,7 +199,7 @@ test('the command line sets up, runs, checks and talks to a hub', async t => {
   assert.match((await cli('doctor')).stdout, /FAIL {2}Database: not created yet/);
   assert.match((await cli('init')).stdout, /Ready in/);
   assert.ok(existsSync(join(home, 'mesh.yaml')) && existsSync(join(home, 'mesh.db')));
-  writeFileSync(join(home, 'mesh.yaml'), 'hub: { port: 0 }\nboard: { port: 0 }\n');
+  writeFileSync(join(home, 'mesh.yaml'), 'hub: { port: 0 }\nboard: { port: 0 }\ndiscovery: { auto: false }\n');
   const token = (await cli('token', 'far-agent')).stdout.split('\n')[1].trim();
   const [connected, unknown, reserved] = await Promise.all([cli('connect', 'near-agent'), cli('nonsense'), cli('connect', 'owner')]);
   assert.match(connected.stdout, /AGENTMESH_AGENT=near-agent/);

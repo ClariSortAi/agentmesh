@@ -5,7 +5,7 @@ const SLACK = 5000; // Start times are rounded, and on Linux they can shift by a
 const INTERPRETER = /^(?:node|nodejs|bun|deno|pythonw?[\d.]*|pyw?)$/;
 const LAUNCHER = /^(?:cmd|sh|bash|zsh|fish|dash|pwsh|powershell|conhost|env|npm|npx|uv|uvx|wscript|cscript|tmux(?:: server)?|screen)$/;
 const DESKTOP = /^(?:explorer|sihost|services|svchost|taskeng|taskhostw|wininit|winlogon|system|launchd|systemd|init|login|sshd|windowsterminal|openconsole|terminal|iterm2|wezterm-gui|alacritty|kitty|gnome-terminal-server|konsole)$/; // They start everything, so having an MCP server below them says nothing.
-const HUB = /\bagentmesh(?:\.mjs)?["']?\s+(?:start|worker)\b/, MESH_MCP = /\bagentmesh(?:\.mjs)?["']?\s+mcp\b/;
+const HUB = /\bagentmesh(?:\.mjs)?["']?\s+(?:start|up|worker)\b/, MESH_MCP = /\bagentmesh(?:\.mjs)?["']?\s+mcp\b/;
 
 const mac = app => `[\\\\/]${app}\\.app[\\\\/]Contents[\\\\/]MacOS[\\\\/]`;
 const cli = (id, label, packages = null) => ({ id, label, group: id, prefix: id, exe: new RegExp(`^${id}$`), script: packages && new RegExp(`[\\\\/](?:${packages})[\\\\/]`) });
