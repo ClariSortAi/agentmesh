@@ -107,14 +107,6 @@ test('a secret on the command line of a real program is not stored, shown or log
   log.mock.restore();
 });
 
-test('when the list of programs cannot be read, the error does not carry what was read', async t => {
-  const { home } = mesh(t), path = process.env.PATH, windows = process.platform === 'win32';
-  if (!windows) writeFileSync(join(home, 'ps'), '#!/bin/sh\necho "hunter2 --api-key"\nexit 3\n', { mode: 0o755 });
-  process.env.PATH = home;
-  t.after(() => { process.env.PATH = path; });
-  for (const read of [listProcesses, commandLines]) await assert.rejects(read(), error => /^Could not list the running programs with \S+ \(\w+\)$/.test(error.message) && !inspect(error, { depth: 5 }).includes('hunter2') && error.stdout === undefined);
-});
-
 test('known programs are found on every system, and their helpers are not', () => {
   const kinds = list => findAgents(list).map(a => a.harness);
   assert.deepEqual(kinds([
@@ -662,4 +654,13 @@ test('the command line looks at the real computer, and says which version it is'
   assert.match((await cli(['brief'], { AGENTMESH_AGENT: 'auto', AGENTMESH_SELF: 'runner' })).stdout, /"agents"/, 'a run of the worker is told who it is');
 });
 
+});
+
+// Not with the others, which run side by side: it changes the PATH of this whole process, and on Linux and macOS they would then read their programs from its broken "ps".
+test('when the list of programs cannot be read, the error does not carry what was read', async t => {
+  const { home } = mesh(t), path = process.env.PATH, windows = process.platform === 'win32';
+  if (!windows) writeFileSync(join(home, 'ps'), '#!/bin/sh\necho "hunter2 --api-key"\nexit 3\n', { mode: 0o755 });
+  process.env.PATH = home;
+  t.after(() => { process.env.PATH = path; });
+  for (const read of [listProcesses, commandLines]) await assert.rejects(read(), error => /^Could not list the running programs with \S+ \(\w+\)$/.test(error.message) && !inspect(error, { depth: 5 }).includes('hunter2') && error.stdout === undefined);
 });

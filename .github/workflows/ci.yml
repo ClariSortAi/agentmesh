@@ -94,18 +94,31 @@ jobs:
           npm install --no-save --no-audit --no-fund "$HOME/clean/agentmesh.tgz"
           AGENTMESH_HOME="$HOME/local/home" ./node_modules/.bin/agentmesh discover --dry-run --json > result.json
           node -e "JSON.parse(require('fs').readFileSync('result.json', 'utf8'))"
+      - name: The command in the README installs and starts this commit
+        run: |
+          grep -q '^npx -y "github:ClariSortAi/agentmesh#v[0-9.]*" up$' README.md # A release has a tag there. This commit has none yet.
+          version="$(node -p "require('./package.json').version")"
+          mkdir "$HOME/readme" && cd "$HOME/readme"
+          test "$(npx -y "github:$GITHUB_REPOSITORY#$GITHUB_SHA" --version)" = "$version"
       - name: Install and run it from an empty folder, next to a program that has the name of an agent
         run: |
           case "$RUNNER_OS" in Windows) program="$HOME/clean/opencode.exe" ;; *) program="$HOME/clean/opencode" ;; esac
           cp "$(command -v node)" "$program"
-          "$program" -e "setTimeout(() => {}, 300000)" > /dev/null 2>&1 &
           cd "$HOME/clean"
+          "$program" -e "setTimeout(() => {}, 500000)" > /dev/null 2>&1 &
           npx --yes ./agentmesh.tgz up --yes --no-open > up.log 2>&1 &
-          curl --fail --silent --show-error --retry 60 --retry-delay 1 --retry-all-errors --output board.html http://localhost:8787/
+          # It installs all packages twice, for npx and for good, which takes more than a minute on Windows.
+          for try in $(seq 240); do
+            if curl --fail --silent --output board.html http://localhost:8787/; then break; fi
+            if ! kill -0 $! 2> /dev/null; then echo '"agentmesh up" ended before the board opened'; exit 1; fi
+            sleep 1
+          done
           grep -q AgentMesh board.html
           agentmesh --version
           agentmesh discover --json | tee found.json
-          grep -q '"name": "opencode"' found.json
+          # An agent is named after its program and its project. Windows does not tell in which folder a program works.
+          case "$RUNNER_OS" in Windows) name=opencode ;; *) name=opencode-clean ;; esac
+          grep -q "\"name\": \"$name\"" found.json
           agentmesh connect claude-code > steps.txt
           grep -q 'AGENTMESH_AGENT=auto' steps.txt
           if grep -q _npx steps.txt; then exit 1; fi
@@ -113,7 +126,8 @@ jobs:
       - name: A person at a terminal gets a code for a passkey, and a script does not
         run: |
           if agentmesh passkey < /dev/null; then exit 1; fi
-          case "$RUNNER_OS" in Linux) script -qec 'agentmesh passkey' /dev/null > code.txt ;; macOS) script -q /dev/null agentmesh passkey > code.txt ;; *) exit 0 ;; esac
+          # "script" makes a terminal. On macOS it stops when its own input is a socket, so it gets a pipe.
+          case "$RUNNER_OS" in Linux) : | script -qec 'agentmesh passkey' /dev/null > code.txt ;; macOS) : | script -q /dev/null agentmesh passkey > code.txt ;; *) exit 0 ;; esac
           grep -q 'Your code: ' code.txt
       - name: Output
         if: always()
