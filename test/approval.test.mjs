@@ -225,7 +225,20 @@ test('a program cannot add a passkey of its own', async t => {
   assert.equal((await enroll(intruder)).status, 403, 'a second one needs the first one, even with a good code');
   assert.equal((await enroll(intruder, { helper: intruder })).status, 403);
   assert.equal(passkeys(db).length, 1);
+  const row = () => db.prepare('SELECT * FROM passkeys WHERE id = ?').get(mine.id), before = row(), codes = () => db.prepare('SELECT count(*) AS n FROM passkey_codes').get().n;
+  for (const typed of ['AAAA-AAAA', '', undefined]) {
+    const { create: next, prove } = await send('/api/owner/options', { for: 'add' });
+    assert.equal((await send('/api/owner/passkeys', { code: typed, label: 'x', credential: key().create(next), proof: mine.get(prove) })).status, 403);
+    assert.deepEqual(row(), before, 'without the right code, a good signature of the first one is not even noted as a use');
+  }
+  const { create: same, prove: again } = await send('/api/owner/options', { for: 'add' });
+  assert.equal((await send('/api/owner/passkeys', { code: newCode(db), label: 'x', credential: mine.create(same), proof: mine.get(again) })).status, 403, 'it is there already');
+  assert.deepEqual([row(), codes()], [before, 1], 'nor is it when anything else is wrong');
+  const { create: other, prove: copied } = await send('/api/owner/options', { for: 'add' });
+  assert.equal((await send('/api/owner/passkeys', { code: newCode(db), label: 'x', credential: key().create(other), proof: mine.get(copied, { counter: before.counter }) })).status, 403, 'a copy of the first one cannot allow it');
+  assert.deepEqual([row(), passkeys(db).length], [before, 1]);
   assert.equal((await enroll(key(), { helper: mine })).status, 200);
+  assert.ok(row().counter > before.counter && row().used_at, 'and it is noted once the new one is in');
   assert.equal(passkeys(db).length, 2);
   assert.equal((await send('/api/owner/passkeys', { code: 'x', label: 'x', credential: {} })).status, 400);
 });

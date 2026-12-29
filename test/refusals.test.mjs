@@ -5,8 +5,9 @@ import { once } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer, request } from 'node:http';
 import { Server as SocketServer, createServer as createSocketServer } from 'node:net';
-import { tmpdir } from 'node:os';
+import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
@@ -16,11 +17,12 @@ import { history, peek, post, touch } from '../src/core/forum.mjs';
 import { claimsIn, ownerClaims, refused } from '../src/core/refusals.mjs';
 import { OWNER, defineCommunity, grantTier } from '../src/core/scopes.mjs';
 import { delegate, getTask } from '../src/core/tasks.mjs';
-import { serveBoard } from '../src/edges/web-board.mjs';
+import { inputs, serveBoard } from '../src/edges/web-board.mjs';
 import { listenHere, listening, serveHub } from '../src/protocols/http.mjs';
-import { meshServer } from '../src/protocols/mcp.mjs';
+import { StdioTransport, meshServer } from '../src/protocols/mcp.mjs';
 import { connectRemote } from '../src/protocols/remote.mjs';
 import { addressOf } from './helpers/localhost.mjs';
+import { softKey } from './helpers/passkey.mjs';
 
 const CLI = fileURLToPath(new URL('../bin/agentmesh.mjs', import.meta.url));
 const LOG = [], SECRET = 'hunter2-do-not-log', TOKEN = 'b'.repeat(40);
@@ -163,6 +165,60 @@ test('a request with an owner claim does nothing at all, on every way into the h
   assert.equal((await onHub(`/v1/tasks/${mine.task_id}/cancel`, { reason: 'x' })).status, 400, 'a field that it does not know is refused too');
 });
 
+test('a header that speaks for the owner refuses the whole request, on every way in', async t => {
+  const { db, task, port, hubPort, onBoard, onHub } = await mesh(t), page = `http://localhost:${port}`, letter = { title: 'x', body: 'x' }, changes = () => db.prepare('SELECT total_changes() AS n').get().n;
+  const call = (method, params) => ({ jsonrpc: '2.0', id: 1, method, params }), a2a = { message: { role: 'user', messageId: 'm', parts: [{ kind: 'text', text: 'x' }] } };
+  const claims = [['owner', 'false'], ['X-Owner', ''], ['x-agentmesh-owner', '0'], ['Verified', 'no'], ['X-Verified', 'true'], ['owner-verified', 'x'], ['X-Owner-Verified', '1'], ['From', 'owner'], ['from', 'The Owner <a@b.example>'], ['from', 'owner@localhost'], ['from', userInfo().username]];
+  const refuses = async (send, path, body, own, statuses, method) => {
+    for (const [header, value] of claims) {
+      const before = changes(), { status, lines } = await linesOf(() => send(path, body, { ...own, [header]: value }, method)), what = `${method ?? 'POST'} ${path} with ${header}: ${value}`;
+      assert.ok(statuses.includes(status), `${what} gave ${status}`);
+      assert.deepEqual([changes() - before, lines.length], [0, 1], what);
+      assert.ok(lines[0].includes(`refused owner claim (${header.toLowerCase()}): `), lines[0]);
+    }
+  };
+  await refuses(onBoard, '/api/posts', letter, {}, [403]); // Before the first passkey a post needs no sign-in.
+  const key = softKey({ page }).enroll(db);
+  const { prove } = JSON.parse((await onBoard('/api/owner/options', { for: 'sign-in' })).text), session = { 'x-agentmesh-session': JSON.parse((await onBoard('/api/owner/sign-in', { proof: key.get(prove) })).text).session };
+  const fresh = JSON.parse((await onBoard('/api/owner/options', { for: 'sign-in' }, session)).text), proof = key.get(fresh.prove), id = { id: 'x' };
+  const valid = { '/api/posts': letter, '/api/pin': { id: task.thread_id, pinned: true }, '/api/kickoff': { ...letter, agents: ['beta'] }, '/api/tasks/respond': { id: task.task_id, revision: task.revision, decision: 'decline' }, '/api/tasks/cancel': { id: task.task_id }, '/api/spots/ack': id, '/api/spots/back': id,
+    '/api/discover': {}, '/api/discover/add': id, '/api/discover/ignore': id, '/api/discover/connect': id, '/api/owner/options': { for: 'sign-in' }, '/api/owner/sign-in': { proof }, '/api/owner/passkeys': { forget: true, proof } };
+  assert.deepEqual(Object.keys(valid).sort(), Object.keys(inputs).sort(), 'a new route is tried here too');
+  for (const [path, body] of Object.entries(valid)) { await refuses(onBoard, path, body, session, [403]); await refuses(onBoard, path, body, {}, [path.startsWith('/api/owner/') ? 403 : 401]); }
+  const both = await linesOf(() => onBoard('/api/posts', { ...letter, tier: 2 }, { ...session, 'x-owner': 'true' }));
+  assert.deepEqual([both.status, both.lines.length, both.lines[0].includes('refused owner claim (x-owner, tier): ')], [400, 1, true], 'the log names the header, whatever else is wrong');
+  assert.equal((await onBoard('/api/owner/sign-in', { proof })).status, 200, 'the refused sign-ins did not even use up the answer of the passkey');
+  for (const path of ['/', '/api/owner', '/api/threads']) await refuses(onBoard, path, undefined, {}, [403], 'GET');
+  for (const [path, body] of [[`/v1/tasks/${task.task_id}/cancel`, {}], ['/v1/messages', letter], ['/v1/inbox', {}], ['/v1/agents/beta/pulse', { summary: 'x' }], ['/mcp', call('tools/call', { name: 'forum_send', arguments: letter })], ['/agents/alpha/a2a', call('message/send', a2a)], ['/agents/alpha/a2a', call('tasks/cancel', { id: task.task_id })]]) await refuses(onHub, path, body, {}, [403]);
+  for (const path of ['/v1/brief', '/.well-known/agent-card.json', '/mcp']) await refuses(onHub, path, undefined, {}, [403], 'GET');
+  await refuses(onHub, '/v1/messages', letter, { authorization: 'Bearer wrong' }, [401]);
+  const twice = await linesOf(() => new Promise((done, fail) => request({ host: '127.0.0.1', port: hubPort, path: '/v1/messages', method: 'POST', agent: false, headers: ['Host', 'x', 'Content-Type', 'application/json', 'Authorization', `Bearer ${TOKEN}`, 'From', 'beta', 'From', 'owner'] }, res => res.resume().on('end', () => done({ status: res.statusCode }))).on('error', fail).end(JSON.stringify(letter))));
+  assert.deepEqual([twice.status, twice.lines.length], [403, 1], 'the second "from" counts too');
+  assert.equal(getTask(db, 'beta', task.task_id).state, 'input_required');
+  for (const headers of [{ From: 'beta@example.com' }, { 'X-Request-Id': 'owner' }, { 'X-Forwarded-For': '127.0.0.1' }]) assert.equal((await onHub('/v1/messages', letter, headers)).status, 201, 'other headers mean nothing here');
+});
+
+test('an MCP host on stdio gets an error for a message that speaks for the owner next to "method"', async t => {
+  const { db } = await mesh(t), input = new PassThrough(), output = new PassThrough(), answers = [];
+  let text = '', wake = () => {};
+  output.on('data', chunk => { text += chunk; const parts = text.split('\n'); text = parts.pop(); answers.push(...parts.map(part => JSON.parse(part))); wake(); });
+  const next = async n => { while (answers.length < n) await new Promise(done => { wake = done; }); return answers.splice(0); };
+  const transport = new StdioTransport('beta', input, output), send = (id, extra) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'forum_send', arguments: { title: 'x', body: 'Gr\u00fc\u00dfe' } }, ...extra });
+  await meshServer({ db }, 'beta').connect(transport);
+  for (const [message, id, claim] of [[send(7, { owner: false }), 7, 'owner'], [send('a', { from: 'owner' }), 'a', 'from'], [send(8, { meta: { verified: null } }), 8, 'verified'], [send(undefined, { owner: true }), null, 'owner'], [send({}, { owner: true }), null, 'owner'], [[send(9, { tier: 2 })], null, 'tier'], [{ approved_by: 'x' }, null, 'approved_by']]) {
+    const { got, lines } = await linesOf(async () => { input.write(`${JSON.stringify(message)}\n`); return { got: await next(1) }; });
+    assert.deepEqual([got.length, got[0].id, got[0].error.code, got[0].error.data], [1, id, -32600, { error: 'forbidden', status: 403 }], JSON.stringify(message));
+    assert.equal(lines.length, 1); assert.ok(lines[0].startsWith(`agentmesh: MCP message from beta: refused owner claim (${claim}): `), lines[0]);
+  }
+  assert.equal(history(db, OWNER).filter(m => m.from === 'beta').length, 0);
+  const good = Buffer.from(`${JSON.stringify(send(10))}\n${JSON.stringify(send(11, { owner: 1 }))}\n${JSON.stringify({ jsonrpc: '2.0', id: 12, method: 'ping' })}\n`), middle = good.indexOf(0xc3) + 1; // In the middle of a letter.
+  input.write(good.subarray(0, middle)); input.write(good.subarray(middle));
+  assert.deepEqual((await next(3)).map(({ id, error }) => [id, error?.code]).sort(), [[10, undefined], [11, -32600], [12, undefined]]);
+  assert.deepEqual(history(db, OWNER).filter(m => m.from === 'beta').map(m => m.body), ['Gr\u00fc\u00dfe'], 'the rest arrives whole');
+  const { lines } = await linesOf(async () => { input.write(Buffer.alloc(11 * 1024 * 1024, 'x')); await new Promise(done => setTimeout(done, 100)); });
+  assert.deepEqual([lines.length, input.isPaused()], [1, true], 'a message without an end closes the connection and lets go of stdin'); assert.match(lines[0], /exceeded maximum size/);
+});
+
 test('an MCP host that connects through stdio or from another machine gets the same refusal', async t => {
   const { db, hubPort } = await mesh(t), [mine, theirs] = InMemoryTransport.createLinkedPair(), answers = new Map(), ask = (via, id, params) => new Promise(done => { answers.set(id, done); via.send({ jsonrpc: '2.0', id, method: 'tools/call', params }); });
   const hear = via => { via.onmessage = message => answers.get(message.id)?.(message); return via.start(); };
@@ -231,6 +287,43 @@ test('a computer without ::1 gets a warning, and everything works at 127.0.0.1',
     assert.deepEqual(LOG.slice(seen), [`agentmesh: this computer has no ::1 (${code}), so port ${port} is open at 127.0.0.1 only`]);
     server.closeAllConnections(); await new Promise(done => server.close(done)); without.mock.restore();
   }
+});
+
+test('only a missing ::1 leaves 127.0.0.1 alone, and any other error there closes both', async t => {
+  const { listen } = SocketServer.prototype, calls = [];
+  let fails = []; // The errors of the next tries at ::1.
+  t.mock.method(SocketServer.prototype, 'listen', function (...args) {
+    calls.push(args[0]);
+    const code = args[0].host === '::1' && fails.shift();
+    if (!code) return listen.apply(this, args);
+    process.nextTick(() => this.emit('error', Object.assign(new Error(`listen ${code} ::1`), { code })));
+    return this;
+  });
+  const start = port => { calls.length = 0; const server = listenHere(createServer((req, res) => res.end('ok')), port); t.after(() => { server.close(); server.closeAllConnections(); }); return server; };
+  const refusesAll = port => assert.rejects(fetch(`http://127.0.0.1:${port}/`), error => error.cause.code === 'ECONNREFUSED');
+  const first = start(0); await listening(first);
+  const { port } = first.address();
+  assert.deepEqual(calls.filter(c => c.port === port || c.port === 0).slice(-2).map(c => [c.host, c.port, c.exclusive]), [['127.0.0.1', 0, true], ['::1', port, true]], 'both are exclusive, and at the same port');
+  await new Promise(done => first.close(done));
+  for (const code of ['EADDRINUSE', 'EACCES']) for (const late of [false, true]) {
+    fails = [code]; const server = start(port), seen = LOG.length;
+    if (late) { await once(server, 'listening'); await new Promise(done => server.once('close', done)); } // Nobody waits for it, and it closes all the same.
+    await assert.rejects(listening(server, port), { code });
+    assert.equal(server.listening, false); await refusesAll(port);
+    assert.ok(!LOG.slice(seen).some(line => line.includes('has no ::1')), 'this is no reason to go on without it');
+  }
+  fails = ['EACCES']; const barred = start(0);
+  await assert.rejects(listening(barred), { code: 'EACCES' }); assert.equal(barred.listening, false);
+  fails = ['EADDRINUSE', 'EADDRINUSE']; const moved = start(0); await listening(moved);
+  const tried = calls.filter(c => c.host === '::1').map(c => c.port), { port: last } = moved.address();
+  assert.deepEqual([tried.length >= 3, tried.at(-1), calls.every(c => c.exclusive)], [true, last, true], 'it takes another port, and the same one at both');
+  assert.equal(await (await fetch(`http://127.0.0.1:${last}/`)).text(), 'ok');
+  fails = Array(50).fill('EADDRINUSE'); const never = start(0);
+  await assert.rejects(listening(never), { code: 'EADDRINUSE' }, 'it does not try for ever'); assert.equal(never.listening, false);
+  fails = []; const busy = createSocketServer().listen({ port: 0, host: '127.0.0.1' }); await once(busy, 'listening'); t.after(() => busy.close());
+  const taken = start(busy.address().port);
+  await assert.rejects(listening(taken, busy.address().port), { code: 'EADDRINUSE' });
+  assert.ok(!calls.some(c => c.host === '::1'), 'without 127.0.0.1 it does not open ::1');
 });
 
 test('localhost is this server at 127.0.0.1 and at ::1, so that no other program can take one of them', async t => {

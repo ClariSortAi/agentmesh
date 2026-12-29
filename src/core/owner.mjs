@@ -85,8 +85,8 @@ export function checkCode(db, code, now = Date.now()) {
   });
 }
 
-/** Saves a new passkey. The caller has checked the code and, when there already is a passkey, the proof of that one. */
-export function addPasskey(db, answer, { challenge, origin, code, label }) {
+/** Saves a new passkey, if the code is right. by: the passkey that allowed it, when there already is one. The caller has checked its proof, and its use is noted here, only once nothing else is wrong. */
+export function addPasskey(db, answer, { challenge, origin, code, label, by = null }) {
   clientData(answer.clientDataJSON, { type: 'webauthn.create', challenge, origin });
   const { data, flags, counter } = authenticatorData(answer.authenticatorData), size = flags & ATTESTED && data.length > 55 ? data.readUInt16BE(53) : 0, id = data.subarray(55, 55 + size).toString('base64url');
   if (!size || id !== answer.id) refuse('The passkey did not say which one it is');
@@ -98,6 +98,7 @@ export function addPasskey(db, answer, { challenge, origin, code, label }) {
   return tx(db, () => {
     db.exec('DELETE FROM passkey_codes');
     if (db.prepare('SELECT 1 FROM passkeys WHERE id = ?').get(id)) refuse('This passkey has already been added');
+    if (by) markUsed(db, by);
     db.prepare('INSERT INTO passkeys (id, public_key, alg, label, transports, counter, added_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
       .run(id, bytes(answer.publicKey).toString('base64url'), answer.publicKeyAlgorithm, label, JSON.stringify(answer.transports ?? []), counter, Date.now());
     return { id, label };

@@ -8,7 +8,6 @@ import { createInterface } from 'node:readline/promises';
 import { setTimeout as wait } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { acknowledge } from '../src/core/blindspots.mjs';
 import { agentBrief, listAgents } from '../src/core/brief.mjs';
 import { TEMPLATE, applyConfig, issueToken, loadConfig, loadPeerTokens, loadTokens } from '../src/core/config.mjs';
@@ -26,7 +25,7 @@ import { loadDrivers, startWorker } from '../src/drivers/worker.mjs';
 import { startFolderDrop } from '../src/edges/folder-drop.mjs';
 import { serveBoard } from '../src/edges/web-board.mjs';
 import { HERE, listening, serveHub } from '../src/protocols/http.mjs';
-import { VERSION, meshServer } from '../src/protocols/mcp.mjs';
+import { StdioTransport, VERSION, meshServer } from '../src/protocols/mcp.mjs';
 import { checkHubUrl, connectRemote } from '../src/protocols/remote.mjs';
 import { assignSensors, startPushing } from '../src/sensors/push.mjs';
 import { runCheck } from '../src/sensors/builtins.mjs';
@@ -183,7 +182,8 @@ async function start({ values: { open } }, { worker: withWorker = false } = {}) 
     finder = seeker(db, config);
     hub = serveHub(context, { tokens: loadTokens(home), ...config.hub }); board = serveBoard({ ...context, starts, discovery: finder }, config.board);
     for (const server of [hub, board]) ends.push(() => { server.close(); server.closeAllConnections(); });
-    await Promise.all([listening(hub, config.hub.port), listening(board, config.board.port)]);
+    const opened = await Promise.allSettled([listening(hub, config.hub.port), listening(board, config.board.port)]), lost = opened.find(o => o.status === 'rejected');
+    if (lost) throw lost.reason; // Only once both are done, so that end() closes one that was still opening.
     for (const [agent, { path }] of Object.entries(config.folders)) ends.push(startFolderDrop(db, { path, agent }, { repos: config.repos }));
     const { sensors, broken } = loadSensors(home);
     broken.forEach(({ name, message }) => console.error(`agentmesh: sensor ${name} is off: ${message}`));
@@ -494,7 +494,7 @@ const commands = {
   },
   async mcp() {
     if (!process.env.AGENTMESH_AGENT) throw new Error('Set AGENTMESH_AGENT to this agent\'s name');
-    await meshServer({ db: openDb(), repos: loadConfig(home).repos, host: hostname(), channel: process.env.AGENTMESH_CHANNEL === '1' }, process.env.AGENTMESH_AGENT).connect(new StdioServerTransport());
+    await meshServer({ db: openDb(), repos: loadConfig(home).repos, host: hostname(), channel: process.env.AGENTMESH_CHANNEL === '1' }, process.env.AGENTMESH_AGENT).connect(new StdioTransport(process.env.AGENTMESH_AGENT));
   },
   async remote() {
     const remote = joined(), agent = process.env.AGENTMESH_AGENT;

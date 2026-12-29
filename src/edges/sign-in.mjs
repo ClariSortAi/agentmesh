@@ -51,7 +51,8 @@ export function signIn(db, origin) {
     if (question?.purpose !== purpose) throw new MeshError('forbidden', 'This passkey answer was used already, came too late or belongs to something else. Try again');
     return { challenge, nonce: question.nonce };
   };
-  const prove = (answer, purpose) => { const { challenge } = take(answer, purpose); markUsed(db, checkProof(db, answer, { challenge, origin: origin() })); };
+  /** The passkey that gave this answer. Its use still has to be noted, by whatever the answer is for. */
+  const prove = (answer, purpose) => { const { challenge } = take(answer, purpose); return checkProof(db, answer, { challenge, origin: origin() }); };
   const open = () => {
     tidy(sessions);
     const session = randomBytes(32).toString('base64url'), until = Date.now() + SESSION_MS;
@@ -66,10 +67,10 @@ export function signIn(db, origin) {
     /** The proof that belongs to an approval, with the mark that makes it unique. The task core checks the signature. */
     approval: answer => ({ ...answer, nonce: take(answer, 'approve').nonce }),
     act(path, input, signedIn) {
-      if (path === '/api/owner/sign-in') { prove(input.proof, 'sign-in'); return open(); }
+      if (path === '/api/owner/sign-in') { markUsed(db, prove(input.proof, 'sign-in')); return open(); }
       if (path === '/api/owner/passkeys') {
         if (input.forget) {
-          prove(input.proof, 'forget'); // Otherwise a program could clear the way for a passkey of its own.
+          markUsed(db, prove(input.proof, 'forget')); // Otherwise a program could clear the way for a passkey of its own.
           const forgot = removePasskeys(db);
           sessions.clear(); waiting.clear();
           insertMessage(db, { sender: SYSTEM, recipient: OWNER, community: 'general', title: 'The passkeys were forgotten', body: 'Somebody signed for it on the board with one of them. Until you add a passkey again, nothing can be approved: agentmesh passkey', trust: 'peer_agent' });
@@ -77,8 +78,8 @@ export function signIn(db, origin) {
         }
         if (input.proof && !hasPasskey(db)) throw claimInvalid(['proof'], 'There is no passkey yet, so nothing can have signed this');
         const { challenge } = take(input.credential, 'add');
-        if (hasPasskey(db)) prove(input.proof, 'allow'); // Otherwise a program could add a passkey of its own next to the owner's.
-        const { label } = addPasskey(db, input.credential, { challenge, origin: origin(), code: input.code, label: input.label });
+        const by = hasPasskey(db) ? prove(input.proof, 'allow') : null; // Otherwise a program could add a passkey of its own next to the owner's.
+        const { label } = addPasskey(db, input.credential, { challenge, origin: origin(), code: input.code, label: input.label, by });
         insertMessage(db, { sender: SYSTEM, recipient: OWNER, community: 'general', title: 'A passkey was added', body: `"${label}" can now approve work on this board. If that was not you, choose "Forget all passkeys" on the page "Your passkey" and find out which program did it.`, trust: 'peer_agent' });
         return open();
       }

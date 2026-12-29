@@ -13,7 +13,7 @@ import { MAX_NOTE, acknowledge, bringBack, spots } from '../core/blindspots.mjs'
 import { agentNow } from '../core/now.mjs';
 import { programs, rosterView } from '../core/roster.mjs';
 import { hasPasskey } from '../core/owner.mjs';
-import { check, checkJson, checkQuery, claimInvalid, refused } from '../core/refusals.mjs';
+import { check, checkHeaders, checkJson, checkQuery, claimInvalid, headerClaims, refused } from '../core/refusals.mjs';
 import { OWNER } from '../core/scopes.mjs';
 import { listSessions } from '../core/sessions.mjs';
 import { cancel, listTasks, respond } from '../core/tasks.mjs';
@@ -109,12 +109,12 @@ export function serveBoard({ db, host = hostname(), starts = [], discovery = nul
   };
 
   const server = createServer(async (req, res) => {
-    const refuse = (reason, claims) => refused(`the board refused ${req.method} ${req.url.split('?')[0].slice(0, 80)}`, reason, claims);
+    const inHeaders = headerClaims(req), refuse = (reason, claims = []) => refused(`the board refused ${req.method} ${req.url.split('?')[0].slice(0, 80)}`, reason, [...new Set([...inHeaders, ...claims])]); // Whatever the reason is, such a header is in the log.
     try {
       if (!isLocal(req)) { refuse(`It was sent to "${req.headers.host}", which is not the address of the board`); return res.writeHead(404).end(); }
       const { pathname: path, searchParams } = new URL(req.url, 'http://localhost');
       checkQuery(searchParams);
-      if (req.method !== 'POST') await checkNoBody(req);
+      if (req.method !== 'POST') { await checkNoBody(req); checkHeaders(req); }
       if (req.method === 'GET' && path === '/') {
         return res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': csp, 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'cache-control': 'no-store' }).end(html);
       }
@@ -127,6 +127,7 @@ export function serveBoard({ db, host = hostname(), starts = [], discovery = nul
       if (req.headers.origin !== `http://${req.headers.host}`) throw new MeshError('forbidden', 'Cross-origin request refused');
       const input = checkJson(inputs[path], await readBody(req, 65_536)), proven = owner.has(req.headers['x-agentmesh-session']);
       if (!proven && !isFree(path, input) && hasPasskey(db)) throw new MeshError('sign_in', 'Sign in with your passkey, so that the board knows it is you');
+      checkHeaders(req); // Everything before this only looks at the request, and everything that the board does comes after it.
       return sendJson(res, 200, await write(path, input, proven));
     } catch (error) {
       if (error instanceof MeshError) { refuse(error.message, error.claims); return sendJson(res, error.status, { error: error.message, code: error.code }); }

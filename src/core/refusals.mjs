@@ -62,6 +62,20 @@ export function checkJson(schema, text) {
   try { value = JSON.parse(text); } catch { throw new MeshError('invalid', 'The body must be one JSON object'); } // Without the reason, because that quotes the body.
   return check(schema, value);
 }
+/** The headers with which somebody says that they are the owner: "owner", "verified" and "owner-verified" with any value, also with "x-" or "x-agentmesh-" before them, and "from" when it names the owner. */
+export function headerClaims({ rawHeaders }) { // Not from "headers", because that keeps only the first of two "from".
+  const claims = new Set();
+  for (let i = 0; i < rawHeaders.length; i += 2) {
+    const header = rawHeaders[i].toLowerCase(), key = plainKey(header.replace(/^x[-_]/, '').replace(/^agentmesh[-_]/, ''));
+    if (['owner', 'verified', 'ownerverified'].includes(key) || key === 'from' && isOwner(rawHeaders[i + 1].split(/[<>()@,;]/).concat(rawHeaders[i + 1]))) claims.add(header); // "from" can be an address, such as "Owner <owner@localhost>".
+  }
+  return [...claims];
+}
+/** Refuses a request with such a header. Every server calls this for every request, before it does anything. */
+export function checkHeaders(req) {
+  const claims = headerClaims(req);
+  if (claims.length) throw Object.assign(new MeshError('forbidden', `A header cannot speak for the owner. That needs the passkey, on the board. Nothing was done. Send it again without ${listed(claims)}`), { claims });
+}
 /** Refuses an address with an owner claim behind the "?", where no route would ever read it. */
 export function checkQuery(query) {
   const claims = [...query].flatMap(([key, value]) => ownerClaims({ [key]: value })); // One by one, because a name can be there twice.

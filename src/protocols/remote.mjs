@@ -2,9 +2,8 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { CallToolResultSchema, ErrorCode, ListToolsResultSchema, McpError } from '@modelcontextprotocol/sdk/types.js';
-import { VERSION, claimsOf, guard } from './mcp.mjs';
+import { StdioTransport, VERSION, claimsOf, guard } from './mcp.mjs';
 
 /** The token would cross the network in clear text over plain HTTP, so that is allowed only to this machine (for example an SSH tunnel). */
 export function checkHubUrl(url, path = '/mcp') {
@@ -15,7 +14,7 @@ export function checkHubUrl(url, path = '/mcp') {
   return hub;
 }
 
-export async function connectRemote({ url, token }, transport = new StdioServerTransport()) {
+export async function connectRemote({ url, token }, transport = new StdioTransport('this computer')) {
   const hub = checkHubUrl(url);
   if (typeof token !== 'string' || !/^\S{32,}$/.test(token)) throw new Error('A token of at least 32 characters is needed; create one on the hub');
   const client = new Client({ name: 'agentmesh-remote', version: VERSION });

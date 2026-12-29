@@ -7,7 +7,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { z } from 'zod';
 import { checkTokens } from '../core/config.mjs';
 import { MeshError } from '../core/db.mjs';
-import { checkJson, checkQuery, ownerClaims, refused } from '../core/refusals.mjs';
+import { checkHeaders, checkJson, checkQuery, headerClaims, ownerClaims, refused } from '../core/refusals.mjs';
 import { agentCard, cancelTask, handleRpc, hubCard, readTask } from './a2a.mjs';
 import { meshServer } from './mcp.mjs';
 import { rest } from './rest.mjs';
@@ -44,31 +44,32 @@ export const sendJson = (res, status, data) => res.writeHead(status, { 'content-
 // No browser and no fetch() opens these ports (https://fetch.spec.whatwg.org/#port-blocking). Windows can give one away, because its range of free ports may begin at 1024.
 const CLOSED = new Set([1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080]);
 export const HERE = ['127.0.0.1', '::1', 'localhost'];
+const NO_ADDRESS = ['EADDRNOTAVAIL', 'EAFNOSUPPORT']; // This computer does not have ::1. Any other error means that ::1 is there and somebody else may answer at it.
 const twins = new WeakMap(); // For a server on this computer only: the promise that ::1 is taken too.
-/** Listens at 127.0.0.1 and at ::1. "localhost" means either one, so on one alone another program could take the other and pass for this server. Wait for listening() before you tell anybody the address. */
+/** Listens at 127.0.0.1 and at ::1. "localhost" means either one, so on one alone another program could take the other and pass for this server. When ::1 cannot be had, 127.0.0.1 is given back. Wait for listening() before you tell anybody the address. */
 export function listenHere(server, port) {
   const twin = createSocketServer({ allowHalfOpen: true, noDelay: true }, socket => server.emit('connection', socket)), close = server.close.bind(server); // One server with two doors, so everything else about it is the same for both.
   let on = false;
   const open = async at => {
-    twin.listen({ port: at, host: '::1', ipv6Only: true });
-    try { await once(twin, 'listening'); if (!on) twin.close(); } catch (error) { // It may have been closed in the meantime.
-      if (!['EADDRNOTAVAIL', 'EAFNOSUPPORT'].includes(error.code)) throw error;
-      console.error(`agentmesh: this computer has no ::1 (${error.code}), so port ${at} is open at 127.0.0.1 only`);
+    try { twin.listen({ port: at, host: '::1', ipv6Only: true, exclusive: true }); await once(twin, 'listening'); if (!on) twin.close(); } catch (error) { // It may have been closed in the meantime.
+      if (NO_ADDRESS.includes(error.code)) return console.error(`agentmesh: this computer has no ::1 (${error.code}), so port ${at} is open at 127.0.0.1 only`);
+      await new Promise(done => { server.close(done); server.closeAllConnections(); }); // Never half open, whoever started it.
+      throw error;
     }
   };
   server.on('listening', () => { on = true; const { port: at } = server.address(), ready = open(at); twins.set(server, ready); ready.catch(error => console.error(`agentmesh: port ${at} is not free at ::1: ${error.message}`)); });
   server.close = done => { on = false; twin.close(); return close(done); };
-  return server.listen(port, '127.0.0.1');
+  return server.listen({ port, host: '127.0.0.1', exclusive: true });
 }
 /** Waits until a server listens. asked: the port from the settings. For 0 the system chooses one, and this moves on when it is one that nobody can open, or that another program has at ::1. */
-export async function listening(server, asked = 0) {
-  if (!server.listening) await once(server, 'listening');
-  const { address, port } = server.address();
-  let free = true;
-  try { await twins.get(server); } catch (error) { if (asked || error.code !== 'EADDRINUSE') throw error; free = false; }
-  if (asked || (free && !CLOSED.has(port))) return;
-  await new Promise(done => server.close(done));
-  return listening(server.listen(0, address));
+export async function listening(server, asked = 0, tries = 20) {
+  if (!server.listening && !twins.has(server)) await once(server, 'listening');
+  let at = server.address();
+  try { await twins.get(server); } catch (error) { if (asked || error.code !== 'EADDRINUSE' || !tries) throw error; at = null; } // It is closed already.
+  if (at && (asked || !CLOSED.has(at.port))) return;
+  if (at) await new Promise(done => server.close(done));
+  twins.delete(server);
+  return listening(server.listen({ port: 0, host: at?.address ?? '127.0.0.1', exclusive: true }), 0, tries - 1);
 }
 
 /** ctx: { db, repos, host? }. publicUrl is what other machines use to reach this hub, for the agent cards. */
@@ -100,7 +101,8 @@ export function serveHub(ctx, { tokens = {}, host = '127.0.0.1', port = 9100, pu
     try { // Nothing a request does may reject unhandled: that would stop the hub for every agent.
       const open = path === '/.well-known/agent-card.json' && req.method === 'GET';
       me = open ? undefined : identify(req.headers.authorization);
-      if (!me && !open) { refuse('It has no valid token', [...query].flatMap(([key, value]) => ownerClaims({ [key]: value }))); return res.writeHead(401, { 'WWW-Authenticate': 'Bearer' }).end(); }
+      if (!me && !open) { refuse('It has no valid token', [...headerClaims(req), ...[...query].flatMap(([key, value]) => ownerClaims({ [key]: value }))]); return res.writeHead(401, { 'WWW-Authenticate': 'Bearer' }).end(); }
+      checkHeaders(req);
       checkQuery(query);
       if (req.method !== 'POST') await checkNoBody(req);
       if (open) return sendJson(res, 200, hubCard(publicUrl ?? `http://${req.headers.host}`));

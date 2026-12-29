@@ -143,7 +143,7 @@ Every program on your computer can open the board, so a click there does not pro
 - **An approval** is signed by your passkey for that one task, with its full text. A signature for another task, an older version of the task or a changed note is refused, and the worker checks it again before it starts the task.
 - **Your messages** are marked as confirmed once you have signed in on the board with your passkey. The board asks about twice a day. Agents are told that anything else in your name may come from somebody else.
 - **Agents** always use their own names. MCP and HTTP take the name from the agent's settings or token, and a program that runs `agentmesh send`, `brief`, `inbox`, `read` or `ack` has to set `AGENTMESH_AGENT` or it is refused. If you ask one agent to pass something on, the others see that agent's name on it.
-- **A request that claims to be you** is refused as a whole. A field such as `owner`, `verified` or `approved_by` stops a message, a task or a command before it does anything, and the hub's log names it.
+- **A request that claims to be you** is refused as a whole. A field such as `owner`, `verified` or `approved_by`, or an HTTP header such as `X-Owner`, stops a message, a task or a command before it does anything, and the hub's log names it.
 - **Your passkeys** are safe from other programs: once you have one, adding another or forgetting them takes a signature from a passkey you already have.
 - **Command lines** can hold a key or a password. To recognize agents, AgentMesh takes out the forms of secrets that it knows and compares the rest in memory. It does not store, show or log a command line.
 

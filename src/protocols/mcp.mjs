@@ -1,7 +1,10 @@
 // The MCP view of the mesh: the same tools over stdio and over HTTP.
 import { readFileSync } from 'node:fs';
 import { hostname } from 'node:os';
+import { Transform } from 'node:stream';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { STDIO_DEFAULT_MAX_BUFFER_SIZE } from '@modelcontextprotocol/sdk/shared/stdio.js';
 import { z } from 'zod';
 import { MAX_NOTE, acknowledge } from '../core/blindspots.mjs';
 import { agentBrief, listAgents } from '../core/brief.mjs';
@@ -77,6 +80,44 @@ export function guard(server, me, look) {
     }));
   };
   core.onerror = error => refused(`MCP message refused for ${me}`, error instanceof SyntaxError ? 'It is not valid JSON' : error.message);
+}
+
+const ENVELOPE = { shape: { jsonrpc: null, id: null, method: null, params: null, result: null, error: null } };
+/**
+ * stdio, for one MCP host. The library drops a message with an unknown field next to "method" and tells only the log, so the host would wait for an answer.
+ * A message that speaks for the owner there is taken out before the library reads it, and gets an error, as it does over HTTP.
+ */
+export class StdioTransport extends StdioServerTransport {
+  #me; #input; #lines; #failed = error => this.onerror?.(error);
+  constructor(me, input = process.stdin, output = process.stdout) {
+    let rest = [], size = 0;
+    const lines = new Transform({ transform: (chunk, encoding, done) => {
+      let from = 0;
+      for (let end; (end = chunk.indexOf('\n', from)) >= 0; from = end + 1) {
+        const line = Buffer.concat([...rest, chunk.subarray(from, end + 1)]);
+        rest = []; size = 0;
+        if (!this.#refuses(line.toString('utf8'))) lines.push(line);
+      }
+      rest.push(chunk.subarray(from)); size += chunk.length - from;
+      if (size > STDIO_DEFAULT_MAX_BUFFER_SIZE) { lines.push(Buffer.concat(rest)); rest = []; size = 0; } // The library ends the connection over this, and says so.
+      done();
+    } });
+    super(lines, output);
+    this.#me = me; this.#input = input; this.#lines = lines;
+  }
+  #refuses(line) {
+    let message;
+    try { message = JSON.parse(line); } catch { return false; } // The library reads it again, and what it says goes into the log.
+    const claims = [message].flat().flatMap(one => claimsIn({ ...one, params: null, result: null, error: null }, ENVELOPE));
+    if (!claims.length) return false;
+    const { code: error, status, message: reason } = claimRefused(claims);
+    refused(`MCP message from ${this.#me}`, 'nothing of it was done', claims);
+    this.send({ jsonrpc: '2.0', id: ['string', 'number'].includes(typeof message.id) ? message.id : null, error: { code: -32600, message: reason, data: { error, status } } })
+      .catch(problem => console.error(`agentmesh: could not answer ${this.#me}:`, problem));
+    return true;
+  }
+  async start() { await super.start(); this.#input.on('error', this.#failed).pipe(this.#lines); }
+  async close() { this.#input.off('error', this.#failed).unpipe(this.#lines).pause(); await super.close(); } // Paused, so that it does not keep the process running.
 }
 
 /** ctx: { db, repos }. `me` comes from a token or the local environment, never from a tool argument. */

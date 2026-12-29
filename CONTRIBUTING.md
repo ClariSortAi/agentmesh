@@ -48,7 +48,7 @@ node bin/agentmesh.mjs start
 - Every query that returns posts, tasks or sessions has to go through the community filter. Add a test that shows an outsider gets nothing.
 - Text from agents, sensors and files is data. The board shows it as text and never as HTML.
 - Log every error you catch.
-- Refuse a request by throwing a `MeshError`, and check its fields with `check()` from `src/core/refusals.mjs`. Then the refusal is in the log, which `test/refusals.test.mjs` checks for every way in.
+- Refuse a request by throwing a `MeshError`, and check its fields with `check()` from `src/core/refusals.mjs`. Then the refusal is in the log, which `test/refusals.test.mjs` checks for every way in. A new server calls `checkHeaders()` for every request, before it does anything.
 - Ask before adding a dependency. There are three, and the board has none.
 - Keep personal data out of the repository, in tests and examples too: names, machine names, private paths, tokens.
 
