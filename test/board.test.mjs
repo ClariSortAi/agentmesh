@@ -255,6 +255,31 @@ test('live traffic follows each message, including a reply and a handoff in the 
   assert.equal(arrivals(events, events, events[0].t, now).length, 0, 'unchanged refresh');
 });
 
+test('agent traffic keeps a simultaneous handoff, omits room and owner activity and replays each step', () => {
+  const html = readFileSync(new URL('../src/ui/board.html', import.meta.url), 'utf8');
+  const part = (start, end) => html.slice(html.indexOf(start), html.indexOf(end, html.indexOf(start)));
+  const R = {}, S = {};
+  const { momentsOf, betweenAgents, currentTrip } = runInNewContext(
+    `${part('function momentsOf(', 'function focusTraffic(')}${part('const currentTrip =', 'function describeTrip(')};({ momentsOf, betweenAgents, currentTrip })`,
+    { R, S, HUMAN: OWNER, HUB: SYSTEM, LEAD: /^$/, plain: s => s, nameOf: s => s, toName: s => s });
+  const at = new Date().toISOString();
+  const postAt = (id, from, to, thread = id) => ({ id, from, to, thread, at, text: 'Update' });
+  const all = momentsOf({ from: 0, incidents: [], posts: [
+    postAt(1, 'alpha', null), postAt(2, 'beta', 'alpha', 1), postAt(3, 'beta', 'gamma', 1),
+    postAt(4, 'gamma', null), postAt(5, OWNER, 'beta'), postAt(6, 'beta', OWNER),
+    postAt(7, SYSTEM, 'alpha'), postAt(8, 'gamma', 'gamma'),
+  ], tasks: [{ id: 't', thread: 1, requester: 'alpha', target: 'beta', steps: [{ at, state: 'submitted' }, { at, state: 'completed' }] }] });
+  R.moments = all.filter(betweenAgents);
+  assert.deepEqual(Array.from(R.moments, m => [m.from, m.to, !!m.reply]), [
+    ['alpha', 'beta', false], ['beta', 'alpha', true], ['beta', 'gamma', false],
+  ]);
+  assert.equal(currentTrip().key, 'post:3');
+  S.at = Date.parse(at);
+  for (const event of R.moments) { R.step = event; assert.equal(currentTrip(), event); }
+  S.at = null;
+  assert.equal(currentTrip().key, 'post:3');
+});
+
 test('a kickoff reaches every chosen agent once, or nobody', async t => {
   const { db, send } = await board(t);
   inbox(db, 'alpha');

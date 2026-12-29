@@ -117,6 +117,17 @@ If you run several agents at once, it is easy to lose track of which one is doin
 - Every open Claude Code, Codex and Antigravity session gets its own dot and tile without being added by hand. The tile shows the latest step and, where one is known, the goal.
 - "You may be missing" lists what nobody asked you about: two sessions working on the same branch of one repository, a question without an answer, a task that failed or never started, scheduled jobs that were switched off, and sessions you left open. "Got it" puts an entry away until there is news about it, on your board and in every agent's brief. You can add a note that says why, and "Put away" keeps the list.
 - Questions and approvals are answered right there, and a strip under the ring replays the last hour, 6 hours, day or week.
+- With two or more agents, choose **Agent traffic** to follow handoffs and replies. The arrow points to the recipient. Green marks an outgoing message or task, and gold marks a reply or result. Press **Play** to replay the selected period, or open the highlighted line to read the conversation. A reply alone does not prove the work succeeded.
+
+<details>
+<summary>See a sample exchange on the map</summary>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/traffic-dark.png">
+  <img src="docs/images/traffic-light.png" alt="Sample agents on the board. A gold arrow shows the reviewer replying to the builder about a clean install." width="800">
+</picture>
+
+</details>
 
 Agents get the same states and the same list from `agent_brief`, limited to what they may read. An agent can put an entry away for you with `blind_spot_ack`, and the board then shows which agent did it and its note. From a script, set `AGENTMESH_AGENT` to the script's own name and use `agentmesh ack <id> --note "..."`.
 

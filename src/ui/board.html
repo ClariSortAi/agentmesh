@@ -50,21 +50,39 @@ a{color:inherit}
 [aria-disabled=true]{opacity:.5;cursor:default}
 
 /* The stage */
-.stage{position:relative;display:flex;flex-direction:column;min-inline-size:0;color:var(--on)}
+.stage{position:relative;display:flex;flex-direction:column;min-inline-size:0;color:var(--on);container-type:inline-size;--trip:#96ffe0}
 .top{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:.75rem 1.25rem 0 .9rem;font-size:.9375rem}
 .logo{display:inline-flex;align-items:center;gap:.6rem;min-block-size:2.25rem;font-weight:650;text-decoration:none}
 .logo svg{inline-size:1.6rem;block-size:1.6rem}
 .top p{margin-inline-start:auto;color:var(--on-soft)}
 .top .btn{min-block-size:2.25rem;padding:.1rem .9rem;white-space:nowrap}
+#traffic{display:flex;align-items:center;gap:.45rem}
+#traffic svg{inline-size:1.1rem}
+#traffic[aria-pressed=true]{color:var(--stage);background:var(--on);border-color:var(--on)}
+.traffic-mode .say{visibility:hidden}
+.traffic-mode .ring:before{content:"";position:absolute;inset:3% 0;background:radial-gradient(circle,#ffffff30 1px,transparent 1.2px) center/1.25rem 1.25rem;mask-image:radial-gradient(ellipse,#000 10%,transparent 72%);pointer-events:none}
+.traffic-mode .node:not(.route-end,.is-waiting,.is-bad,.is-working) .orb{color:var(--on-soft)}
+.traffic-mode .snip{display:none}
+.traffic-mode .route-end .orb{outline:2px solid var(--trip);outline-offset:4px}
+.traffic-mode .route-end .name{color:var(--trip)}
+.stage.returning{--trip:var(--sun)}
+.readout{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:.1rem .75rem;padding:.75rem .9rem 0;font-size:.875rem;color:var(--on-soft);text-align:center}
+.readout a{font-size:1rem;font-weight:600;color:var(--trip);text-decoration:none;overflow-wrap:anywhere}
+.readout a:hover{text-decoration:underline;text-underline-offset:.2em}
+@container (max-width:44rem){.top p{display:none}.top{gap:.6rem}.top .logo{margin-inline-end:auto}}
+@container (max-width:29rem){.top{padding-inline:.65rem;gap:.35rem}.top .btn{font-size:.8125rem;padding-inline:.55rem}.top .logo{font-size:.875rem;gap:.25rem}#traffic svg,#traffic span{display:none}}
+@container (max-width:22rem){.top .logo svg{display:none}.top .btn{padding-inline:.35rem}}
 .btn[aria-disabled=true]{opacity:.65;cursor:progress}
 .ring{position:relative;flex:1;min-block-size:23rem;--orb:6rem;--label:12rem}
-#wires{position:absolute;inset:0;inline-size:100%;block-size:100%;overflow:visible;pointer-events:none}
+#wires,#transit{position:absolute;inset:0;inline-size:100%;block-size:100%;overflow:visible;pointer-events:none}
 #wires .orbit{fill:none;stroke:var(--hair);stroke-width:1.5}
 #wires .tie{fill:none;stroke:var(--on);stroke-width:2;stroke-linecap:round}
 #wires .tie.flow{stroke-dasharray:2 10;stroke-width:3.5;animation:flow 1.1s linear infinite}
 #wires .tie.sun{stroke:var(--sun);stroke-width:3}
-#wires .spark{fill:var(--on);stroke:var(--stage);stroke-width:1.5}
-#wires .spark.reply{fill:var(--sun)}
+#wires .tie.trip{stroke:var(--trip);stroke-width:2.75}
+#wires .pointer{fill:none;stroke:var(--trip);stroke-width:3;stroke-linejoin:round;stroke-linecap:round}
+.spark{color:#96ffe0;fill:currentColor}
+.spark.reply{color:var(--sun)}
 @keyframes flow{to{stroke-dashoffset:-12}}
 .say{position:absolute;translate:-50% -50%;display:grid;justify-items:center;gap:.9rem;inline-size:var(--free,20rem);padding:.25rem .5rem;text-align:center;border-radius:2rem;background:var(--stage);box-shadow:0 0 1.5rem 1rem var(--stage)} /* Lines fade out before they reach the words. */
 .say h1,.say .when{font:400 var(--big,3.5rem)/1.02 var(--say);letter-spacing:-.022em;text-wrap:balance;overflow-wrap:anywhere}
@@ -129,6 +147,8 @@ a{color:inherit}
 #score{position:absolute;inset:0 0 auto;inline-size:100%;block-size:2.5rem;overflow:visible}
 #score .base{stroke:var(--hair);stroke-width:1.5}
 #score .post{stroke:var(--on);stroke-width:2;stroke-linecap:round}
+#score .send{stroke:#96ffe0}
+#score .answer{stroke:var(--sun)}
 #score .report{stroke:var(--on-soft);stroke-width:2;stroke-linecap:round}
 #score .run{fill:var(--on)}
 #score .wait{fill:var(--sun)}
@@ -347,11 +367,15 @@ body:not([data-view=home]) .sheet{border-radius:0;margin:0;min-block-size:100dvh
 <body data-view="home">
 <a class="skip" href="#pane" id="skip">Skip to conversations</a>
 <section class="stage" id="stage" aria-labelledby="verdict">
-  <div class="top"><a class="logo" href="#/"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="12" fill="none" stroke="currentColor" stroke-width="3.5" stroke-dasharray="17.6 7.53"/><circle cx="16" cy="16" r="4.2" fill="currentColor"/></svg>AgentMesh</a><p id="tally"></p><button type="button" class="btn" id="discover">Go find my agents</button></div>
+  <div class="top"><a class="logo" href="#/"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="12" fill="none" stroke="currentColor" stroke-width="3.5" stroke-dasharray="17.6 7.53"/><circle cx="16" cy="16" r="4.2" fill="currentColor"/></svg>AgentMesh</a><p id="tally"></p>
+    <button type="button" class="btn" id="traffic" aria-label="Agent traffic" aria-pressed="false" title="Show only exchanges between agents" hidden><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><path d="M2 6h16l-4-4m4 12H2l4 4"/></svg><span>Agent</span> Traffic</button>
+    <button type="button" class="btn" id="discover">Go find my agents</button></div>
+  <div class="readout" id="readout" hidden></div>
   <div class="ring" id="ring">
     <svg id="wires" aria-hidden="true"></svg>
     <div class="say" id="say"><h1 id="verdict">One moment.</h1><p class="when" id="when" hidden></p><p id="aside"></p><button type="button" class="btn main" id="discover-first" hidden>Go find my agents</button></div>
     <ul id="nodes" aria-label="Agents"></ul>
+    <svg id="transit" aria-hidden="true"></svg>
   </div>
   <div class="replay" id="replay" role="group" aria-label="Replay what happened">
     <button type="button" class="play" id="play" aria-label="Replay"><svg class="going" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 1.8v12.4c0 .8.9 1.3 1.6.8l9-6.2a1 1 0 0 0 0-1.6l-9-6.2C4.9 .5 4 1 4 1.8z"/></svg><svg class="stopped" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2h3.5v12H3zM9.5 2H13v12H9.5z"/></svg></button>
@@ -961,13 +985,13 @@ const face = name => h('span', { class: name === HUMAN ? 'av me' : 'av', 'aria-h
 const titleOf = t => t.from === HUB ? t.title.replace(/^([a-z0-9][a-z0-9-]*), \d{4}-\d\d-\d\d$/, 'Daily report from $1') : t.title; // A sensor's daily thread is named for a machine; say it for a person.
 const aboutOf = (from, text) => from === HUB ? LEAD.exec(String(text ?? '').trim())?.[1] ?? null : null;
 
-const R = { nodes: new Map(), spots: new Map(), centre: { x: 0, y: 0 }, moments: [], timer: 0, orb: 0 };
+const R = { nodes: new Map(), spots: new Map(), centre: { x: 0, y: 0 }, all: [], moments: [], traffic: false, timer: 0, orb: 0 };
 // Everything that happened, as moments that can be told in one line each.
 function momentsOf(d) {
   const out = [], steps = [], You = nameOf;
   for (const t of d.tasks) t.steps.forEach((k, i) => {
     const at = Date.parse(k.at), href = `#/t/${t.thread}`, before = t.steps[i - 1]?.state, base = { key: `task:${t.id}:${i}`, t: at, href, text: t.prompt };
-    steps.push([t.thread, at]);
+    steps.push({ thread: t.thread, at, requester: t.requester, target: t.target, state: k.state });
     if (k.state === 'submitted') out.push(before === 'input_required' ? { ...base, from: HUMAN, to: t.target, line: `You answered ${t.target}` } : { ...base, from: t.requester, to: t.target, line: `${You(t.requester)} asked ${toName(t.target)}` });
     else if (k.state === 'working') out.push({ ...base, from: t.target, to: null, line: `${t.target} ${before === 'input_required' ? 'went back to work' : 'started work'}` });
     else if (k.state === 'input_required') out.push({ ...base, from: t.target, to: HUMAN, line: `${t.target} needed you` });
@@ -975,13 +999,17 @@ function momentsOf(d) {
     else out.push({ ...base, from: t.target, to: t.requester, reply: true, line: `${t.target} ${k.state === 'completed' ? 'finished' : 'failed'}` });
   });
   for (const i of d.incidents) if (i.target) {
-    steps.push([i.thread, Date.parse(i.first_seen)]);
+    steps.push({ thread: i.thread, at: Date.parse(i.first_seen) });
     out.push({ t: Date.parse(i.first_seen), href: `#/t/${i.thread}`, text: `${i.invariant}, ${i.severity} severity`, from: i.target, to: null, line: `${i.target} ran into a problem` });
     if (i.state === 'resolved') out.push({ t: Date.parse(i.last_seen), href: `#/t/${i.thread}`, text: `${i.invariant} is solved`, from: i.target, to: null, line: `${i.target} recovered` });
   }
   for (const p of d.posts) {
     const t = Date.parse(p.at);
-    if (steps.some(([thread, at]) => thread === p.thread && Math.abs(at - t) < 1500)) continue; // A task or a problem writes its own post; once is enough.
+    // Skip a task's own announcement, but keep a handoff to somebody else in that same second.
+    if (steps.some(k => k.thread === p.thread && Math.abs(k.at - t) < 1500 && (
+      p.from === HUB || !p.to && (p.from === k.requester || p.from === HUMAN)
+      || p.from === k.target && p.to === k.requester && ['completed', 'failed', 'input_required'].includes(k.state)
+    ))) continue;
     const who = p.about ?? p.from, to = p.about ? null : p.to ?? p.replyTo, reply = !!to && to === p.replyTo;
     out.push({ key: `post:${p.id}`, t, href: `#/t/${p.thread}/${p.id}`, text: plain(p.text.replace(LEAD, '')).trim() || p.title, from: who, to, reply,
       line: p.about ? `${who} reported in` : to ? `${You(who)} ${reply ? 'replied' : 'wrote'} to ${toName(to)}` : `${You(who)} posted in ${p.community}` });
@@ -989,6 +1017,30 @@ function momentsOf(d) {
   return out.filter(m => m.t >= d.from).sort((a, b) => a.t - b.t);
 }
 const momentAt = t => R.moments.findLast(m => m.t <= t) ?? null;
+function betweenAgents(m) {
+  return !!m.from && !!m.to && m.from !== m.to && ![HUMAN, HUB].includes(m.from) && ![HUMAN, HUB].includes(m.to);
+}
+function focusTraffic(on) {
+  R.traffic = on;
+  R.moments = on ? R.all.filter(betweenAgents) : R.all;
+  $('stage').classList.toggle('traffic-mode', on);
+  $('traffic').setAttribute('aria-pressed', String(on));
+  $('traffic').title = on ? 'Show all activity' : 'Show only exchanges between agents';
+  $('readout').hidden = !on;
+  $('stage').setAttribute('aria-labelledby', on ? 'traffic' : 'verdict');
+}
+// Two different agents can post in the very same millisecond. Honour the step we are replaying.
+const currentTrip = () => S.at == null ? R.moments.at(-1) : R.step?.t === S.at ? R.step : momentAt(S.at);
+function describeTrip() {
+  const m = R.traffic && currentTrip(), box = $('readout');
+  $('stage').classList.toggle('returning', !!m?.reply);
+  if (!R.traffic) return;
+  const time = S.at == null ? (m ? `Latest · ${since(m.t)}` : '') : `Replay · ${new Date(S.at).toLocaleTimeString()}`;
+  const key = `${m?.key} ${time}`;
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  box.replaceChildren(...(m ? [time, h('a', { href: m.href }, m.line)] : [S.at == null ? 'No agent exchanges in this time range' : 'Before the first exchange']));
+}
 function stateAt(name, t) {
   const now = S.timeline.tasks.filter(x => x.target === name).map(x => x.steps.findLast(k => Date.parse(k.at) <= t)?.state);
   if (now.includes('input_required')) return { lamp: 'waiting', word: 'Waiting on you' };
@@ -1005,19 +1057,26 @@ function arrivals(previous, current, since, now) {
 function applyAgents() {
   const previous = R.moments, since = R.through;
   for (const a of S.agents) { a.known ??= a.now && typeof a.now.state === 'string' ? a.now : { state: 'unknown' }; a.now = presence(a); } // The hub's "now" is the evidence; the board's is a word and a lamp.
-  if (S.timeline) { R.moments = momentsOf(S.timeline); R.through = S.timeline.to; }
-  if (S.at != null && S.timeline && S.at < S.timeline.from) S.at = null;
+  if (S.timeline) {
+    R.all = momentsOf(S.timeline); R.through = S.timeline.to;
+    focusTraffic(R.traffic && S.agents.length >= 2);
+  }
+  if (S.at != null && S.timeline && S.at < S.timeline.from) { stopReplay(); S.at = null; R.step = null; }
   $('kickoff-open').hidden = S.agents.length < 2;
   applyAsks(); drawMissed(); drawSessions(); drawFound(); drawAgent(); syncWho(); drawStage();
   if (S.at == null && S.route?.view !== 'new' && !document.hidden && !calm.matches) {
     arrivals(previous, R.moments, since, R.through).slice(-8).forEach((m, i) => fly(m.from, m.to, m.reply, i * 320));
   }
 }
-function drawStage() { drawNodes(); place(); drawSay(); drawStrip(); }
+function drawStage() {
+  $('traffic').hidden = S.agents.length < 2 || S.route?.view === 'new';
+  describeTrip(); drawNodes(); place(); drawSay(); drawStrip();
+}
 function drawNodes() {
   const composing = S.route?.view === 'new', chosen = new Set(composing ? picked() : []), focus = cast();
   const total = S.agents.reduce((n, a) => n + liveOf(a).length, 0);
   setText($('tally'), S.agents.length ? `${plural(S.agents.length, 'agent')}${total ? `, ${plural(total, 'open session')}` : ''}` : '');
+  const trip = R.traffic && currentTrip();
   const els = S.agents.map(a => {
     let it = R.nodes.get(a.name);
     if (!it) {
@@ -1032,6 +1091,7 @@ function drawNodes() {
     const now = S.at == null ? a.now : stateAt(a.name, S.at), job = S.timeline?.tasks.findLast(t => t.target === a.name && t.state === 'working'), ask = S.attention.find(t => t.target === a.name);
     const kind = now.lamp && now.lamp !== 'on' ? `is-${now.lamp}` : !a.lastSeen && now.word.startsWith('Not') ? 'is-away' : '';
     setClass(it.li, ['node', composing ? '' : kind, chosen.has(a.name) && 'pick', focus && !focus.has(a.name) && !['waiting', 'bad'].includes(now.lamp) && 'dim'].filter(Boolean).join(' '));
+    it.li.classList.toggle('route-end', !!trip && (trip.from === a.name || trip.to === a.name));
     const live = composing || S.at != null ? [] : liveOf(a), dots = live.slice(0, 15).map(s => s.state), step = Math.min(26, 260 / Math.max(1, dots.length - 1));
     if (it.sats.dataset.key !== dots.join()) { it.sats.dataset.key = dots.join(); it.sats.replaceChildren(...dots.map((state, i) => { const dot = h('i', { class: state }); dot.style.setProperty('--turn', `${(i - (dots.length - 1) / 2) * step}deg`); return dot; })); } // Over the top, clear of the name below.
     setText(it.word, composing ? (chosen.has(a.name) ? 'Will be asked' : '') : now.word);
@@ -1089,6 +1149,7 @@ function placeRows(box, w, n, rem) {
 // Who the open page is about. Everyone else steps back.
 function cast() {
   const r = S.route, T = S.thread;
+  if (R.traffic) return null;
   if (S.at != null || !r) return null;
   if (r.view === 'agent') return new Set([r.name, ...R.moments.filter(m => m.from === r.name || m.to === r.name).flatMap(m => [m.from, m.to])]);
   if (r.view !== 'thread' || !T.data) return null;
@@ -1098,6 +1159,15 @@ function cast() {
 function ties() {
   const r = S.route, out = new Map(), at = S.at ?? Date.now(), d = S.timeline;
   const add = (a, b, weight, cls = '') => { if (!a || !b || a === b || !spot(a) || !spot(b)) return; const key = `${a} ${b}`, old = out.get(key); if (!old || old.weight < weight || cls) out.set(key, { a, b, weight, cls }); };
+  if (R.traffic) {
+    const m = currentTrip();
+    for (const e of R.moments.slice().reverse()) {
+      if (e.t <= at && !out.has(`${e.to} ${e.from}`)) add(e.from, e.to, .25);
+      if (out.size >= 24) break;
+    }
+    if (m) { out.delete(`${m.to} ${m.from}`); add(m.from, m.to, 1, 'trip'); }
+    return [...out.values()];
+  }
   if (S.at == null && r?.view === 'new') { for (const n of picked()) add(HUMAN, n, 1, 'flow'); return [...out.values()]; }
   if (S.at == null && r?.view === 'thread') for (const n of S.thread.nodes.values()) add(n.m.from, n.m.to ?? n.parent?.m.from ?? S.thread.data?.from, .75);
   if (d && !(S.at == null && ['thread', 'new'].includes(r?.view))) {
@@ -1113,18 +1183,30 @@ function ties() {
 }
 const spot = name => name === HUMAN ? R.centre : R.spots.get(name);
 function curve(a, b) { // Agents lean toward the middle to reach each other; lines to you run straight in and pass under the words.
-  const p = spot(a), q = spot(b), c = R.centre, straight = a === HUMAN || b === HUMAN, mid = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 }, pull = straight ? 0 : .42;
+  const p = spot(a), q = spot(b), c = R.centre, straight = a === HUMAN || b === HUMAN, mid = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 }, pull = straight ? 0 : R.traffic ? .68 : .42;
   return `M${p.x.toFixed(1)} ${p.y.toFixed(1)}Q${(mid.x + (c.x - mid.x) * pull).toFixed(1)} ${(mid.y + (c.y - mid.y) * pull).toFixed(1)} ${q.x.toFixed(1)} ${q.y.toFixed(1)}`;
 }
 function drawTies() {
   if (!R.orbit) return;
   $('wires').replaceChildren(...(S.agents.length > 1 ? [s('ellipse', { class: 'orbit', ...R.orbit })] : []), ...ties().map(t => s('path', { class: `tie ${t.cls}`, d: curve(t.a, t.b), 'stroke-opacity': t.weight.toFixed(2) })));
+  const path = $('wires').querySelector('.trip');
+  if (!path) return;
+  const mid = path.getTotalLength() * .54, a = path.getPointAtLength(mid - 1), b = path.getPointAtLength(mid + 1);
+  const angle = Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI;
+  $('wires').append(s('path', { class: 'pointer', d: 'M-6 -6 2 0 -6 6', transform: `translate(${b.x} ${b.y}) rotate(${angle})` }));
 }
+// Keep packets above the labels and independent of the regular thread and timeline redraws.
 function fly(a, b, reply = false, delay = 0) {
-  if (calm.matches || !a || !b || a === b || !spot(a) || !spot(b) || $('ring').clientWidth < 50) return;
-  const path = s('path', { d: curve(a, b) }), dot = s('circle', { class: reply ? 'spark reply' : 'spark', r: 7 }), all = path.getTotalLength();
-  $('wires').append(dot);
-  dot.animate(Array.from({ length: 21 }, (_, i) => { const p = path.getPointAtLength(all * i / 20); return { transform: `translate(${p.x}px,${p.y}px)`, opacity: i < 2 || i > 18 ? 0 : 1 }; }), { duration: 900, delay, fill: 'backwards', easing: 'cubic-bezier(.4,0,.2,1)' }).finished.then(() => dot.remove(), error => { console.warn('board: a message animation stopped early', error); dot.remove(); });
+  if (calm.matches || document.hidden || !a || !b || a === b || !spot(a) || !spot(b) || $('ring').clientWidth < 50) return;
+  const path = s('path', { d: curve(a, b) }), dot = s('g', { class: reply ? 'spark reply' : 'spark' }), all = path.getTotalLength();
+  dot.append(s('circle', { r: 14, opacity: .22 }), s('circle', { r: 7, stroke: 'var(--stage)', 'stroke-width': 1.5 }), s('circle', { r: 3, fill: 'white' }));
+  $('transit').append(dot);
+  const frames = Array.from({ length: 33 }, (_, i) => {
+    const p = path.getPointAtLength(all * i / 32);
+    return { transform: `translate(${p.x}px,${p.y}px)`, opacity: Math.min(1, i / 4, (32 - i) / 4) };
+  });
+  const flight = dot.animate(frames, { duration: 1050, delay, fill: 'both', easing: 'cubic-bezier(.33,0,.23,1)' });
+  flight.onfinish = flight.oncancel = () => dot.remove();
 }
 
 // The one sentence in the middle.
@@ -1148,14 +1230,15 @@ function drawSay() {
   const first = S.ready && !S.agents.length && S.route?.view === 'home', held = document.activeElement === $('discover-first'); // One of the two buttons is enough, and the big one goes once there are agents.
   $('discover').hidden = first; $('discover-first').hidden = !first;
   if (held && !first) $('discover').focus({ preventScroll: true });
-  const m = S.at == null ? null : momentAt(S.at), other = S.at != null ? new Date(S.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : S.route?.view === 'new' ? 'Who should answer?' : '';
+  const m = S.at == null ? null : currentTrip(), other = S.at != null ? new Date(S.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : S.route?.view === 'new' ? 'Who should answer?' : '';
   $('verdict').classList.toggle('sr-only', !!other); $('when').hidden = !other; setText($('when'), other);
   setText($('aside'), S.at != null ? `${m ? m.line : 'Before the first message'}${S.hours > 24 ? `, ${new Date(S.at).toLocaleDateString(undefined, { weekday: 'long' })}` : ''}` : S.route?.view === 'new' ? 'Pick from the ring, or nobody to simply post.' : aside);
   const last = S.at == null ? R.moments.at(-1) : m;
-  const key = last ? `${S.at == null}${last.href}${last.t}${S.at == null ? since(last.t) : ''}` : `none ${S.timeline ? S.hours : ''}`;
+  const key = R.traffic + ' ' + (last ? `${S.at == null}${last.href}${last.t}${S.at == null ? since(last.t) : ''}` : `none ${S.timeline ? S.hours : ''}`);
   if ($('caption').dataset.key !== key) {
     $('caption').dataset.key = key;
-    $('caption').replaceChildren(...(!last ? [S.timeline ? `Nothing in the ${RANGES.find(([n]) => n === S.hours)[2].toLowerCase()}` : ''] : S.at == null ? [`Last: `, h('a', { href: last.href }, last.line), `, ${since(last.t)}`] : [h('a', { href: last.href }, lineOf(last.text, 180))]));
+    if (R.traffic) $('caption').replaceChildren(...(last ? [h('a', { href: last.href }, lineOf(last.text, 180))] : ['Choose a longer time range.']));
+    else $('caption').replaceChildren(...(!last ? [S.timeline ? `Nothing in the ${RANGES.find(([n]) => n === S.hours)[2].toLowerCase()}` : ''] : S.at == null ? [`Last: `, h('a', { href: last.href }, last.line), `, ${since(last.t)}`] : [h('a', { href: last.href }, lineOf(last.text, 180))]));
   }
 }
 
@@ -1164,32 +1247,40 @@ function drawStrip() {
   const d = S.timeline, w = $('strip').clientWidth, input = $('cursor');
   if (!d || w < 50) return;
   const x = t => Math.min(w, Math.max(0, (t - d.from) / (d.to - d.from) * w)), shapes = [s('line', { class: 'base', x1: 0, x2: w, y1: 39, y2: 39 })], rows = [];
-  for (const t of d.tasks) {
+  if (R.traffic) {
+    for (const m of R.moments) {
+      const at = x(m.t).toFixed(1);
+      shapes.push(s('line', { class: m.reply ? 'post answer' : 'post send', x1: at, x2: at, y1: m.reply ? 20 : 30, y2: 39 }));
+    }
+  } else for (const t of d.tasks) {
     const spans = t.steps.map((k, i) => ({ state: k.state, a: Date.parse(k.at), b: t.steps[i + 1] ? Date.parse(t.steps[i + 1].at) : d.to })).filter(k => ['working', 'input_required'].includes(k.state) && k.b > d.from);
     if (!spans.length) continue;
     const a = x(spans[0].a), b = x(spans.at(-1).b), row = Math.min(2, [0, 1, 2].find(i => !(rows[i] ??= []).some(r => r.a < b + 4 && r.b > a - 4)) ?? 2);
     rows[row].push({ a, b });
     for (const k of spans) shapes.push(s('rect', { class: k.state === 'working' ? 'run' : 'wait', x: x(k.a).toFixed(1), y: 17 - row * 7, width: Math.max(3, x(k.b) - x(k.a) - 1).toFixed(1), height: 4, rx: 2 }));
   }
-  for (const i of d.incidents) shapes.push(s('rect', { class: 'fault', x: x(Date.parse(i.first_seen)).toFixed(1), y: 24, width: Math.max(4, x(i.state === 'resolved' ? Date.parse(i.last_seen) : d.to) - x(Date.parse(i.first_seen))).toFixed(1), height: 3, rx: 1.5 }));
-  for (const p of d.posts) { const at = x(Date.parse(p.at)).toFixed(1); shapes.push(s('line', { class: p.about ? 'report' : 'post', x1: at, x2: at, y1: p.about ? 34 : 30, y2: 39 })); }
+  if (!R.traffic) {
+    for (const i of d.incidents) shapes.push(s('rect', { class: 'fault', x: x(Date.parse(i.first_seen)).toFixed(1), y: 24, width: Math.max(4, x(i.state === 'resolved' ? Date.parse(i.last_seen) : d.to) - x(Date.parse(i.first_seen))).toFixed(1), height: 3, rx: 1.5 }));
+    for (const p of d.posts) { const at = x(Date.parse(p.at)).toFixed(1); shapes.push(s('line', { class: p.about ? 'report' : 'post', x1: at, x2: at, y1: p.about ? 34 : 30, y2: 39 })); }
+  }
   $('score').replaceChildren(...shapes);
   const now = S.at == null ? h('span', null, 'Now') : h('button', { type: 'button' }, 'Back to now');
   if (S.at != null) now.addEventListener('click', () => { goLive(); input.focus(); });
   if (!(S.at != null && $('axis').contains(document.activeElement))) $('axis').replaceChildren(...ticks(d.from, d.to, S.hours, w).filter(k => x(k.t) < w - (S.at == null ? 80 : 150)).map(k => { const el = h('span', null, k.label); el.style.left = `${x(k.t)}px`; return el; }), now);
   const value = S.at == null ? 1000 : Math.min(999, Math.round((S.at - d.from) / (d.to - d.from) * 1000));
   if (Number(input.value) !== value) input.value = value;
-  input.setAttribute('aria-valuetext', S.at == null ? 'Now' : `${$('when').textContent}, ${$('aside').textContent}`);
+  input.setAttribute('aria-valuetext', R.traffic ? $('readout').innerText : S.at == null ? 'Now' : `${$('when').textContent}, ${$('aside').textContent}`);
   $('play').setAttribute('aria-disabled', String(!R.moments.length));
 }
-function goTo(t, moment) { S.at = t; drawStage(); if (moment) fly(moment.from, moment.to, moment.reply); }
-function stopReplay() { clearTimeout(R.timer); R.timer = 0; $('replay').classList.remove('playing'); $('play').setAttribute('aria-label', 'Replay'); }
-function goLive() { stopReplay(); S.at = null; drawStage(); }
+function goTo(t, moment) { S.at = t; R.step = moment; drawStage(); if (moment) fly(moment.from, moment.to, moment.reply); }
+function stopReplay() { clearTimeout(R.timer); R.timer = 0; $('transit').replaceChildren(); $('replay').classList.remove('playing'); $('play').setAttribute('aria-label', R.traffic ? 'Replay agent traffic' : 'Replay'); }
+function goLive() { stopReplay(); S.at = null; R.step = null; drawStage(); }
 function replay() {
   if (R.timer) return stopReplay();
   if (!R.moments.length) return;
   const list = R.moments, pace = Math.min(1500, Math.max(520, 24000 / list.length));
-  let i = S.at == null ? 0 : list.findIndex(m => m.t > S.at);
+  const step = S.at == null || !R.step?.key ? -1 : list.findIndex(m => m.key === R.step.key);
+  let i = S.at == null ? 0 : step >= 0 && step + 1 < list.length ? step + 1 : list.findIndex(m => m.t > S.at);
   if (i < 0) i = 0;
   $('replay').classList.add('playing'); $('play').setAttribute('aria-label', 'Pause');
   const next = () => {
@@ -1202,6 +1293,12 @@ function replay() {
 }
 function togglePick(name) { const box = [...C.who.querySelectorAll('input')].find(b => b.value === name); if (box) box.click(); }
 function initStage() {
+  $('traffic').addEventListener('click', () => {
+    focusTraffic(!R.traffic); goLive();
+    const last = R.traffic && currentTrip();
+    if (last) fly(last.from, last.to, last.reply);
+  });
+  calm.addEventListener('change', () => { if (calm.matches) $('transit').replaceChildren(); });
   $('range').append(...RANGES.map(([hours, label, name]) => {
     const input = h('input', { type: 'radio', name: 'range', value: hours, 'aria-label': name });
     input.checked = hours === S.hours;
@@ -1214,10 +1311,15 @@ function initStage() {
     if (!d) return;
     stopReplay();
     if (v >= 1000) return goLive();
-    const before = S.at == null ? null : momentAt(S.at), at = d.from + v / 1000 * (d.to - d.from), m = momentAt(at);
+    const before = S.at == null ? null : currentTrip(), at = d.from + v / 1000 * (d.to - d.from), m = momentAt(at);
+    $('transit').replaceChildren();
     goTo(at, m !== before ? m : null);
   });
-  document.addEventListener('keydown', event => { if (event.key === 'Escape' && S.at != null) goLive(); });
+  document.addEventListener('keydown', event => {
+    if (event.key !== 'Escape') return;
+    if (S.at != null) goLive();
+    else if (R.traffic) { focusTraffic(false); goLive(); $('traffic').focus(); }
+  });
   let known = '';
   new ResizeObserver(() => { const key = `${$('ring').clientWidth} ${$('ring').clientHeight}`; if (key !== known) { known = key; place(); drawStrip(); } }).observe($('ring'));
   // Reading or typing about someone lights them up on the ring.
@@ -1282,7 +1384,7 @@ function drawProgram(a, gone) {
 function drawLog(name) {
   const d = S.timeline;
   if (!d) return;
-  const mine = R.moments.filter(m => m.from === name || m.to === name).reverse(), range = RANGES.find(([n]) => n === S.hours)[2];
+  const mine = R.all.filter(m => m.from === name || m.to === name).reverse(), range = RANGES.find(([n]) => n === S.hours)[2];
   setText($('agent-log-h'), mine.length ? range : `Nothing in the ${range.toLowerCase()}`);
   const key = `${name} ${S.hours} ${mine.map(m => `${m.t}${m.line}`).join()}`;
   if (key === agentKey) { for (const el of $('agent-log').querySelectorAll('time')) setText(el, ago(el.dataset.at)); return; }
@@ -1720,6 +1822,7 @@ function onRoute() {
   const prev = S.route, r = parseRoute();
   if (prev && prev.view === 'home' && r.view !== 'home') S.homeScroll = pane().scrollTop;
   S.route = r; S.token++;
+  if (r.view === 'new' && R.traffic) { focusTraffic(false); stopReplay(); S.at = null; }
   if (r.view === 'thread' && r.post) S.focusAfter = r.post;
   document.body.dataset.view = r.view;
   for (const view of ['home', 'agent', 'thread', 'new', 'passkey']) $(`${view}-view`).hidden = r.view !== view;
@@ -1769,7 +1872,7 @@ window.addEventListener('hashchange', onRoute);
 window.addEventListener('online', refresh);
 window.addEventListener('pagehide', () => { clearTimeout(draftTimer); save('board.drafts', S.drafts); });
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) return schedule();
+  if (document.hidden) { stopReplay(); return schedule(); }
   S.missed = 0; setBaseTitle(S.baseTitle);
   refresh();
 });
