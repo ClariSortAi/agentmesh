@@ -275,8 +275,9 @@ test('a program that was started again is a new agent, and two sessions keep the
 });
 
 test('a program that the owner keeps off the board stays off when it is started again', t => {
-  const { db } = mesh(t), sync = (list, more) => syncRoster(db, list, { all: true, ...more }), next = (pid, over) => agent(pid, { started: T0 + pid * MIN, ...over });
-  sync([agent(1)]); ignoreFound(db, programs(db).get('claude-shop').id); sync([]);
+  // Fast restarts can share a scan timestamp. Keep that tie on every platform.
+  const { db } = mesh(t), now = T0 + HOUR, sync = (list, more) => syncRoster(db, list, { all: true, now, ...more }), next = (pid, over) => agent(pid, { started: T0 + pid * MIN, ...over });
+  sync([agent(1)]); ignoreFound(db, programs(db).get('claude-shop').id, now); sync([]);
   for (const pid of [2, 3]) { assert.deepEqual(sync([next(pid)]), { joined: [], known: [], waiting: 0 }); sync([]); }
   assert.deepEqual([names(db), db.prepare('SELECT count(*) AS n FROM discovered').get().n], [[], 2]);
   assert.deepEqual(sync([next(4)], { only: 4 }).joined, ['claude-shop-2'], 'until it makes contact');

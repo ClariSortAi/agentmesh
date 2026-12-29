@@ -61,7 +61,8 @@ export function syncRoster(db, found, { now = Date.now(), host = null, joinAfter
       if (row.name && !away.get(row.name)) writeCard(db, row, host, now, every);
       ended.push(row);
     }
-    ended.sort((a, b) => b.gone - a.gone);
+    // Several exits can share a scan time. Prefer the process seen most recently, then the newest start and slot.
+    ended.sort((a, b) => b.gone - a.gone || b.seen - a.seen || b.started - a.started || b.slot - a.slot);
     for (const agent of found.filter(a => !rowOf.has(a)).sort((a, b) => a.started - b.started)) { // A new process is a new agent, also where one has ended. Only the owner's choice to leave that one off the board goes on.
       const own = ended.filter(row => row.spot === agent.spot), last = own.find(r => agent.session && r.session === agent.session) ?? own[0];
       if (last) ended.splice(ended.indexOf(last), 1);
