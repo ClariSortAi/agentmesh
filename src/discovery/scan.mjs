@@ -114,7 +114,7 @@ const STATE = { busy: 'working', waiting: 'waiting' };
 
 /**
  * Everything that runs here now: { agents, processes }. An agent: { pid, started, harness, label, sure, silent, early, spot, place, hidden, session, state, at, wanted, base }.
- * spot is a code for the program and its folder, so the next session there can have the same name. The folder itself does not leave this function.
+ * spot is a code for the program and its folder. The folder itself does not leave this function.
  * silent means that it was started without a window, early that too little is known about it yet to give it a name. wanted lists names somebody chose for it, base is the start of a made-up one.
  */
 export async function scan({ list = listProcesses, claudeHomes, codexHome = process.env.CODEX_HOME ?? join(homedir(), '.codex'), openCodeHome = join(process.env.XDG_DATA_HOME ?? join(homedir(), '.local', 'share'), 'opencode'), ports = listeningPorts, known = BUILT_IN, sensors = [], isOpen = () => true, names = [], harnesses = [], ignore = [] } = {}) {

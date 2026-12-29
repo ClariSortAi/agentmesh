@@ -11,23 +11,25 @@ const iso = ms => new Date(ms).toISOString();
 export const active = column => `${column} NOT IN (SELECT agent FROM retired)`;
 
 /** One running program is known by its process id together with its start time, because the id alone is given to another program later. */
-const isSame = (row, agent) => row.gone === null && row.harness === agent.harness && row.pid === agent.pid && sameStart(row.started, agent.started);
+const isSame = (row, agent) => row.harness === agent.harness && row.pid === agent.pid && sameStart(row.started, agent.started);
 
 /**
- * Whether a name has rights that a program must not get by being found: a tier above 0, or a token. Which process it is, where it works and what a project calls it
- * can all be arranged by somebody else, so none of that proves that it is the agent the owner gave those rights to. Only the very process that has the name keeps it.
+ * Whether a name belongs to somebody, now or before: an agent, a program that was found, a member of a community or an entry in the settings. A program never gets such a name by being found,
+ * because its tier, its token, its communities and its mail would come with it. Which process it is, where it works and what a project calls it can all be arranged by somebody else, so none
+ * of that proves that it is the same agent. Only the very process that has the name keeps it.
  */
-const isGuarded = (db, name, tokens) => tokens.has(name) || Boolean(db.prepare('SELECT 1 FROM agent_cards WHERE name = ? AND max_action_tier > 0').get(name));
+const isTaken = (db, name, reserved) => reserved.has(name) || [OWNER, SYSTEM, 'auto'].includes(name) || Boolean(db.prepare(`SELECT 1 FROM agents WHERE name = :name UNION SELECT 1 FROM agent_cards WHERE name = :name
+  UNION SELECT 1 FROM agent_communities WHERE agent = :name UNION SELECT 1 FROM discovered WHERE name = :name`).get({ name }));
 
-/** The first name that fits. A name somebody chose may be on the board already, because then it is the same agent, unless that one has rights. A made-up one has to be new, so that it never gets the rights of another agent. */
-function nameFor(db, agent, { reserved, tokens }) {
-  const held = db.prepare('SELECT 1 FROM discovered WHERE name = ?'), known = db.prepare('SELECT 1 FROM agents WHERE name = :name UNION SELECT 1 FROM agent_cards WHERE name = :name');
-  const chosen = agent.wanted.find(({ name }) => !held.get(name) && !isGuarded(db, name, tokens));
+/** A name that nobody has or had: one that somebody chose for it, or else that one with a number. */
+function nameFor(db, agent, reserved) {
+  const chosen = agent.wanted.find(({ name }) => !isTaken(db, name, reserved));
   if (chosen) return chosen;
-  const base = agent.wanted.find(({ name }) => isGuarded(db, name, tokens))?.name ?? agent.base.join('-'); // "codex" has rights, so this one becomes "codex-2".
+  const runs = db.prepare('SELECT 1 FROM discovered WHERE name = ? AND gone IS NULL'), like = agent.wanted.find(({ name }) => !runs.get(name)); // "codex" is taken, so this one becomes "codex-2". Beside a session that runs under the chosen name, a second one gets a made-up name.
+  const base = like?.name ?? agent.base.join('-');
   for (let n = 1; ; n++) {
     const end = n > 1 ? `-${n}` : '', name = `${base.slice(0, 32 - end.length).replace(/-+$/, '')}${end}`;
-    if (!held.get(name) && !known.get({ name }) && !reserved.has(name) && ![OWNER, SYSTEM, 'auto'].includes(name)) return { name };
+    if (!isTaken(db, name, reserved)) return { name, given: like?.given };
   }
 }
 
@@ -45,47 +47,52 @@ function writeCard(db, row, host, now, every) {
 /**
  * Brings the list up to date with what runs now, in one transaction. `found` comes from scan(), and has to be complete.
  * all: every agent joins at once. Otherwise only those that have run for joinAfter, or none without auto. only: the process id of one that joins at once.
- * reserved: names that no made-up one may have. tokens: those of them that somebody signs in with. Returns { joined, known, waiting }, the first two as names.
+ * reserved: names from the settings, which no program gets by being found. Returns { joined, known, waiting }, the first two as names.
  */
-export function syncRoster(db, found, { now = Date.now(), host = null, joinAfter = 2 * MINUTE, every = MINUTE, auto = true, all = false, only = null, reserved = new Set(), tokens = new Set() } = {}) {
+export function syncRoster(db, found, { now = Date.now(), host = null, joinAfter = 2 * MINUTE, every = MINUTE, auto = true, all = false, only = null, reserved = new Set() } = {}) {
   return tx(db, () => {
     const rows = db.prepare('SELECT * FROM discovered ORDER BY slot').all(), rowOf = new Map(), result = { joined: [], known: [], waiting: 0 };
-    for (const agent of found) { const row = rows.find(r => isSame(r, agent)); if (row) rowOf.set(agent, row); }
-    const free = new Set(rows.filter(row => ![...rowOf.values()].includes(row)));
-    for (const agent of found.filter(a => !rowOf.has(a)).sort((a, b) => a.started - b.started)) { // A new process where one has ended is the same agent again, unless that one has rights.
-      const own = [...free].filter(row => row.spot === agent.spot && !(row.name && isGuarded(db, row.name, tokens))), row = own.find(r => agent.session && r.session === agent.session) ?? own[0];
-      if (row) { free.delete(row); rowOf.set(agent, row); continue; }
+    const away = db.prepare('SELECT 1 FROM retired WHERE agent = ?');
+    for (const agent of found) { const row = rows.find(r => r.gone === null && isSame(r, agent)) ?? rows.find(r => isSame(r, agent)); if (row) rowOf.set(agent, row); } // An editor is only found while its agent is busy, so a process can be back after a while.
+    const kept = new Set(rowOf.values()), ended = [];
+    for (const row of rows.filter(r => !kept.has(r))) {
+      if (!row.name && !row.ignored) { db.prepare('DELETE FROM discovered WHERE id = ?').run(row.id); continue; } // It was never on the board, so there is nothing to keep.
+      if (row.gone === null) db.prepare('UPDATE discovered SET gone = ? WHERE id = ?').run(row.gone = now, row.id);
+      if (row.name && !away.get(row.name)) writeCard(db, row, host, now, every);
+      ended.push(row);
+    }
+    ended.sort((a, b) => b.gone - a.gone);
+    for (const agent of found.filter(a => !rowOf.has(a)).sort((a, b) => a.started - b.started)) { // A new process is a new agent, also where one has ended. Only the owner's choice to leave that one off the board goes on.
+      const own = ended.filter(row => row.spot === agent.spot), last = own.find(r => agent.session && r.session === agent.session) ?? own[0];
+      if (last) ended.splice(ended.indexOf(last), 1);
+      if (last && !last.name) { rowOf.set(agent, last); continue; }
       const used = new Set(db.prepare('SELECT slot FROM discovered WHERE spot = ?').all(agent.spot).map(r => r.slot));
       let slot = 1;
       while (used.has(slot)) slot++;
       const id = `${agent.spot}-${slot}`;
-      db.prepare('INSERT INTO discovered (id, spot, slot, harness, label, pid, started, first_seen, seen) VALUES (:id, :spot, :slot, :harness, :label, :pid, :started, :now, :now)').run({ id, spot: agent.spot, slot, harness: agent.harness, label: agent.label, pid: agent.pid, started: agent.started, now });
-      rowOf.set(agent, { id, name: null, ignored: 0 });
+      const ignored = last?.ignored ?? 0;
+      db.prepare('INSERT INTO discovered (id, spot, slot, harness, label, pid, started, ignored, first_seen, seen) VALUES (:id, :spot, :slot, :harness, :label, :pid, :started, :ignored, :now, :now)').run({ id, spot: agent.spot, slot, harness: agent.harness, label: agent.label, pid: agent.pid, started: agent.started, ignored, now });
+      rowOf.set(agent, { id, name: null, ignored });
     }
     const save = db.prepare(`UPDATE discovered SET label = :label, place = :place, hidden = :hidden, session = :session, pid = :pid, started = :started, state = :state, state_at = :at, sure = :sure, why = :why, seen = :now, gone = NULL WHERE id = :id`);
-    const read = db.prepare('SELECT * FROM discovered WHERE id = ?'), away = db.prepare('SELECT 1 FROM retired WHERE agent = ?');
+    const read = db.prepare('SELECT * FROM discovered WHERE id = ?');
     for (const [agent, before] of [...rowOf].sort(([a], [b]) => Boolean(a.silent) - Boolean(b.silent) || a.started - b.started)) { // A session somebody works in has the first claim to the name of its project.
       save.run({ id: before.id, label: agent.label, place: agent.place ?? null, hidden: agent.hidden ? 1 : 0, session: agent.session ?? null, pid: agent.pid, started: agent.started, state: agent.state, at: agent.at, sure: agent.sure ? 1 : 0, why: agent.why ?? null, now });
       const wasHere = Boolean(before.name) && !away.get(before.name), due = agent.sure && !agent.early && (all || auto && now - agent.started >= joinAfter);
       if (before.ignored && agent.pid !== only) continue;
       if (!wasHere && !due && agent.pid !== only) { result.waiting++; continue; }
-      const name = wasHere ? before.name : join(db, before.id, agent, { reserved, tokens }).name;
+      const name = wasHere ? before.name : join(db, before.id, agent, reserved).name;
       result[wasHere ? 'known' : 'joined'].push(name);
       writeCard(db, read.get(before.id), host, now, every);
-    }
-    for (const row of free) {
-      if (!row.name && !row.ignored) { db.prepare('DELETE FROM discovered WHERE id = ?').run(row.id); continue; } // It was never on the board, so there is nothing to keep.
-      if (row.gone === null) db.prepare('UPDATE discovered SET gone = ? WHERE id = ?').run(now, row.id);
-      if (row.name && !away.get(row.name)) writeCard(db, { ...row, gone: row.gone ?? now }, host, now, every);
     }
     db.prepare("INSERT INTO ingested_keys (key, source, at) VALUES ('discovery', 'discovery', :now) ON CONFLICT(key) DO UPDATE SET at = excluded.at").run({ now });
     return result;
   });
 }
 
-/** Puts one on the board. A name that is new to it has tier 0. */
-function join(db, id, agent, names) {
-  const row = db.prepare('SELECT * FROM discovered WHERE id = ?').get(id), { name, given = false } = row.name ? { name: row.name, given: row.given } : nameFor(db, agent, names);
+/** Puts one on the board. Its name is its own or a new one, and a new one has tier 0 and is a member of no community. */
+function join(db, id, agent, reserved) {
+  const row = db.prepare('SELECT * FROM discovered WHERE id = ?').get(id), { name, given = false } = row.name ? { name: row.name, given: row.given } : nameFor(db, agent, reserved);
   register(db, name);
   db.prepare('UPDATE discovered SET name = ?, given = ?, ignored = 0 WHERE id = ?').run(name, given ? 1 : 0, id);
   db.prepare('DELETE FROM retired WHERE agent = ?').run(name);
@@ -99,11 +106,11 @@ const find = (db, id) => {
 };
 
 /** The owner adds one by hand, also one that AgentMesh was not sure about. */
-export function addFound(db, id, { found, now = Date.now(), host = null, every = MINUTE, reserved = new Set(), tokens = new Set() }) {
+export function addFound(db, id, { found, now = Date.now(), host = null, every = MINUTE, reserved = new Set() }) {
   return tx(db, () => {
-    const row = find(db, id), agent = found.find(a => isSame(row, a));
+    const row = find(db, id), agent = row.gone === null && found.find(a => isSame(row, a));
     if (!agent) throw new MeshError('not_found', 'That program is no longer running');
-    const joined = join(db, id, agent, { reserved, tokens });
+    const joined = join(db, id, agent, reserved);
     writeCard(db, find(db, id), host, now, every);
     return joined;
   });

@@ -15,8 +15,8 @@ import { openDb } from '../src/core/db.mjs';
 import { inbox, post, readThread, status, touch } from '../src/core/forum.mjs';
 import { agentNow } from '../src/core/now.mjs';
 import { commandLines, listProcesses, parsePs, withoutSecrets } from '../src/core/process.mjs';
-import { programs, retireStopped, rosterView, syncRoster } from '../src/core/roster.mjs';
-import { OWNER, defineCommunity, grantTier, maxTier } from '../src/core/scopes.mjs';
+import { ignoreFound, programs, retireStopped, rosterView, syncRoster } from '../src/core/roster.mjs';
+import { OWNER, canSee, defineCommunity, grantTier, maxTier } from '../src/core/scopes.mjs';
 import { listSessions, saveSessions } from '../src/core/sessions.mjs';
 import { connectText } from '../src/core/setup.mjs';
 import { claim, delegate, finish } from '../src/core/tasks.mjs';
@@ -272,14 +272,24 @@ test('a made-up name never takes over an agent that is there already', t => {
   assert.ok(new Set(long).size === 2 && long.every(name => /^[a-z0-9][a-z0-9-]{0,31}$/.test(name)), long.join());
 });
 
-test('after a restart it is the same agent, and two sessions keep their names apart', t => {
+test('a program that was started again is a new agent, and two sessions keep their names apart', t => {
   const { db } = mesh(t), sync = (list, now = Date.now()) => syncRoster(db, list, { all: true, now });
   assert.deepEqual(sync([agent(1), agent(2, { started: T0 + MIN, session: 'bbb' })]).joined, ['claude-shop', 'claude-shop-2']);
   assert.deepEqual(sync([agent(2, { started: T0 + MIN, session: 'bbb' })]).known, ['claude-shop-2'], 'the second keeps its name when the first ends');
   sync([]);
-  assert.deepEqual(sync([agent(9, { started: T0 + HOUR, session: 'bbb' })]).known, ['claude-shop-2'], 'the same session goes on under its name');
-  assert.deepEqual(sync([agent(9, { started: T0 + HOUR, session: 'bbb' }), agent(10, { started: T0 + 2 * HOUR })]).known.sort(), ['claude-shop', 'claude-shop-2'], 'a new one takes the free place');
-  assert.equal(db.prepare('SELECT count(*) AS n FROM discovered').get().n, 2);
+  assert.deepEqual(sync([agent(9, { started: T0 + HOUR, session: 'bbb' })]).joined, ['claude-shop-3'], 'also when it goes on with the same session, because any program can say that');
+  assert.deepEqual(sync([agent(2, { started: T0 + MIN, session: 'bbb' }), agent(9, { started: T0 + HOUR, session: 'bbb' })]).known.sort(), ['claude-shop-2', 'claude-shop-3'], 'the very same process was only out of sight, as an editor is while its agent rests');
+  assert.equal(db.prepare('SELECT count(*) AS n FROM discovered').get().n, 3);
+});
+
+test('a program that the owner keeps off the board stays off when it is started again', t => {
+  const { db } = mesh(t), sync = (list, more) => syncRoster(db, list, { all: true, ...more }), next = (pid, over) => agent(pid, { started: T0 + pid * MIN, ...over });
+  sync([agent(1)]); ignoreFound(db, programs(db).get('claude-shop').id); sync([]);
+  for (const pid of [2, 3]) { assert.deepEqual(sync([next(pid)]), { joined: [], known: [], waiting: 0 }); sync([]); }
+  assert.deepEqual([names(db), db.prepare('SELECT count(*) AS n FROM discovered').get().n], [[], 2]);
+  assert.deepEqual(sync([next(4)], { only: 4 }).joined, ['claude-shop-2'], 'until it makes contact');
+  sync([]);
+  assert.deepEqual(sync([next(5)]).joined, ['claude-shop-3']);
 });
 
 test('a program that is found never gets the tier or the token of an agent with the same name', async t => {
@@ -289,14 +299,14 @@ test('a program that is found never gets the tier or the token of an agent with 
   assert.deepEqual(syncRoster(db, [agent(1)], { all: true }).known, ['claude-shop'], 'the same process');
   syncRoster(db, [], { all: true });
   const before = record('claude-shop');
-  for (const [pid, session] of [[2, null], [3, 'aaa']]) assert.deepEqual([syncRoster(db, [agent(pid, { started: T0 + pid * MIN, session })], { all: true }), tierOf('claude-shop-2')].map(x => x.known ? [...x.joined, ...x.known] : x), [['claude-shop-2'], 0], 'a later process keeps the name without rights');
+  for (const [pid, session] of [[2, null], [3, 'aaa']]) assert.deepEqual([syncRoster(db, [agent(pid, { started: T0 + pid * MIN, session })], { all: true }).joined, tierOf(`claude-shop-${pid}`)], [[`claude-shop-${pid}`], 0], 'a later process is a new agent without rights');
   assert.deepEqual([tierOf('claude-shop'), JSON.parse(record('claude-shop'))[0].skills_json], [2, JSON.parse(before)[0].skills_json]);
   // A name from the settings, from a project's .mcp.json, or the one name of an app.
   grantTier(db, 'codex', 1); touch(db, 'codex'); grantTier(db, 'free', 0); touch(db, 'laptop');
   const settings = config({ folders: { phone: { path: join(home, 'phone') } } }), codex = record('codex');
   const wants = ['codex', 'laptop', 'phone', 'free'].map((name, i) => agent(20 + i, { spot: `spot-${name}`, wanted: [{ name, given: i < 3 }] })), finder = discovery(db, { config: settings, tokens: ['laptop'], ...look(wants) });
-  assert.deepEqual((await finder.look({ all: true })).joined.sort(), ['codex-2', 'free', 'laptop-2', 'phone-2']);
-  assert.deepEqual([record('codex'), ...['codex-2', 'laptop-2', 'phone-2', 'free'].map(tierOf)], [codex, 0, 0, 0, 0]);
+  assert.deepEqual((await finder.look({ all: true })).joined.sort(), ['codex-2', 'free-2', 'laptop-2', 'phone-2']);
+  assert.deepEqual([record('codex'), ...['codex-2', 'laptop-2', 'phone-2', 'free-2'].map(tierOf)], [codex, 0, 0, 0, 0]);
   // "Add" on the board and "auto" on the command line take the same way.
   grantTier(db, 'muse', 2);
   const unsure = agent(40, { spot: 'spot-muse', sure: false, wanted: [{ name: 'muse' }] }), second = discovery(db, { config: config(), ...look([unsure]) });
@@ -304,6 +314,39 @@ test('a program that is found never gets the tier or the token of an agent with 
   assert.deepEqual([(await second.add(second.view().running.find(a => !a.sure).id)).name, tierOf('muse-2')], ['muse-2', 0]);
   grantTier(db, 'night', 1);
   assert.equal(await discovery(db, { config: config(), ...look([agent(50, { spot: 'spot-night', wanted: [{ name: 'night', given: true }] })]) }).nameOf(50, { now: true }), 'night-2');
+});
+
+test('a program that is found never takes a name that somebody has, and gets none of its communities', async t => {
+  const { db } = mesh(t), listed = config({ communities: [{ name: 'later', restricted: true, members: ['not-applied'] }], agents: { 'in-settings': { tier: 0 } } });
+  defineCommunity(db, { name: 'work-private', restricted: true, members: ['plain', 'raised', 'never-seen', 'claude-listed', 'by-hand', 'by-contact'] });
+  for (const name of ['plain', 'open', 'by-hand', 'by-contact']) touch(db, name);
+  touch(db, 'raised'); grantTier(db, 'raised', 2); touch(db, 'away');
+  retireStopped(db, { now: Date.now() + 8 * 24 * HOUR, keep: new Set(['plain', 'open', 'raised', 'by-hand', 'by-contact']) });
+  post(db, 'raised', { title: 'Plan', body: 'For members only', community: 'work-private', to: 'plain' });
+  const ofOthers = () => JSON.stringify(['agents', 'agent_cards', 'agent_communities', 'retired'].map(table => db.prepare(`SELECT * FROM ${table}`).all().filter(row => !/-2$|^brand-new$/.test(row.name ?? row.agent)))), before = ofOthers();
+  const rights = name => [maxTier(db, name), canSee(db, name, 'work-private'), db.prepare('SELECT count(*) AS n FROM agent_communities WHERE agent = ?').get(name).n, inbox(db, name).length], none = [0, false, 0, 0];
+
+  // Tier 0 or raised, on the board or gone from it, only listed as a member or in the settings, and wherever the name comes from.
+  const taken = ['plain', 'raised', 'open', 'away', 'never-seen', 'not-applied', 'in-settings'], all = [...taken.map((name, i) => agent(20 + i, { spot: `spot-${name}`, wanted: [{ name, given: i % 2 > 0 }] })), agent(40, { spot: 'made-up', base: ['claude', 'listed'] }), agent(41, { spot: 'new', wanted: [{ name: 'brand-new' }] })];
+  const finder = discovery(db, { config: listed, look: async () => ({ agents: all, processes: [proc(43, 'claude')] }) });
+  assert.deepEqual((await finder.look({ all: true })).joined.sort(), [...taken.map(name => `${name}-2`), 'brand-new', 'claude-listed-2'].sort());
+  // "Add" on the board, and "auto" in the settings of the program.
+  all.push(agent(42, { spot: 'spot-hand', sure: false, wanted: [{ name: 'by-hand' }] }), agent(43, { spot: 'spot-contact', started: Date.now(), wanted: [{ name: 'by-contact', given: true }] }));
+  await finder.look();
+  assert.deepEqual([(await finder.add(finder.view().running.find(a => !a.sure).id)).name, await finder.nameOf(43, { now: true })], ['by-hand-2', 'by-contact-2']);
+  for (const name of [...taken.map(name => `${name}-2`), 'brand-new', 'claude-listed-2', 'by-hand-2', 'by-contact-2']) assert.deepEqual(rights(name), none, name);
+  assert.throws(() => post(db, 'plain-2', { title: 'x', body: 'x', community: 'work-private' }), error => error.code === 'not_found');
+  assert.equal(ofOthers(), before, 'nothing about the others has changed');
+  assert.equal(inbox(db, 'plain').length, 1, 'and their mail is still waiting for them');
+});
+
+test('a found agent that the owner lets into a community takes that with it when it ends', t => {
+  const { db } = mesh(t), sync = list => syncRoster(db, list, { all: true }), bot = (pid, over) => agent(pid, { wanted: [{ name: 'shop-bot', given: true }], started: T0 + pid * MIN, session: 'aaa', ...over });
+  sync([bot(1), agent(2, { spot: 'api', base: ['claude', 'api'], started: T0 + 2 * MIN })]);
+  defineCommunity(db, { name: 'work-private', restricted: true, members: ['shop-bot', 'claude-api'] });
+  assert.deepEqual([sync([bot(1)]).known, canSee(db, 'shop-bot', 'work-private')], [['shop-bot'], true], 'the program that has the name keeps it');
+  const joined = sync([bot(3), agent(4, { spot: 'api', base: ['claude', 'api'], started: T0 + 4 * MIN })]).joined.sort();
+  assert.deepEqual([joined, joined.map(name => [maxTier(db, name), canSee(db, name, 'work-private')])], [['claude-api-2', 'shop-bot-2'], [[0, false], [0, false]]], 'the next ones in the same places do not');
 });
 
 test('nothing that describes a program can give it a tier', t => {
@@ -366,8 +409,8 @@ test('an agent that stops leaves the board after a while, and what it wrote stay
   assert.equal(agentBrief(db, 'alpha', { agent: 'claude-shop' }).agent.left_board.why, 'Its program was closed');
   assert.match(post(db, 'alpha', { to: 'claude-shop', title: 'Hi', body: 'there?' }).warning, /not running any more/);
   assert.deepEqual(rosterView(db).left.map(a => [a.name, a.running]), [['claude-shop', false]]);
-  assert.deepEqual(syncRoster(db, [agent(5, { started: now + HOUR })], { all: true, now: now + HOUR }).joined, ['claude-shop'], 'it comes back under its name');
-  assert.deepEqual([names(db), inbox(db, 'claude-shop').length], [['alpha', 'claude-shop'], 1], 'and finds the message');
+  assert.deepEqual(syncRoster(db, [agent(5, { started: now + HOUR })], { all: true, now: now + HOUR }).joined, ['claude-shop-2'], 'the next one there is a new agent');
+  assert.deepEqual([names(db), inbox(db, 'claude-shop-2').length], [['alpha', 'claude-shop-2'], 0], 'and does not get the mail of the old one');
 });
 
 test('making contact brings an agent back at once', t => {
@@ -392,7 +435,11 @@ test('an agent with a name of its own that stops is something the owner may be m
   const { db } = mesh(t), now = Date.now();
   syncRoster(db, [agent(1, { wanted: [{ name: 'night-loop', given: true }] }), agent(2, { spot: 'y', base: ['claude', 'api'] })], { all: true, now }); syncRoster(db, [], { now });
   retireStopped(db, { now: now + HOUR });
-  assert.deepEqual(blindSpots(db, OWNER).filter(s => s.kind === 'stopped').map(s => s.text), ['night-loop is no longer running']);
+  const stopped = () => blindSpots(db, OWNER).filter(s => s.kind === 'stopped').map(s => s.text), again = agent(3, { started: now, wanted: [{ name: 'night-loop', given: true }] });
+  assert.deepEqual(stopped(), ['night-loop is no longer running']);
+  assert.deepEqual([syncRoster(db, [again], { all: true, now }).joined, stopped()], [['night-loop-2'], []], 'until it has been started again');
+  syncRoster(db, [], { now }); retireStopped(db, { now: now + HOUR });
+  assert.ok(stopped().includes('night-loop-2 is no longer running'), 'the new one is missed too');
 });
 
 test('a session is shown once, under its own agent, and only to those who may see it', t => {
@@ -462,15 +509,18 @@ test('a terminal that an agent opened is told apart from one that a person opene
   assert.deepEqual([await finder.startedBy(4), await finder.startedBy(14), await finder.startedBy(24)], [null, 'Claude Code', 'Cursor'], 'also one that the settings keep off the board, and an editor that may have an agent in it');
 });
 
-test('the settings keep agents with a driver or "keep", and a program that is found does not get the tier of one', async t => {
-  const { db } = mesh(t), settings = config({ agents: { runner: { driver: 'codex' }, loop: { keep: true }, 'shop-bot': { tier: 1 } } });
-  applyConfig(db, settings);
-  let agents = ['runner', 'loop', 'shop-bot'].map((name, i) => agent(i + 1, { spot: name, wanted: [{ name, given: true }] }));
-  const finder = discovery(db, { config: { ...settings, discovery: { ...settings.discovery, retire_after: -1 } }, look: async () => ({ agents, processes: [] }) });
-  await finder.look({ all: true });
-  assert.deepEqual(['shop-bot', 'shop-bot-2'].map(name => maxTier(db, name)), [1, 0]);
+test('the settings keep agents with a driver or "keep", and a program that is found does not get the name of one', async t => {
+  const { db } = mesh(t), settings = config({ agents: { runner: { driver: 'codex' }, loop: { keep: true }, 'shop-bot': { tier: 1 } } }), wants = from => ['runner', 'loop', 'shop-bot'].map((name, i) => agent(from + i, { spot: name, started: T0 + from * MIN, wanted: [{ name, given: true }] }));
+  let agents = wants(1);
+  const finder = with_ => discovery(db, { config: { ...with_, discovery: { ...with_.discovery, retire_after: -1 } }, look: async () => ({ agents, processes: [] }) });
+  assert.deepEqual((await finder(config()).look({ all: true })).joined.sort(), ['loop', 'runner', 'shop-bot']);
+  applyConfig(db, settings); // The owner writes them down while they run.
+  assert.deepEqual([(await finder(settings).look()).known.sort(), maxTier(db, 'shop-bot')], [['loop', 'runner', 'shop-bot'], 1]);
   agents = [];
-  assert.deepEqual((await finder.look()).left, ['shop-bot-2']);
+  assert.deepEqual((await finder(settings).look()).left, ['shop-bot']);
+  agents = wants(11);
+  assert.deepEqual((await finder(settings).look({ all: true })).joined.sort(), ['loop-2', 'runner-2', 'shop-bot-2']);
+  assert.deepEqual(['shop-bot', 'shop-bot-2'].map(name => maxTier(db, name)), [1, 0]);
   const all = parseConfig(TEMPLATE.replace(/^# (discovery:|  auto|  names|    - \{ path|  harnesses|    - \{ name: my-agent|  ignore)/gm, '$1'));
   assert.deepEqual([all.discovery.auto, all.discovery.names[0]?.name, all.discovery.harnesses[0]?.name, all.discovery.ignore], [false, 'shop-bot', 'my-agent', ['claude-desktop']], 'the example in the settings file is valid');
 });

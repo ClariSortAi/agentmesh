@@ -18,7 +18,7 @@ const UNDO = Symbol('undo');
 export function discovery(db, { config, sensors = [], tokens = [], look: search = scan, host = hostname(), home = null, self = null, installed = installedPrograms }) {
   const { auto, every, join_after: joinAfter, retire_after: after, names, harnesses, ignore: skip } = config.discovery, configured = Object.entries(config.agents);
   const known = new Set([...configured.map(([name]) => name), ...Object.keys(config.folders), ...tokens]), keep = new Set([...configured.filter(([, a]) => a.driver || a.keep).map(([name]) => name), ...Object.keys(config.folders), ...tokens]);
-  const options = { host, joinAfter, every, reserved: known, tokens: new Set([...Object.keys(config.folders), ...tokens]) }, programs = signatures(home), find = more => search({ known: programs, sensors, isOpen: room => isOpen(db, room), names, harnesses, ignore: skip, ...more });
+  const options = { host, joinAfter, every, reserved: new Set([...known, ...config.communities.flatMap(c => c.members ?? [])]) }, programs = signatures(home), find = more => search({ known: programs, sensors, isOpen: room => isOpen(db, room), names, harnesses, ignore: skip, ...more });
   let queue = Promise.resolve();
   const next = job => { const turn = queue.then(job); queue = Promise.allSettled([turn]); return turn; }; // The caller gets an error. The next one in line goes ahead.
   const apply = ({ agents }, more) => { const result = syncRoster(db, agents, { ...options, auto, ...more }), left = retireStopped(db, { after, keep, known }); return { running: agents.length, ...result, left }; };
