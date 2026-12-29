@@ -34,10 +34,10 @@ export function discovery(db, { config, sensors = [], tokens = [], look: search 
     ignore: id => next(() => ignoreFound(db, id)),
     view: () => rosterView(db, { joinAfter, auto }),
     details: () => details(db),
-    /** The name of the agent that started process `pid`. It joins at once, because it has just shown that it is here. Null when nobody can tell. */
-    nameOf: pid => next(async () => {
+    /** The name of the agent that started process `pid`. It joins at once, because it has just shown that it is here. Null when nobody can tell, or not yet unless `now` is set. */
+    nameOf: (pid, { now = false } = {}) => next(async () => {
       const seen = await find(), line = lineOf(seen.processes, pid).map(p => p.pid), me = seen.agents.filter(a => line.includes(a.pid)).sort((a, b) => line.indexOf(a.pid) - line.indexOf(b.pid))[0];
-      if (!me) return null;
+      if (!me || me.early && !now) return null;
       syncRoster(db, seen.agents, { ...options, auto, only: me.pid });
       return db.prepare('SELECT name FROM discovered WHERE pid = ? AND gone IS NULL').get(me.pid)?.name ?? null;
     }),

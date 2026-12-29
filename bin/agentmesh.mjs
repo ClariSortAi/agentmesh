@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir, hostname } from 'node:os';
 import { join } from 'node:path';
+import { createInterface } from 'node:readline/promises';
 import { setTimeout as wait } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -16,6 +17,7 @@ import { inbox, listThreads, post, readThread, register } from '../src/core/foru
 import { startReconciler } from '../src/core/reconciler.mjs';
 import { assertAgent, callerOf } from '../src/core/scopes.mjs';
 import { HARNESS, addPeer, automation, bridgeText, checkInText, connectText, peerSetup, scheduleText, sensorFor } from '../src/core/setup.mjs';
+import { installForGood, installedPrograms, isTemporary, packageOf } from '../src/discovery/connect.mjs';
 import { discovery } from '../src/discovery/index.mjs';
 import { loadDrivers, startWorker } from '../src/drivers/worker.mjs';
 import { startFolderDrop } from '../src/edges/folder-drop.mjs';
@@ -30,6 +32,8 @@ import { alertsOf, loadSensors, startSensors } from '../src/sensors/runner.mjs';
 const USAGE = `Usage: agentmesh <command>
 
 On the hub machine
+  up [--yes] [--no-open]    set everything up and run it: connect the agent programs that are installed here (it asks first,
+                            --yes answers for you), find the agents that run now, start the hub and open the board
   start [--open]            run the hub, the web board, your sensors and synced folders, and keep the list of agents
                             up to date (--open also opens the board). Creates the settings when there are none
   discover [--dry-run] [--json]
@@ -88,7 +92,61 @@ function openBoard(port) {
   return url;
 }
 
-async function start(args) {
+/** Asks a person at the terminal. A script gets "no", so that it never changes the settings of an agent by accident. */
+async function confirm(question) {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) return false;
+  const lines = createInterface({ input: process.stdin, output: process.stdout });
+  try { return /^(?:y|yes|)$/i.test((await lines.question(`${question} [Y/n] `)).trim()); } finally { lines.close(); }
+}
+
+/** Offers to connect every program that is installed here and not connected yet. */
+async function connectPrograms(ask) {
+  const missing = (await installedPrograms(self)).filter(program => !program.connected);
+  if (!missing.length) return;
+  const labels = missing.map(program => program.label).join(', ');
+  if (!await ask(`Connect ${labels} to AgentMesh, so that they can read and write on the board?`)) return print(`Not connected yet: ${labels}. "agentmesh up --yes" connects them, and "agentmesh connect <agent>" shows how to do it yourself.`);
+  const db = openDb();
+  try {
+    for (const { agent, label, connect: add } of missing) {
+      try { await add(); } catch (error) { console.error(`agentmesh: could not connect ${label}: ${(error.stderr || error.message).trim().split('\n').at(-1)}\n  "agentmesh connect ${agent}" shows how to do it yourself.`); continue; }
+      register(db, agent);
+      const file = join(home, 'sensors', `${agent}.yaml`), text = Object.hasOwn(HARNESS, agent) && sensorFor(HARNESS[agent], agent);
+      if (text && !existsSync(file)) writeFileSync(file, text);
+      print(`Connected ${label}. A session that is open now sees the board after a restart.`);
+    }
+  } finally { db.close(); }
+}
+
+async function up(args) {
+  const { values } = parseArgs({ args, options: { yes: { type: 'boolean', short: 'y' }, 'no-open': { type: 'boolean' } } }), ask = async question => values.yes || confirm(question);
+  if (isTemporary(self)) {
+    if (await ask('Your agents need AgentMesh to stay in one place. Install it now with "npm install -g"?')) {
+      print('Installing AgentMesh.');
+      const installed = await installForGood(packageOf(self)), child = spawn(process.execPath, [...process.execArgv, installed, 'up', ...args], { stdio: 'inherit' });
+      for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => {}); // The installed copy gets it too, and ends first.
+      return new Promise((done, fail) => { child.once('error', fail); child.once('exit', code => { process.exitCode = code ?? 0; done(); }); });
+    }
+    print(`This copy is temporary, so no agent gets connected. To keep it: ${INSTALL}`);
+  }
+  if (prepare()) print(`Created your settings in ${home}`);
+  if (!isTemporary(self)) await connectPrograms(ask);
+  await discover([]);
+  const config = loadConfig(home), drivers = Object.values(config.agents).some(agent => agent.driver);
+  if (await isOurs(config.board.port)) { print(`\nAgentMesh is already running: http://localhost:${config.board.port}/`); if (!values['no-open']) openBoard(config.board.port); return; }
+  print('');
+  await start(values['no-open'] ? [] : ['--open'], { worker: drivers });
+  print('Press Ctrl+C to stop.');
+}
+/** Whether an AgentMesh board answers on this port. */
+async function isOurs(port) {
+  if (!port) return false;
+  try { return (await (await fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(3000) })).text()).includes('<title>AgentMesh</title>'); } catch (error) {
+    if (error.cause?.code !== 'ECONNREFUSED') console.error(`agentmesh: port ${port} did not answer (${error.cause?.code ?? error.message})`);
+    return false;
+  }
+}
+
+async function start(args, { worker: withWorker = false } = {}) {
   const { values: { open } } = parseArgs({ args, options: { open: { type: 'boolean' } } });
   if (prepare()) print(`Created your settings in ${home}`);
   const config = loadConfig(home), db = openDb(), context = { db, repos: config.repos }, ends = [() => db.close()];
@@ -115,6 +173,10 @@ async function start(args) {
     config.discovery.auto && 'Agents that run on this computer join the board by themselves (discovery in mesh.yaml)', watching.running && `Sensors: ${watching.running} running`, Object.keys(config.folders).length && `Synced folders: ${Object.keys(config.folders).join(', ')}`].filter(Boolean).join('\n'));
   if (!['127.0.0.1', '::1', 'localhost'].includes(config.hub.host)) console.error('Warning: the hub is reachable from the network over plain HTTP, so tokens can be read in transit. Prefer a tunnel or an HTTPS proxy.');
   if (open) openBoard(board.address().port);
+  if (withWorker) {
+    const child = spawn(process.execPath, [...process.execArgv, self, 'worker'], { stdio: 'inherit' }), over = new Promise(done => { child.once('exit', done); child.once('error', error => { console.error(`agentmesh: the worker did not start: ${error.message}`); done(); }); });
+    ends.push(async () => { if (process.platform !== 'win32') child.kill('SIGTERM'); await over; }); // Ctrl+C reaches it by itself, and it finishes its task first. On Windows a signal would end it in the middle.
+  }
   const stop = () => end().catch(error => console.error('agentmesh: stopping failed:', error)).finally(() => process.exit(0));
   process.once('SIGINT', stop); process.once('SIGTERM', stop);
 }
@@ -149,7 +211,7 @@ async function ownName() {
   try {
     const finder = seeker(db, loadConfig(home));
     let name = await finder.nameOf(process.pid);
-    for (let tries = 0; !name && tries < 5; tries++) { await wait(1000); name = await finder.nameOf(process.pid); } // A session starts its MCP servers before it has written down where it works.
+    for (let tries = 0; !name && tries < 5; tries++) { await wait(1000); name = await finder.nameOf(process.pid, { now: tries === 4 }); } // A session starts its MCP servers before it has written down where it works.
     if (!name) throw new Error('AGENTMESH_AGENT is "auto", but this was not started by an agent that AgentMesh knows. Set it to a name of your choice');
     return name;
   } finally { db.close(); }
@@ -158,7 +220,7 @@ async function ownName() {
 function connect(args) {
   const { values, positionals: [agent] } = parseArgs({ args, allowPositionals: true, options: { write: { type: 'boolean' } } });
   assertAgent(agent);
-  if (/[\\/]_npx[\\/]/.test(self)) throw new Error(`npx keeps AgentMesh in a temporary folder, so an agent would lose its connection when npm cleans up. Install it first, then run this again:\n  ${INSTALL}`);
+  if (isTemporary(self)) throw new Error(`npx keeps AgentMesh in a temporary folder, so an agent would lose its connection when npm cleans up. Install it first, then run this again:\n  ${INSTALL}`);
   const db = openDb();
   let found;
   try { register(db, agent); found = db.prepare('SELECT harness, label FROM discovered WHERE name = ?').get(agent); } finally { db.close(); }
@@ -342,8 +404,9 @@ const commands = {
   init() {
     prepare();
     withDb(db => applyConfig(db, loadConfig(home)));
-    print(`Ready in ${home}\nNext: agentmesh start, then agentmesh discover`);
+    print(`Ready in ${home}\nNext: agentmesh up`);
   },
+  up,
   start,
   discover,
   worker,

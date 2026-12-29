@@ -1,8 +1,9 @@
 // The single source of truth: one SQLite file in WAL mode, shared by every process on this machine.
-import { DatabaseSync } from 'node:sqlite';
 import { closeSync, existsSync, mkdirSync, openSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { DatabaseSync } from './sqlite.mjs';
+
 
 export const meshHome = () => process.env.AGENTMESH_HOME || join(homedir(), '.agentmesh');
 

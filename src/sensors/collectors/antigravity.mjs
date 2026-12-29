@@ -3,9 +3,9 @@ import { existsSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import { MINUTE, ONE_DEFAULT, isTemporary, oneDefault, parseJson, path, projectName, readPart, reportSessions, repositoryOf, samePath, sessionOptions, stepOf } from './shared.mjs';
+import { DatabaseSync } from '../../core/sqlite.mjs';
 
 const BUSY = ['RUNNING', 'BUSY', 'CANCELING'].map(state => `CASCADE_RUN_STATUS_${state}`);
 export const antigravitySchema = z.strictObject({ type: z.literal('antigravity'), home: path.optional(), ...sessionOptions }).refine(oneDefault, ONE_DEFAULT);

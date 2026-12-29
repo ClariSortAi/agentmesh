@@ -3,9 +3,9 @@ import { existsSync } from 'node:fs';
 import { readFile, readdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import { ago, digest, duration, hoursSince, iso, path, patterns, plural, readPart, redactor } from './shared.mjs';
+import { DatabaseSync } from '../../core/sqlite.mjs';
 
 const ANSWER = '\n## Response\n', MAX_OUTPUT = 1024 * 1024;
 const GATEWAY_FINE = ['running', 'starting', 'draining'], RUN_FAILED = ['failed', 'missed', 'unknown'];

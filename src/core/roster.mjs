@@ -58,7 +58,7 @@ export function syncRoster(db, found, { now = Date.now(), host = null, joinAfter
     const read = db.prepare('SELECT * FROM discovered WHERE id = ?'), away = db.prepare('SELECT 1 FROM retired WHERE agent = ?');
     for (const [agent, before] of [...rowOf].sort(([a], [b]) => Boolean(a.silent) - Boolean(b.silent) || a.started - b.started)) { // A session somebody works in has the first claim to the name of its project.
       save.run({ id: before.id, label: agent.label, place: agent.place ?? null, hidden: agent.hidden ? 1 : 0, session: agent.session ?? null, pid: agent.pid, started: agent.started, state: agent.state, at: agent.at, sure: agent.sure ? 1 : 0, now });
-      const wasHere = Boolean(before.name) && !away.get(before.name), due = agent.sure && (all || auto && now - agent.started >= joinAfter);
+      const wasHere = Boolean(before.name) && !away.get(before.name), due = agent.sure && !agent.early && (all || auto && now - agent.started >= joinAfter);
       if (before.ignored && agent.pid !== only) continue;
       if (!wasHere && !due && agent.pid !== only) { result.waiting++; continue; }
       const name = wasHere ? before.name : join(db, before.id, agent, reserved).name;

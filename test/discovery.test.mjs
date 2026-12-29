@@ -3,7 +3,7 @@ import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,6 +20,7 @@ import { OWNER, defineCommunity, grantTier } from '../src/core/scopes.mjs';
 import { listSessions, saveSessions } from '../src/core/sessions.mjs';
 import { connectText } from '../src/core/setup.mjs';
 import { claim, delegate, finish } from '../src/core/tasks.mjs';
+import { installedPrograms, isTemporary } from '../src/discovery/connect.mjs';
 import { findAgents, lineOf } from '../src/discovery/harnesses.mjs';
 import { discovery } from '../src/discovery/index.mjs';
 import { scan } from '../src/discovery/scan.mjs';
@@ -309,6 +310,27 @@ test('connect gives a program its own steps, and never the commands of another o
   for (const text of [claude, found]) assert.match(text, /claude mcp add --scope user agentmesh -e AGENTMESH_AGENT=auto /);
   assert.ok(cursor.indexOf('"mcpServers"') > 0 && !/--scope user/.test(cursor));
   assert.match(connectText('opencode', '/x/agentmesh.mjs', { harness: 'opencode', label: 'OpenCode' }), /Add this MCP server to OpenCode:/);
+});
+
+test('a session that has only just begun waits for its real name', async t => {
+  const { db } = mesh(t), list = async () => [proc(1, '/usr/local/bin/claude', { started: Date.now() - 1000 })], look = () => scan({ list, claudeHomes: [join(tmpdir(), 'no-such-home')] });
+  const finder = discovery(db, { config: config(), look });
+  assert.deepEqual([(await finder.look({ all: true })).joined, await finder.nameOf(1)], [[], null]);
+  assert.equal(await finder.nameOf(1, { now: true }), 'claude', 'a version that never says where it works still gets one');
+});
+
+test('installed programs are connected with their own command, and only when they are not yet', async t => {
+  const { home } = mesh(t), bin = join(home, 'bin'), log = join(home, 'calls.jsonl');
+  mkdirSync(bin);
+  for (const name of ['claude', 'codex']) {
+    const script = `const { appendFileSync } = require('node:fs'), args = process.argv.slice(2);\nif (args[1] === 'add') appendFileSync(${JSON.stringify(log)}, JSON.stringify(['${name}', ...args]) + '\\n'); else if ('${name}' === 'codex') console.log('agentmesh'); else process.exit(1);\n`;
+    if (process.platform === 'win32') { writeFileSync(join(bin, `${name}.js`), script); writeFileSync(join(bin, `${name}.cmd`), `@"%dp0%\\${name}.js" %*\r\n`); } else writeFileSync(join(bin, name), `#!${process.execPath}\n${script}`, { mode: 0o755 });
+  }
+  const found = await installedPrograms('/x/agentmesh.mjs', { path: bin, meshHome: '', cwd: home });
+  assert.deepEqual(found.map(p => [p.agent, p.connected]), [['claude-code', false], ['codex', true]], 'what is not installed is left out');
+  await found[0].connect();
+  assert.deepEqual(JSON.parse(readFileSync(log, 'utf8')), ['claude', 'mcp', 'add', '--scope', 'user', 'agentmesh', '-e', 'AGENTMESH_AGENT=auto', '--', 'node', '/x/agentmesh.mjs', 'mcp']);
+  assert.deepEqual(['/home/me/.npm/_npx/ab12/node_modules/agentmesh/bin/agentmesh.mjs', 'C:\\npm-cache\\_npx\\ab12\\bin\\agentmesh.mjs', '/usr/lib/node_modules/agentmesh/bin/agentmesh.mjs'].map(isTemporary), [true, true, false]);
 });
 
 test('the command line looks at the real computer, and says which version it is', async t => {

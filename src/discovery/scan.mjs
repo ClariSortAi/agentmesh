@@ -89,9 +89,9 @@ const slug = text => text.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g,
 const STATE = { busy: 'working', waiting: 'waiting' };
 
 /**
- * Everything that runs here now: { agents, processes }. An agent: { pid, started, harness, label, sure, silent, spot, place, hidden, session, state, at, wanted, base }.
+ * Everything that runs here now: { agents, processes }. An agent: { pid, started, harness, label, sure, silent, early, spot, place, hidden, session, state, at, wanted, base }.
  * spot is a code for the program and its folder, so the next session there can have the same name. The folder itself does not leave this function.
- * silent means that it was started without a window. wanted lists names somebody chose for it, base is the start of a made-up one.
+ * silent means that it was started without a window, early that too little is known about it yet to give it a name. wanted lists names somebody chose for it, base is the start of a made-up one.
  */
 export async function scan({ list = listProcesses, claudeHomes, codexHome = process.env.CODEX_HOME ?? join(homedir(), '.codex'), sensors = [], isOpen = () => true, names = [], harnesses = [], ignore = [] } = {}) {
   const processes = await list(), homes = claudeHomes ?? [...new Set([process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude'), ...sensors.map(s => s.check.type === 'claude_sessions' && s.check.home).filter(Boolean)])];
@@ -103,7 +103,8 @@ export async function scan({ list = listProcesses, claudeHomes, codexHome = proc
     const project = home && projectName(home), place = { 'home folder': 'home', 'chat without a project': 'chat' }[project] ?? project, silent = headless || /^sdk/.test(record?.entrypoint ?? '');
     const hidden = Boolean(home) && isHidden(agent.harness, { folders: [folder, repository?.folder].filter(Boolean), project, branch: repository?.branch, title: record?.name });
     const own = folder && (chosen.find(c => same(c.path, folder)) ?? chosen.find(c => same(c.path, home)))?.name, given = own ?? (folder && [folder, home].map(declaredName).find(Boolean));
-    return { ...agent, silent, spot: digest([hostname(), agent.harness, one || !home ? '' : ANY_CASE ? home.toLowerCase() : home, silent ? 'run' : ''].join('\n')), place, hidden,
+    const early = agent.harness === 'claude-code' && !record && Date.now() - agent.started < 60_000; // It has not written down yet where it works, so it would get the wrong name.
+    return { ...agent, silent, early, spot: digest([hostname(), agent.harness, one || !home ? '' : ANY_CASE ? home.toLowerCase() : home, silent ? 'run' : ''].join('\n')), place, hidden,
       session: record || started.get(agent.pid)?.id ? digest(record?.sessionId ?? started.get(agent.pid).id).slice(0, 12) : null, // The same code as in the list of sessions.
       state: record ? STATE[record.status] ?? 'running' : 'running', at: record?.statusUpdatedAt ?? record?.updatedAt ?? agent.started,
       wanted: [given && { name: given, given: true }, one && { name: one }, !one && !home && !silent && { name: prefix }].filter(Boolean), base: [prefix, home && (hidden ? 'private' : slug(place)), silent && 'run'].filter(Boolean) };
