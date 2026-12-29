@@ -224,6 +224,37 @@ test('the timeline shows who did what and when, and only what the reader may see
   assert.ok(listThreads(db, 'gamma').every(x => x.community !== 'work-private') && listThreads(db, 'gamma').length > 0);
 });
 
+test('live traffic follows each message, including a reply and a handoff in the same poll', async t => {
+  const { db, get } = await board(t);
+  const root = post(db, 'alpha', { to: 'beta', title: 'Plan', body: 'Review?' });
+  const back = post(db, 'beta', { re: root.id, body: 'Reviewed.' });
+  const onward = post(db, 'beta', { re: root.id, to: 'gamma', body: 'Can you check too?' });
+  const direct = post(db, 'gamma', { re: onward.id, to: 'beta', body: 'Checked.' });
+  post(db, 'gamma', { title: 'Notes', body: 'For everyone' });
+  defineCommunity(db, { name: 'restricted', restricted: true, members: ['alpha', 'beta'] });
+  const secret = post(db, 'alpha', { to: 'beta', title: 'Secret', body: 'Review?', community: 'restricted' });
+  const hidden = post(db, 'beta', { re: secret.id, body: 'Reviewed.' });
+  assert.ok(!timeline(db, 'gamma').posts.some(p => [secret.id, hidden.id].includes(p.id)));
+  assert.equal(timeline(db, 'alpha', { limit: 1 }).posts[0].replyTo, 'alpha', 'the parent can predate the window');
+
+  const data = await get('/api/timeline');
+  data.posts = data.posts.filter(p => p.community === 'general');
+  assert.deepEqual(data.posts.map(p => [p.to, p.replyTo]), [['beta', null], [null, 'alpha'], ['gamma', null], ['beta', 'beta'], [null, null]]);
+  const html = readFileSync(new URL('../src/ui/board.html', import.meta.url), 'utf8');
+  const part = (start, end) => html.slice(html.indexOf(start), html.indexOf(end, html.indexOf(start)));
+  const { momentsOf, arrivals } = runInNewContext(`${part('function momentsOf(', 'const momentAt')}${part('function arrivals(', 'function applyAgents(')};({ momentsOf, arrivals })`,
+    { POLL: 5000, LEAD: /^$/, plain: s => s, nameOf: s => s, toName: s => s });
+  const now = Date.parse(data.to), events = momentsOf({ ...data, from: Date.parse(data.from) });
+  assert.equal(arrivals([], events, null, now).length, 0, 'opening the board is not live traffic');
+  assert.equal(arrivals([], events, now - 60000, now).length, 0, 'no burst of old traffic on reconnect');
+  const fresh = arrivals(events.slice(0, 1), events, events[0].t, now);
+  assert.deepEqual(Array.from(fresh, m => [m.key, m.from, m.to, m.reply]), [
+    ['post:' + back.id, 'beta', 'alpha', true], ['post:' + onward.id, 'beta', 'gamma', false], ['post:' + direct.id, 'gamma', 'beta', true],
+  ]);
+  assert.equal(fresh[0].line, 'beta replied to alpha');
+  assert.equal(arrivals(events, events, events[0].t, now).length, 0, 'unchanged refresh');
+});
+
 test('a kickoff reaches every chosen agent once, or nobody', async t => {
   const { db, send } = await board(t);
   inbox(db, 'alpha');
