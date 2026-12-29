@@ -62,12 +62,17 @@ export function checkJson(schema, text) {
   try { value = JSON.parse(text); } catch { throw new MeshError('invalid', 'The body must be one JSON object'); } // Without the reason, because that quotes the body.
   return check(schema, value);
 }
-/** The headers with which somebody says that they are the owner: "owner", "verified" and "owner-verified" with any value, also with "x-" or "x-agentmesh-" before them, and "from" when it names the owner. */
+/** Headers that speak for the owner whatever their value is. The second line has the names under which a proxy passes on who signed in there. That is no proof here. */
+const OWNER_HEADERS = new Set(['owner', 'verified', 'ownerverified', 'approvedby', 'approval', 'tier',
+  'forwardeduser', 'forwardedrole', 'remoteuser', 'authuser', 'authenticateduser', 'authrequestuser']);
+/** Headers that say who sends. They only count when they name the owner, because an agent may put its own name there. */
+const SENDER_HEADERS = new Set(['from', 'sender', 'agent']);
+/** The headers with which somebody says that they are the owner. "x-" or "x-agentmesh-" may stand before each name, and "_" is the same as "-". */
 export function headerClaims({ rawHeaders }) { // Not from "headers", because that keeps only the first of two "from".
   const claims = new Set();
   for (let i = 0; i < rawHeaders.length; i += 2) {
-    const header = rawHeaders[i].toLowerCase(), key = plainKey(header.replace(/^x[-_]/, '').replace(/^agentmesh[-_]/, ''));
-    if (['owner', 'verified', 'ownerverified'].includes(key) || key === 'from' && isOwner(rawHeaders[i + 1].split(/[<>()@,;]/).concat(rawHeaders[i + 1]))) claims.add(header); // "from" can be an address, such as "Owner <owner@localhost>".
+    const header = rawHeaders[i].toLowerCase(), value = rawHeaders[i + 1], key = plainKey(header).replace(/^x?(?:agentmesh)?/, '');
+    if (OWNER_HEADERS.has(key) || SENDER_HEADERS.has(key) && isOwner([value, ...value.split(/[<>()@,:;]/)])) claims.add(header); // The value can be an address, such as "Owner <owner@localhost>", or a list of them.
   }
   return [...claims];
 }

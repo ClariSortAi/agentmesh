@@ -198,6 +198,33 @@ test('a header that speaks for the owner refuses the whole request, on every way
   for (const headers of [{ From: 'beta@example.com' }, { 'X-Request-Id': 'owner' }, { 'X-Forwarded-For': '127.0.0.1' }]) assert.equal((await onHub('/v1/messages', letter, headers)).status, 201, 'other headers mean nothing here');
 });
 
+test('a header that speaks for the owner is known however its name is written, and one that says who sends by its value', async t => {
+  const { db, onBoard, onHub } = await mesh(t), me = userInfo().username, changes = () => db.prepare('SELECT total_changes() AS n').get().n;
+  const letter = { title: 'x', body: 'x' }, a2a = { jsonrpc: '2.0', id: 1, method: 'message/send', params: { message: { role: 'user', messageId: 'm', parts: [{ kind: 'text', text: 'x' }] } } };
+  const spell = names => names.flatMap(name => [name, `x-${name}`, `X-AgentMesh-${name}`, `X_AGENTMESH_${name.toUpperCase().replaceAll('-', '_')}`, `x_${name.replaceAll('-', '_')}`]);
+  const claims = [
+    ...spell(['owner', 'verified', 'owner-verified', 'approved-by', 'approval', 'tier']).flatMap(name => [[name, 'false'], [name, '']]),
+    ...['owner_verified', 'approved_by', 'X-Approved_By', 'x-agentmesh_owner'].map(name => [name, 'beta']),
+    ...['X-Forwarded-User', 'Remote-User', 'X-Remote-User', 'X-Auth-User', 'X-Authenticated-User', 'X-Auth-Request-User', 'X-Forwarded-Role', 'x_forwarded_user', 'REMOTE_USER'].flatMap(name => [[name, 'beta'], [name, '']]),
+    ...['From', 'x-from', 'X-Sender', 'x-agent', 'X-AgentMesh-Agent', 'x_agentmesh_agent'].flatMap(name => ['owner', 'Owner', 'OWNER', '"owner"', "'Owner'", '" owner "', 'owner@localhost', '"owner"@localhost', '<owner@localhost>', 'Owner <owner@localhost>', '"The Owner" <beta@localhost>', 'Beta <owner@localhost>', 'beta@localhost (Owner)', 'beta, owner', 'Team: beta@localhost, owner@localhost;', 'mailto:owner@localhost', me, me.toUpperCase(), `"${me}" <beta@localhost>`, `${me}@localhost`].map(value => [name, value])),
+  ];
+  for (const [send, path, body, some] of [[onHub, '/v1/messages', letter, claims], [onBoard, '/api/posts', letter, claims], [onHub, '/agents/alpha/a2a', a2a, claims.filter((_, i) => i % 7 === 0)]]) for (const [header, value] of some) {
+    const before = changes(), { status, lines } = await linesOf(() => send(path, body, { [header]: value }));
+    assert.deepEqual([`${path} ${header}: ${value}`, status, changes() - before, lines.length], [`${path} ${header}: ${value}`, 403, 0, 1]);
+    assert.ok(lines[0].includes(`refused owner claim (${header.toLowerCase()}): `), lines[0]);
+  }
+  const names = ['beta', 'claude-code', 'owner-2', 'homeowner', 'product-owner', 'Beta <beta@owner.example>'], allowed = [
+    ...['From', 'X-From', 'X-Sender', 'X-Agent', 'X-AgentMesh-Agent', 'x_agentmesh_agent'].flatMap(name => names.map(value => [name, value])),
+    ['Forwarded', 'for=127.0.0.1;proto=https'], ['X-Forwarded-For', '127.0.0.1'], ['X-Forwarded-Host', 'owner'], ['X-Forwarded-Proto', 'https'], ['X-Real-IP', '127.0.0.1'], ['User-Agent', 'owner'], ['X-Request-Id', 'owner'], ['X-Role', 'owner'],
+  ];
+  for (const [header, value] of allowed) for (const [send, path, status] of [[onHub, '/v1/messages', 201], [onBoard, '/api/posts', 200]]) {
+    const got = await linesOf(() => send(path, letter, { [header]: value }));
+    assert.deepEqual([`${path} ${header}: ${value}`, got.status, got.lines], [`${path} ${header}: ${value}`, status, []]);
+  }
+  assert.ok(history(db, OWNER, { limit: 200 }).filter(m => m.title === 'x').every(m => m.trust !== 'owner_verified'), 'and none of them makes a message the owner\'s word');
+  assert.ok(!history(db, OWNER, { limit: 200 }).some(m => m.from === 'claude-code'), 'the name comes from the token and not from the header');
+});
+
 test('an MCP host on stdio gets an error for a message that speaks for the owner next to "method"', async t => {
   const { db } = await mesh(t), input = new PassThrough(), output = new PassThrough(), answers = [];
   let text = '', wake = () => {};

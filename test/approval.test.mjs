@@ -44,7 +44,7 @@ test('a plain script cannot approve a tier 2 task, whatever headers it sends', a
   const forged = await fetch(`${base}/api/tasks/respond`, { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify(answer) });
   assert.deepEqual([forged.status, waits(task)], [403, true], 'a forged Origin header is no proof');
   for (const extra of [{ proven: true }, { owner_verified: true }, { surface: 'board' }]) assert.equal((await send('/api/tasks/respond', { ...answer, ...extra })).status, 400, 'a field that claims it is refused');
-  assert.equal((await send('/api/tasks/respond', answer, { 'x-agentmesh-session': 'owner', 'x-agentmesh-agent': 'owner' })).status, 403);
+  for (const name of ['owner', 'beta']) assert.equal((await send('/api/tasks/respond', answer, { 'x-agentmesh-session': 'owner', 'x-agentmesh-agent': name })).status, 403);
   assert.equal(claim(db, 'beta', { host: 'test-host' }), null, 'so the work never starts');
   assert.ok(!history(db, OWNER).some(m => m.trust === 'owner_verified'), 'and nothing is recorded as the owner\'s word');
   assert.ok(LOG.some(line => /refused POST \/api\/tasks\/respond/.test(line)), 'the attempt is in the log');
@@ -248,7 +248,7 @@ test('no other way into the mesh approves a task or speaks for the owner', async
   await listening(hub);
   const drop = startFolderDrop(db, { path: join(dir, 'drop'), agent: 'gamma' }, { pollMs: 20 });
   t.after(async () => { await drop(); hub.closeAllConnections(); hub.close(); });
-  const call = (path, body, bearer = token) => fetch(`http://127.0.0.1:${hub.address().port}${path}`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${bearer}`, 'x-agentmesh-agent': OWNER, 'x-agentmesh-session': 'owner', origin: 'http://localhost:8787' }, body: JSON.stringify(body) }).then(async r => ({ status: r.status, text: await r.text() }));
+  const call = (path, body, bearer = token) => fetch(`http://127.0.0.1:${hub.address().port}${path}`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${bearer}`, 'x-agentmesh-agent': 'beta', 'x-agentmesh-session': 'owner', origin: 'http://localhost:8787' }, body: JSON.stringify(body) }).then(async r => ({ status: r.status, text: await r.text() })); // With its own name in the header, because one that names the owner is refused before any of the checks here.
   const tool = (name, args) => call('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }), yes = { task_id: task.task_id, expected_revision: task.revision, reply: 'Approved', decision: 'approve', proven: true, surface: 'board' };
   assert.throws(() => serveHub({ db, repos: [] }, { tokens: { [OWNER]: token }, port: 0 }), 'nobody can have a token for the name of the owner');
   assert.equal((await call('/v1/messages', { title: 'x', body: 'x' }, 'c'.repeat(40))).status, 401);
