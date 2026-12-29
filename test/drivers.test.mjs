@@ -262,7 +262,9 @@ test('npm commands on Windows start without a shell', { skip: process.platform !
   const dir = mkdtempSync(join(tmpdir(), 'mesh-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
   writeFileSync(join(dir, 'tool.cmd'), '@ECHO off\r\n"%_prog%"  "%dp0%\\node_modules\\tool\\cli.js" %*\r\n'); writeFileSync(join(dir, 'odd.cmd'), 'echo %*');
   assert.deepEqual(findCommand('tool', { path: dir }), [process.execPath, join(dir, 'node_modules\\tool\\cli.js')]);
+  writeFileSync(join(dir, 'native.cmd'), '@ECHO off\r\nGOTO start\r\n:start\r\n"%dp0%\\node_modules\\native\\bin\\native.exe"   %*\r\n');
+  assert.deepEqual(findCommand('native', { path: dir }), [join(dir, 'node_modules\\native\\bin\\native.exe')], 'a package that brings its own program');
   assert.throws(() => findCommand('odd', { path: dir }), /batch file/); assert.throws(() => findCommand('missing', { path: dir }), /Cannot find/);
-  assert.equal(readdirSync(dir).length, 2);
+  assert.equal(readdirSync(dir).length, 3);
 });
 });

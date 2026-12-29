@@ -17,9 +17,12 @@
 #   port      the port it usually listens on, to find it in a container, in WSL or behind a tunnel
 #   files     folders that change while it works, for an agent inside an editor. {config} is the settings folder of the system
 #   host      the programs that such an agent runs in
-#   connect   how to give it the AgentMesh tools: command, check and add for a program that can do it itself, or file for JSON settings with
-#             "mcpServers", and extra for more fields in the entry. {server} becomes the command that starts the server. {env} becomes
-#             one NAME=value, together with the word before it as often as needed
+#   connect   how to give it the AgentMesh tools, in one of two ways:
+#             command, check and add, for a program with a command for it. It is connected when "agentmesh" is in what check prints, or
+#             in one of the files under settings, for a program whose own list would start every server
+#             file, for a program with JSON settings that have "mcpServers", and extra for more fields in the entry
+#             {server} becomes the command that starts the server. {env} becomes one NAME=value, together with the word before it as
+#             often as needed
 harnesses:
   - { id: claude-desktop, label: Claude Desktop, single: claude-desktop, mac: Claude, path: '[\\/]WindowsApps[\\/]Claude_[^\\/]*[\\/]|[\\/]AnthropicClaude[\\/]' }
   - id: claude-code
@@ -56,7 +59,7 @@ harnesses:
     program: gemini
     package: "@google/gemini-cli"
     not: [mcp, extensions, update]
-    connect: { command: gemini, check: [mcp, list], add: [mcp, add, -e, "{env}", --scope, user, agentmesh, "{server}"] }
+    connect: { command: gemini, check: [--version], settings: ~/.gemini/settings.json, add: [mcp, add, -e, "{env}", --scope, user, agentmesh, "{server}"] }
   - id: opencode
     label: OpenCode
     program: opencode
@@ -64,7 +67,7 @@ harnesses:
     not: [mcp, auth, login, logout, upgrade, uninstall, models, stats, export, import, github, pr, debug, completion]
     run: [run]
     port: 4096
-    connect: { command: opencode, check: [mcp, list], add: [mcp, add, --global, --env, "{env}", agentmesh, --, "{server}"] }
+    connect: { command: opencode, check: [--version], settings: [~/.config/opencode/opencode.json, ~/.config/opencode/opencode.jsonc], add: [mcp, add, --global, --env, "{env}", agentmesh, --, "{server}"] }
   - { id: pi, label: Pi, program: pi, package: ["@earendil-works/pi-coding-agent", "@mariozechner/pi-coding-agent"], not: [install, remove, uninstall, update, list, config] }
   - { id: aider, label: Aider, program: aider, package: aider, module: aider }
   - { id: goose, label: Goose, program: goose, not: [configure, info, update, completion, up, up-by-one, up-to, down, down-to, redo, reset, status, version, create, fix, validate] } # The later ones are commands of a database tool with the same name.

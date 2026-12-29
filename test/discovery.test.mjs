@@ -404,12 +404,14 @@ test('a session that has only just begun waits for its real name', async t => {
 test('installed programs are connected with their own command, and only when they are not yet', async t => {
   const { home } = mesh(t), bin = join(home, 'bin'), log = join(home, 'calls.jsonl');
   mkdirSync(bin);
-  for (const name of ['claude', 'codex']) {
+  for (const name of ['claude', 'codex', 'opencode']) {
     const script = `const { appendFileSync } = require('node:fs'), args = process.argv.slice(2);\nif (args[1] === 'add') appendFileSync(${JSON.stringify(log)}, JSON.stringify(['${name}', ...args]) + '\\n'); else if ('${name}' === 'codex') console.log('agentmesh'); else process.exit(1);\n`;
     if (process.platform === 'win32') { writeFileSync(join(bin, `${name}.js`), script); writeFileSync(join(bin, `${name}.cmd`), `@"%dp0%\\${name}.js" %*\r\n`); } else writeFileSync(join(bin, name), `#!${process.execPath}\n${script}`, { mode: 0o755 });
   }
   const found = await installedPrograms('/x/agentmesh.mjs', { path: bin, meshHome: '', cwd: home, home });
-  assert.deepEqual(found.map(p => [p.harness, p.agent, p.connected]), [['claude-code', 'claude-code', false], ['codex-cli', 'codex', true]], 'what is not installed is left out');
+  assert.deepEqual(found.map(p => [p.harness, p.agent, p.connected]), [['claude-code', 'claude-code', false], ['codex-cli', 'codex', true], ['opencode', 'opencode', false]], 'what is not installed is left out');
+  mkdirSync(join(home, '.config', 'opencode'), { recursive: true }); writeFileSync(join(home, '.config', 'opencode', 'opencode.jsonc'), '{ // mine\n "mcp": { "servers": { "agentmesh": {} } } }');
+  assert.equal((await installedPrograms('/x/agentmesh.mjs', { path: bin, meshHome: '', cwd: home, home, only: 'opencode' }))[0].connected, true, 'its settings say so');
   await found[0].connect();
   assert.deepEqual(JSON.parse(readFileSync(log, 'utf8')), ['claude', 'mcp', 'add', '--scope', 'user', 'agentmesh', '-e', 'AGENTMESH_AGENT=auto', '--', 'node', '/x/agentmesh.mjs', 'mcp']);
   assert.deepEqual(['/home/me/.npm/_npx/ab12/node_modules/agentmesh/bin/agentmesh.mjs', 'C:\\npm-cache\\_npx\\ab12\\bin\\agentmesh.mjs', '/usr/lib/node_modules/agentmesh/bin/agentmesh.mjs'].map(isTemporary), [true, true, false]);

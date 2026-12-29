@@ -42,8 +42,9 @@ export function findCommand(name, { path = process.env.PATH ?? '' } = {}) {
     if (existsSync(`${place}.exe`)) return [`${place}.exe`];
     const shim = /\.cmd$/i.test(place) ? place : `${place}.cmd`;
     if (!existsSync(shim)) continue;
-    const script = /"%~?dp0%?\\([^"%]+\.[cm]?js)"/i.exec(readFileSync(shim, 'utf8'))?.[1];
+    const text = readFileSync(shim, 'utf8'), script = /"%~?dp0%?\\([^"%]+\.[cm]?js)"/i.exec(text)?.[1], program = /^"%~?dp0%?\\([^"%]+\.exe)"\s+%\*/im.exec(text)?.[1]; // A package can also bring a program that needs no Node.
     if (script) return [process.execPath, join(dirname(shim), script)];
+    if (program) return [join(dirname(shim), program)];
     throw new Error(`"${name}" is a batch file that AgentMesh cannot start safely. Set "command" to the program it runs.`);
   }
   throw new Error(`Cannot find "${name}" on the PATH`);

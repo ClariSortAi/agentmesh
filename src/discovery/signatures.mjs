@@ -8,7 +8,7 @@ import { z } from 'zod';
 const word = z.string().min(1).max(200), words = z.union([word, z.array(word).max(40)]).transform(value => [value].flat()).optional();
 const pattern = word.transform((source, ctx) => { try { return new RegExp(source, 'i'); } catch (error) { ctx.addIssue({ code: 'custom', message: `is not a regular expression (${error.message})` }); return z.NEVER; } }).optional();
 const name = z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/, 'use 1-32 lowercase letters, digits or hyphens');
-const connect = z.union([z.strictObject({ command: word, check: z.array(word).min(1), add: z.array(word).min(1), label: word.optional() }), z.strictObject({ file: word, extra: z.record(z.string(), z.any()).default({}), label: word.optional() })]);
+const connect = z.union([z.strictObject({ command: word, check: z.array(word).min(1), settings: words, add: z.array(word).min(1), label: word.optional() }), z.strictObject({ file: word, extra: z.record(z.string(), z.any()).default({}), label: word.optional() })]);
 const signature = z.strictObject({ id: name, label: z.string().min(1).max(40), prefix: name.optional(), group: name.optional(), single: name.optional(), program: words, package: words, module: words, path: pattern, mac: word.optional(), args: pattern,
   not: words, run: words, possible: z.string().max(100).optional(), port: z.number().int().min(1).max(65535).optional(), files: words, host: words, connect: connect.optional() })
   .refine(h => h.program || h.package || h.module || h.path || h.mac || h.port || h.files, 'needs at least one of program, package, module, path, mac, port or files');

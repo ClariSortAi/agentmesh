@@ -15,7 +15,7 @@ const envOf = meshHome => ({ AGENTMESH_AGENT: 'auto', ...(meshHome && { AGENTMES
 const fill = (words, env, server) => words.flatMap((word, i) => word === '{env}' ? [] : word === '{server}' ? server : words[i + 1] === '{env}' ? Object.entries(env).flatMap(([key, value]) => [word, `${key}=${value}`]) : [word]);
 
 /** A program with a command for its own MCP servers. Null when it is not installed or does not answer, because then nothing can be added to it. */
-async function byCommand({ command, check, add }, { label, path, cwd, env, server }) {
+async function byCommand({ command, check, settings = [], add }, { label, path, cwd, env, server, home }) {
   let file, first, connected;
   try { [file, ...first] = findCommand(command, { path }); } catch (error) { if (!/^Cannot find/.test(error.message)) console.error(`agentmesh: ${label}: ${error.message}`); return null; }
   const call = args => run(file, [...first, ...args], { ...OPTIONS, cwd, env: { ...process.env, PATH: path } });
@@ -24,6 +24,7 @@ async function byCommand({ command, check, add }, { label, path, cwd, env, serve
     if (typeof error.code !== 'number') { console.error(`agentmesh: ${label} did not answer: ${error.message.split('\n', 1)[0]}`); return null; }
     connected = false; // It says so with an exit code when there is no such server.
   }
+  connected ||= settings.map(file => file.replace(/^~/, () => home)).some(file => existsSync(file) && /"agentmesh"\s*:/.test(readFileSync(file, 'utf8')));
   return { connected, connect: async () => { await call(fill(add, env, server)); } };
 }
 
