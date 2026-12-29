@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer, request } from 'node:http';
-import { createServer as createSocketServer } from 'node:net';
+import { Server as SocketServer, createServer as createSocketServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -214,6 +214,22 @@ test('a server does not stay on a port that no browser opens, unless the setting
     assert.equal(server.address().address, '127.0.0.1');
     if (asked) assert.equal(server.address().port, port); else assert.equal(await open(), 'ok');
     server.closeAllConnections(); await new Promise(done => server.close(done));
+  }
+});
+
+test('a computer without ::1 gets a warning, and everything works at 127.0.0.1', async t => {
+  const { listen } = SocketServer.prototype;
+  for (const code of ['EADDRNOTAVAIL', 'EAFNOSUPPORT']) {
+    const without = t.mock.method(SocketServer.prototype, 'listen', function (...args) {
+      if (args[0]?.host !== '::1') return listen.apply(this, args);
+      process.nextTick(() => this.emit('error', Object.assign(new Error(`listen ${code} ::1`), { code })));
+      return this;
+    }), seen = LOG.length, server = listenHere(createServer((req, res) => res.end('ok')), 0);
+    await listening(server);
+    const { address, port } = server.address();
+    assert.deepEqual([address, await (await fetch(`http://127.0.0.1:${port}/`)).text()], ['127.0.0.1', 'ok']);
+    assert.deepEqual(LOG.slice(seen), [`agentmesh: this computer has no ::1 (${code}), so port ${port} is open at 127.0.0.1 only`]);
+    server.closeAllConnections(); await new Promise(done => server.close(done)); without.mock.restore();
   }
 });
 
