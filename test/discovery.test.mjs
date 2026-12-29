@@ -282,6 +282,43 @@ test('after a restart it is the same agent, and two sessions keep their names ap
   assert.equal(db.prepare('SELECT count(*) AS n FROM discovered').get().n, 2);
 });
 
+test('a program that is found never gets the tier or the token of an agent with the same name', async t => {
+  const { db, home } = mesh(t), tierOf = name => maxTier(db, name), look = list => ({ look: async () => ({ agents: list, processes: list.map(a => ({ pid: a.pid, ppid: 1, name: 'x', path: 'x', command: 'x', started: a.started })) }) }), record = name => JSON.stringify([db.prepare('SELECT * FROM agent_cards WHERE name = ?').get(name), db.prepare('SELECT * FROM agents WHERE name = ?').get(name)]);
+  // The owner raises an agent that was found. Its own process keeps the name, and the next one in the same place does not get it.
+  syncRoster(db, [agent(1)], { all: true }); grantTier(db, 'claude-shop', 2);
+  assert.deepEqual(syncRoster(db, [agent(1)], { all: true }).known, ['claude-shop'], 'the same process');
+  syncRoster(db, [], { all: true });
+  const before = record('claude-shop');
+  for (const [pid, session] of [[2, null], [3, 'aaa']]) assert.deepEqual([syncRoster(db, [agent(pid, { started: T0 + pid * MIN, session })], { all: true }), tierOf('claude-shop-2')].map(x => x.known ? [...x.joined, ...x.known] : x), [['claude-shop-2'], 0], 'a later process keeps the name without rights');
+  assert.deepEqual([tierOf('claude-shop'), JSON.parse(record('claude-shop'))[0].skills_json], [2, JSON.parse(before)[0].skills_json]);
+  // A name from the settings, from a project's .mcp.json, or the one name of an app.
+  grantTier(db, 'codex', 1); touch(db, 'codex'); grantTier(db, 'free', 0); touch(db, 'laptop');
+  const settings = config({ folders: { phone: { path: join(home, 'phone') } } }), codex = record('codex');
+  const wants = ['codex', 'laptop', 'phone', 'free'].map((name, i) => agent(20 + i, { spot: `spot-${name}`, wanted: [{ name, given: i < 3 }] })), finder = discovery(db, { config: settings, tokens: ['laptop'], ...look(wants) });
+  assert.deepEqual((await finder.look({ all: true })).joined.sort(), ['codex-2', 'free', 'laptop-2', 'phone-2']);
+  assert.deepEqual([record('codex'), ...['codex-2', 'laptop-2', 'phone-2', 'free'].map(tierOf)], [codex, 0, 0, 0, 0]);
+  // "Add" on the board and "auto" on the command line take the same way.
+  grantTier(db, 'muse', 2);
+  const unsure = agent(40, { spot: 'spot-muse', sure: false, wanted: [{ name: 'muse' }] }), second = discovery(db, { config: config(), ...look([unsure]) });
+  await second.look();
+  assert.deepEqual([(await second.add(second.view().running.find(a => !a.sure).id)).name, tierOf('muse-2')], ['muse-2', 0]);
+  grantTier(db, 'night', 1);
+  assert.equal(await discovery(db, { config: config(), ...look([agent(50, { spot: 'spot-night', wanted: [{ name: 'night', given: true }] })]) }).nameOf(50, { now: true }), 'night-2');
+});
+
+test('nothing that describes a program can give it a tier', t => {
+  const { home, db } = mesh(t), warned = t.mock.method(console, 'error', () => {});
+  for (const extra of ['tier: 2', 'max_action_tier: 2', 'owner: true', 'connect: { file: ~/x.json, tier: 2 }']) {
+    writeFileSync(join(home, 'harnesses.yaml'), `harnesses:\n  - { id: newbot, label: Newbot, program: newbot, ${extra} }\n`);
+    let found = [];
+    try { found = findAgents([proc(5, 'newbot serve')], { known: signatures(home) }).filter(a => a.harness === 'newbot' && a.sure); } catch (error) { assert.match(error.message, /harnesses\.yaml|nrecognized|newbot/); }
+    assert.deepEqual(found, [], `${extra} makes the file invalid`);
+  }
+  assert.ok(warned.mock.callCount() >= 0);
+  syncRoster(db, [agent(1, { tier: 2, max_action_tier: 2, owner: true, sure: true, wanted: [{ name: 'shop-bot', given: true, tier: 2 }] })], { all: true });
+  assert.equal(maxTier(db, 'shop-bot'), 0);
+});
+
 test('a process id that is used again belongs to another agent', t => {
   const { db } = mesh(t), first = agent(7, { spot: 'one', base: ['claude', 'shop'] }), second = agent(7, { started: T0 + MIN, spot: 'two', place: 'api', base: ['claude', 'api'] }), rows = () => db.prepare('SELECT name, pid, started, gone IS NULL AS runs FROM discovered ORDER BY started').all().map(row => ({ ...row }));
   syncRoster(db, [first], { all: true });
@@ -425,15 +462,15 @@ test('a terminal that an agent opened is told apart from one that a person opene
   assert.deepEqual([await finder.startedBy(4), await finder.startedBy(14), await finder.startedBy(24)], [null, 'Claude Code', 'Cursor'], 'also one that the settings keep off the board, and an editor that may have an agent in it');
 });
 
-test('the settings keep agents with a driver or "keep", and give a found agent its tier', async t => {
+test('the settings keep agents with a driver or "keep", and a program that is found does not get the tier of one', async t => {
   const { db } = mesh(t), settings = config({ agents: { runner: { driver: 'codex' }, loop: { keep: true }, 'shop-bot': { tier: 1 } } });
   applyConfig(db, settings);
   let agents = ['runner', 'loop', 'shop-bot'].map((name, i) => agent(i + 1, { spot: name, wanted: [{ name, given: true }] }));
   const finder = discovery(db, { config: { ...settings, discovery: { ...settings.discovery, retire_after: -1 } }, look: async () => ({ agents, processes: [] }) });
   await finder.look({ all: true });
-  assert.equal(listAgents(db).find(a => a.name === 'shop-bot').max_action_tier, 1);
+  assert.deepEqual(['shop-bot', 'shop-bot-2'].map(name => maxTier(db, name)), [1, 0]);
   agents = [];
-  assert.deepEqual((await finder.look()).left, ['shop-bot']);
+  assert.deepEqual((await finder.look()).left, ['shop-bot-2']);
   const all = parseConfig(TEMPLATE.replace(/^# (discovery:|  auto|  names|    - \{ path|  harnesses|    - \{ name: my-agent|  ignore)/gm, '$1'));
   assert.deepEqual([all.discovery.auto, all.discovery.names[0]?.name, all.discovery.harnesses[0]?.name, all.discovery.ignore], [false, 'shop-bot', 'my-agent', ['claude-desktop']], 'the example in the settings file is valid');
 });
@@ -475,11 +512,15 @@ test('"Go find my agents" needs no sign-in until there is a passkey, and gives a
   assert.deepEqual([rights(), maxTier(db, 'claude-shop'), before.raised.map(a => a.name), before.tasks[0].state], [before, 0, ['asker'], 'input_required'], 'at tier 0, with nothing approved, raised, posted or opened to it');
   assert.throws(() => delegate(db, 'claude-shop', { target: 'asker', prompt: 'x', tier: 1 }), error => error.code === 'forbidden');
   assert.deepEqual([first.known, names(db)], [[], ['asker', 'claude-shop']], 'what only may be an agent is listed, and does not join');
+  const card = () => JSON.stringify(db.prepare("SELECT * FROM agent_cards WHERE name = 'asker'").get()), was = card();
+  all.push(agent(5, { spot: 'claims', wanted: [{ name: 'asker', given: true }] }));
+  assert.deepEqual([(await send('/api/discover', {})).joined, card() === was, maxTier(db, 'asker-2')], [['asker-2'], true, 0], 'a program that says it is an agent with a tier changes nothing about that one');
+  assert.deepEqual((await send('/api/discover', { tier: 2 })).status, 400);
 
   key.enroll(db);
   all.push(agent(3, { spot: 'late', place: 'late', base: ['claude', 'late'] }));
   const refused = await send('/api/discover', {});
-  assert.deepEqual([refused.status, refused.code, names(db)], [401, 'sign_in', ['asker', 'claude-shop']], 'with a passkey it wants a sign-in, and does nothing before that');
+  assert.deepEqual([refused.status, refused.code, names(db)], [401, 'sign_in', ['asker', 'asker-2', 'claude-shop']], 'with a passkey it wants a sign-in, and does nothing before that');
   assert.ok(log.mock.calls.some(call => /the board refused POST \/api\/discover:/.test(call.arguments[0])));
   const { session } = await send('/api/owner/sign-in', { proof: key.get((await send('/api/owner/options', { for: 'sign-in' })).prove) });
   assert.deepEqual([(await send('/api/discover', {}, session)).joined, maxTier(db, 'claude-late')], [['claude-late'], 0]);

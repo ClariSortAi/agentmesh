@@ -13,12 +13,18 @@ export const active = column => `${column} NOT IN (SELECT agent FROM retired)`;
 /** One running program is known by its process id together with its start time, because the id alone is given to another program later. */
 const isSame = (row, agent) => row.gone === null && row.harness === agent.harness && row.pid === agent.pid && sameStart(row.started, agent.started);
 
-/** The first name that fits. A name somebody chose may be on the board already, because then it is the same agent. A made-up one has to be new, so that it never gets the rights of another agent. */
-function nameFor(db, agent, reserved) {
+/**
+ * Whether a name has rights that a program must not get by being found: a tier above 0, or a token. Which process it is, where it works and what a project calls it
+ * can all be arranged by somebody else, so none of that proves that it is the agent the owner gave those rights to. Only the very process that has the name keeps it.
+ */
+const isGuarded = (db, name, tokens) => tokens.has(name) || Boolean(db.prepare('SELECT 1 FROM agent_cards WHERE name = ? AND max_action_tier > 0').get(name));
+
+/** The first name that fits. A name somebody chose may be on the board already, because then it is the same agent, unless that one has rights. A made-up one has to be new, so that it never gets the rights of another agent. */
+function nameFor(db, agent, { reserved, tokens }) {
   const held = db.prepare('SELECT 1 FROM discovered WHERE name = ?'), known = db.prepare('SELECT 1 FROM agents WHERE name = :name UNION SELECT 1 FROM agent_cards WHERE name = :name');
-  const chosen = agent.wanted.find(({ name }) => !held.get(name));
+  const chosen = agent.wanted.find(({ name }) => !held.get(name) && !isGuarded(db, name, tokens));
   if (chosen) return chosen;
-  const base = agent.base.join('-');
+  const base = agent.wanted.find(({ name }) => isGuarded(db, name, tokens))?.name ?? agent.base.join('-'); // "codex" has rights, so this one becomes "codex-2".
   for (let n = 1; ; n++) {
     const end = n > 1 ? `-${n}` : '', name = `${base.slice(0, 32 - end.length).replace(/-+$/, '')}${end}`;
     if (!held.get(name) && !known.get({ name }) && !reserved.has(name) && ![OWNER, SYSTEM, 'auto'].includes(name)) return { name };
@@ -30,7 +36,7 @@ function writeCard(db, row, host, now, every) {
   const where = row.place ? ` in ${row.hidden ? 'a private project' : row.place}` : '', ended = row.gone !== null;
   const doing = ended ? 'Its program was closed' : { working: `Working${where}`, waiting: `Waiting for an answer${where}` }[row.state] ?? (where ? `Open${where}` : 'Its program is running');
   const meta = { watched: true, now: { state: ended ? 'ended' : row.state, doing, at: iso(ended ? row.gone : row.state_at) }, running_since: iso(row.started), checked_at: iso(now), expected_by: iso(now + 3 * every) };
-  db.prepare(`INSERT INTO agent_cards (name, host, harness, health, summary, meta_json) VALUES (:name, :host, :harness, 'ok', :summary, :meta) ON CONFLICT(name) DO UPDATE SET host = excluded.host, harness = CASE WHEN last_heartbeat > :fresh THEN harness ELSE excluded.harness END,
+  db.prepare(`INSERT INTO agent_cards (name, host, harness, max_action_tier, health, summary, meta_json) VALUES (:name, :host, :harness, 0, 'ok', :summary, :meta) ON CONFLICT(name) DO UPDATE SET host = excluded.host, harness = CASE WHEN last_heartbeat > :fresh THEN harness ELSE excluded.harness END,
     summary = excluded.summary, meta_json = excluded.meta_json, health = CASE WHEN last_heartbeat > :fresh THEN health ELSE 'ok' END
     WHERE json_extract(meta_json, '$.watched') = 1 OR COALESCE(json_extract(meta_json, '$.expected_by'), '') < :now`) // The report of a sensor says more, so it stays for as long as there are new ones.
     .run({ name: row.name, host, harness: row.label, summary: `${row.label}${where}`, meta: JSON.stringify(meta), fresh: now - HEARTBEAT_MS, now: iso(now) });
@@ -39,15 +45,15 @@ function writeCard(db, row, host, now, every) {
 /**
  * Brings the list up to date with what runs now, in one transaction. `found` comes from scan(), and has to be complete.
  * all: every agent joins at once. Otherwise only those that have run for joinAfter, or none without auto. only: the process id of one that joins at once.
- * Returns { joined, known, waiting }, the first two as names.
+ * reserved: names that no made-up one may have. tokens: those of them that somebody signs in with. Returns { joined, known, waiting }, the first two as names.
  */
-export function syncRoster(db, found, { now = Date.now(), host = null, joinAfter = 2 * MINUTE, every = MINUTE, auto = true, all = false, only = null, reserved = new Set() } = {}) {
+export function syncRoster(db, found, { now = Date.now(), host = null, joinAfter = 2 * MINUTE, every = MINUTE, auto = true, all = false, only = null, reserved = new Set(), tokens = new Set() } = {}) {
   return tx(db, () => {
     const rows = db.prepare('SELECT * FROM discovered ORDER BY slot').all(), rowOf = new Map(), result = { joined: [], known: [], waiting: 0 };
     for (const agent of found) { const row = rows.find(r => isSame(r, agent)); if (row) rowOf.set(agent, row); }
     const free = new Set(rows.filter(row => ![...rowOf.values()].includes(row)));
-    for (const agent of found.filter(a => !rowOf.has(a)).sort((a, b) => a.started - b.started)) { // A new process where one has ended is the same agent again.
-      const own = [...free].filter(row => row.spot === agent.spot), row = own.find(r => agent.session && r.session === agent.session) ?? own[0];
+    for (const agent of found.filter(a => !rowOf.has(a)).sort((a, b) => a.started - b.started)) { // A new process where one has ended is the same agent again, unless that one has rights.
+      const own = [...free].filter(row => row.spot === agent.spot && !(row.name && isGuarded(db, row.name, tokens))), row = own.find(r => agent.session && r.session === agent.session) ?? own[0];
       if (row) { free.delete(row); rowOf.set(agent, row); continue; }
       const used = new Set(db.prepare('SELECT slot FROM discovered WHERE spot = ?').all(agent.spot).map(r => r.slot));
       let slot = 1;
@@ -63,7 +69,7 @@ export function syncRoster(db, found, { now = Date.now(), host = null, joinAfter
       const wasHere = Boolean(before.name) && !away.get(before.name), due = agent.sure && !agent.early && (all || auto && now - agent.started >= joinAfter);
       if (before.ignored && agent.pid !== only) continue;
       if (!wasHere && !due && agent.pid !== only) { result.waiting++; continue; }
-      const name = wasHere ? before.name : join(db, before.id, agent, reserved).name;
+      const name = wasHere ? before.name : join(db, before.id, agent, { reserved, tokens }).name;
       result[wasHere ? 'known' : 'joined'].push(name);
       writeCard(db, read.get(before.id), host, now, every);
     }
@@ -77,9 +83,9 @@ export function syncRoster(db, found, { now = Date.now(), host = null, joinAfter
   });
 }
 
-/** Puts one on the board, at tier 0 unless the owner's settings give its name a higher one. */
-function join(db, id, agent, reserved) {
-  const row = db.prepare('SELECT * FROM discovered WHERE id = ?').get(id), { name, given = false } = row.name ? { name: row.name, given: row.given } : nameFor(db, agent, reserved);
+/** Puts one on the board. A name that is new to it has tier 0. */
+function join(db, id, agent, names) {
+  const row = db.prepare('SELECT * FROM discovered WHERE id = ?').get(id), { name, given = false } = row.name ? { name: row.name, given: row.given } : nameFor(db, agent, names);
   register(db, name);
   db.prepare('UPDATE discovered SET name = ?, given = ?, ignored = 0 WHERE id = ?').run(name, given ? 1 : 0, id);
   db.prepare('DELETE FROM retired WHERE agent = ?').run(name);
@@ -93,11 +99,11 @@ const find = (db, id) => {
 };
 
 /** The owner adds one by hand, also one that AgentMesh was not sure about. */
-export function addFound(db, id, { found, now = Date.now(), host = null, every = MINUTE, reserved = new Set() }) {
+export function addFound(db, id, { found, now = Date.now(), host = null, every = MINUTE, reserved = new Set(), tokens = new Set() }) {
   return tx(db, () => {
     const row = find(db, id), agent = found.find(a => isSame(row, a));
     if (!agent) throw new MeshError('not_found', 'That program is no longer running');
-    const joined = join(db, id, agent, reserved);
+    const joined = join(db, id, agent, { reserved, tokens });
     writeCard(db, find(db, id), host, now, every);
     return joined;
   });
