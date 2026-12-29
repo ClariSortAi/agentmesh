@@ -180,7 +180,7 @@ async function start({ values: { open } }, { worker: withWorker = false } = {}) 
   try {
     applyConfig(db, config);
     finder = seeker(db, config);
-    hub = serveHub(context, { tokens: loadTokens(home), ...config.hub }); board = serveBoard({ ...context, starts, discovery: finder }, config.board);
+    hub = serveHub(context, { tokens: loadTokens(home), ...config.hub }); board = serveBoard({ ...context, home, starts, discovery: finder }, config.board);
     for (const server of [hub, board]) ends.push(() => { server.close(); server.closeAllConnections(); });
     const opened = await Promise.allSettled([listening(hub, config.hub.port), listening(board, config.board.port)]), lost = opened.find(o => o.status === 'rejected');
     if (lost) throw lost.reason; // Only once both are done, so that end() closes one that was still opening.

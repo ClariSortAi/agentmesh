@@ -6,6 +6,7 @@ import { hostname } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { listAgents, timeline } from '../core/brief.mjs';
+import { directCalls } from './direct.mjs';
 import { MeshError, tx } from '../core/db.mjs';
 import { MAX_BODY, lastWake, listCommunities, listThreads, pinThread, post, readThread, withReceipts } from '../core/forum.mjs';
 import { HEARTBEAT_MS, reconcile } from '../core/reconciler.mjs';
@@ -56,7 +57,7 @@ export const kickoff = (db, { title, body, agents }, proven = false) => tx(db, (
 });
 
 /** starts: the agents that the worker may start for a message. They answer by themselves only while that worker is running. discovery: looks for agents on this computer. */
-export function serveBoard({ db, host = hostname(), starts = [], discovery = null }, { port = 8787, page = fileURLToPath(new URL('../ui/board.html', import.meta.url)) } = {}) {
+export function serveBoard({ db, home, host = hostname(), starts = [], discovery = null }, { port = 8787, page = fileURLToPath(new URL('../ui/board.html', import.meta.url)) } = {}) {
   const { html, csp } = loadPage(page);
   // A tunnel or a hostile website can also reach a loopback port, but it arrives with a different Host header.
   const isLocal = req => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress)
@@ -71,7 +72,12 @@ export function serveBoard({ db, host = hostname(), starts = [], discovery = nul
     if (path === '/api/owner') return owner.view(session);
     if (path === '/api/communities') return { communities: listCommunities(db, OWNER) };
     if (path === '/api/threads') return { threads: listThreads(db, OWNER, query.get('community')).map(withLast) };
-    if (path === '/api/timeline') return timeline(db, OWNER, { hours: check(hours, query.get('hours') ?? 24, 'hours') });
+    if (path === '/api/timeline') {
+      const data = timeline(db, OWNER, { hours: check(hours, query.get('hours') ?? 24, 'hours') });
+      const direct = directCalls(home, new Set(listAgents(db).map(a => a.name)), Date.parse(data.from), Date.parse(data.to));
+      if (direct.length) data.direct = direct;
+      return data;
+    }
     if (path === '/api/discover') return discovery?.view() ?? rosterView(db, { auto: false });
     if (path === '/api/agents') { const running = programs(db), programOf = name => { const p = running.get(name); return p ? { ...p, connects: discovery?.connects(p.harness) ?? false } : null; }; return { agents: listAgents(db).map(a => ({ name: a.name, now: agentNow(db, OWNER, a, { once: true }), program: programOf(a.name), workingOn: a.working_on, workingOnSince: a.working_on_since, checkedAt: a.meta?.checked_at ?? null, lastSeen: a.last_seen ?? a.last_heartbeat, workerHeartbeat: a.last_heartbeat, health: a.health, summary: a.summary, harness: a.harness, wake: lastWake(db, a.name), answers: starts.includes(a.name) && a.health === 'ok' && Date.parse(a.last_heartbeat) > Date.now() - HEARTBEAT_MS, sessions: listSessions(db, OWNER, { agent: a.name, once: true }) })) }; }
     if (path === '/api/attention') return { tasks: listTasks(db, OWNER, { state: 'input_required', limit: 100 }), ...spots(db, OWNER) };

@@ -27,7 +27,7 @@ const CLI = fileURLToPath(new URL('../bin/agentmesh.mjs', import.meta.url));
 const board = async (t, starts = []) => {
   const dir = mkdtempSync(join(tmpdir(), 'mesh-')), db = openDb(join(dir, 'mesh.db'));
   grantTier(db, 'alpha', 2); status(db, 'beta', 'Indexing');
-  const server = serveBoard({ db, host: 'test-host', starts }, { port: 0 }), base = await addressOf(server);
+  const server = serveBoard({ db, home: dir, host: 'test-host', starts }, { port: 0 }), base = await addressOf(server);
   t.after(async () => { server.closeAllConnections(); await new Promise(done => server.close(done)); db.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); });
   const key = softKey({ page: base });
   let session = null;
@@ -35,7 +35,7 @@ const board = async (t, starts = []) => {
   const send = async (path, body, headers = {}) => { const r = await fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json', origin: base, ...(session && { 'x-agentmesh-session': session }), ...headers }, body: typeof body === 'string' ? body : JSON.stringify(body) }); return { status: r.status, ...await r.json() }; };
   /** Adds a passkey and signs in with it, so that send() speaks for the owner from here on. */
   const signIn = async () => { key.enroll(db); ({ session } = await send('/api/owner/sign-in', { proof: key.get((await send('/api/owner/options', { for: 'sign-in' })).prove) })); return key; };
-  return { db, base, get, send, signIn, port: server.address().port };
+  return { db, dir, base, get, send, signIn, port: server.address().port };
 };
 const raw = (port, options) => new Promise((done, fail) => request({ host: '127.0.0.1', port, path: '/', ...options }, res => { res.resume(); done(res.statusCode); }).on('error', fail).end());
 
@@ -296,6 +296,50 @@ test('agent traffic keeps a simultaneous handoff, omits room and owner activity 
   for (const event of R.moments) { R.step = event; assert.equal(currentTrip(), event); }
   S.at = null;
   assert.equal(currentTrip().key, 'post:3');
+});
+
+test('direct requests and confirmed replies cross the board in opposite directions without posting or waking anyone', async t => {
+  const { db, dir, get } = await board(t), file = join(dir, 'direct.jsonl'), at = Date.now() - 10000;
+  const id = 'a'.repeat(32), start = { v: 1, id, event: 'request', kind: 'second-opinion', from: 'beta', to: 'alpha', at, until: at + 120000 };
+  const line = (event, offset) => ({ v: 1, id, event, at: at + offset });
+  const write = rows => writeFileSync(file, rows.map(row => JSON.stringify(row)).join('\n') + '\n');
+  const read = async () => (await get('/api/timeline')).direct ?? [];
+  assert.deepEqual(await read(), []);
+  const sent = [{ ...start, prompt: 'must stay local' }, line('accepted', 1400)];
+  write(sent);
+  const [open] = await read();
+  assert.equal(open.accepted, at + 1400);
+  assert.equal(open.replied, undefined);
+  const html = readFileSync(new URL('../src/ui/board.html', import.meta.url), 'utf8');
+  const part = (a, b) => html.slice(html.indexOf(a), html.indexOf(b, html.indexOf(a)));
+  const { momentsOf, cleanTimeline, arrivals } = runInNewContext(
+    `${part('function cleanTimeline(', 'function ticks(')}${part('function momentsOf(', 'const momentAt')}${part('function arrivals(', 'function applyAgents(')};({ momentsOf, cleanTimeline, arrivals })`,
+    { SLUG: /^[a-z]+$/, POLL: 5000, nameOf: s => s });
+  const moments = async () => momentsOf(cleanTimeline(await get('/api/timeline')));
+  const first = await moments();
+  assert.equal(first.length, 1);
+  write([...sent, line('replied', 4000), line('received', 4500), line('replied', 5000)]);
+  const [done] = await read(), next = await moments();
+  assert.equal(done.replied, at + 4000);
+  assert.equal(done.received, at + 4500);
+  assert.equal(done.key, open.key);
+  assert.doesNotMatch(JSON.stringify(done), new RegExp(id + '|prompt|must stay local'));
+  assert.deepEqual(Array.from(next, m => [m.from, m.to, !!m.reply, m.href]), [
+    ['beta', 'alpha', false, '#/a/alpha'], ['alpha', 'beta', true, '#/a/beta'],
+  ]);
+  assert.equal(arrivals(first, next, at + 3000, at + 5000).length, 1);
+  assert.equal(arrivals(next, next, at + 3000, at + 5000).length, 0);
+  for (const table of ['tasks', 'messages', 'wakes', 'ingested_keys']) assert.equal(db.prepare(`SELECT count(*) AS n FROM ${table}`).get().n, 0);
+  for (const event of ['failed', 'timeout']) {
+    write([start, line(event, 500), line('replied', 800)]);
+    assert.equal((await moments()).length, 1);
+  }
+  for (const change of [{ to: 'unknown' }, { from: 'owner' }, { to: 'beta' }, { kind: 'free text' }, { id: 'free text' }, { at: at + 80000 }]) {
+    write([{ ...start, ...change }, line('replied', 500)]);
+    assert.deepEqual(await read(), []);
+  }
+  writeFileSync(file, JSON.stringify(start) + '\n' + JSON.stringify(line('replied', 500)));
+  assert.equal((await read())[0].replied, undefined, 'a partial line cannot establish a return');
 });
 
 test('a kickoff reaches every chosen agent once, or nobody', async t => {

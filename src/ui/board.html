@@ -951,6 +951,7 @@ function cleanTimeline(d) {
   const ok = iso => !Number.isNaN(Date.parse(iso)), rows = list => Array.isArray(list) ? list.filter(x => x && typeof x === 'object') : [];
   if (!d || !ok(d.from) || !ok(d.to)) return null;
   return { from: Date.parse(d.from), to: Date.parse(d.to), truncated: d.truncated === true, posts: rows(d.posts).filter(p => ok(p.at)),
+    direct: rows(d.direct).filter(c => SLUG.test(c.from) && SLUG.test(c.to) && Number.isSafeInteger(c.at)),
     tasks: rows(d.tasks).filter(t => Object.hasOwn(TASK_STATE, t.state) && Array.isArray(t.steps) && t.steps.length && t.steps.every(x => ok(x.at))), incidents: rows(d.incidents).filter(i => ok(i.first_seen) && ok(i.last_seen)) };
 }
 function ticks(from, to, hours, width) {
@@ -990,6 +991,21 @@ const R = { nodes: new Map(), spots: new Map(), centre: { x: 0, y: 0 }, all: [],
 // Everything that happened, as moments that can be told in one line each.
 function momentsOf(d) {
   const out = [], steps = [], You = nameOf;
+  // Direct connectors have no forum thread. Link to the receiving agent and
+  // keep the two legs distinct even when they arrive in the same poll.
+  for (const c of d.direct ?? []) {
+    const title = c.kind === 'second-opinion' ? 'Second opinion' : 'Direct call';
+    const status = c.failed ? 'Failed' : c.timeout ? 'Timed out' : c.replied ? 'Requested' :
+      c.until <= d.to ? 'No reply recorded' : c.accepted ? 'In progress' : 'Request sent';
+    out.push({ key: `direct:${c.key}:out`, t: c.at, from: c.from, to: c.to, href: `#/a/${c.to}`, direct: true,
+      line: `${c.from} asked ${c.to}`, text: `${title} · ${status} · Via direct connector` });
+    if (c.replied) {
+      const seconds = Math.round((c.replied - c.at) / 1000);
+      const elapsed = seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+      out.push({ key: `direct:${c.key}:back`, t: c.replied, from: c.to, to: c.from, reply: true, href: `#/a/${c.from}`, direct: true,
+        line: `${c.to} replied to ${c.from}`, text: `${title} · ${elapsed} to reply · ${c.received ? 'Received by ' + c.from : 'Via direct connector'}` });
+    }
+  }
   for (const t of d.tasks) t.steps.forEach((k, i) => {
     const at = Date.parse(k.at), href = `#/t/${t.thread}`, before = t.steps[i - 1]?.state, base = { key: `task:${t.id}:${i}`, t: at, href, text: t.prompt };
     steps.push({ thread: t.thread, at, requester: t.requester, target: t.target, state: k.state });
@@ -1251,7 +1267,7 @@ function drawSay() {
   $('verdict').classList.toggle('sr-only', !!other); $('when').hidden = !other; setText($('when'), other);
   setText($('aside'), S.at != null ? `${m ? m.line : 'Before the first message'}${S.hours > 24 ? `, ${new Date(S.at).toLocaleDateString(undefined, { weekday: 'long' })}` : ''}` : S.route?.view === 'new' ? 'Pick from the ring, or nobody to simply post.' : aside);
   const last = S.at == null ? R.moments.at(-1) : m;
-  const key = R.traffic + ' ' + (last ? `${S.at == null}${last.href}${last.t}${S.at == null ? since(last.t) : ''}` : `none ${S.timeline ? S.hours : ''}`);
+  const key = R.traffic + ' ' + (last ? `${S.at == null}${last.href}${last.t}${S.at == null ? since(last.t) : ''}${last.direct ? last.text : ''}` : `none ${S.timeline ? S.hours : ''}`);
   if ($('caption').dataset.key !== key) {
     $('caption').dataset.key = key;
     if (R.traffic) $('caption').replaceChildren(...(last ? [h('a', { href: last.href }, lineOf(last.text, 180))] : ['Choose a longer time range.']));
@@ -1264,12 +1280,11 @@ function drawStrip() {
   const d = S.timeline, w = $('strip').clientWidth, input = $('cursor');
   if (!d || w < 50) return;
   const x = t => Math.min(w, Math.max(0, (t - d.from) / (d.to - d.from) * w)), shapes = [s('line', { class: 'base', x1: 0, x2: w, y1: 39, y2: 39 })], rows = [];
-  if (R.traffic) {
-    for (const m of R.moments) {
-      const at = x(m.t).toFixed(1);
-      shapes.push(s('line', { class: m.reply ? 'post answer' : 'post send', x1: at, x2: at, y1: m.reply ? 20 : 30, y2: 39 }));
-    }
-  } else for (const t of d.tasks) {
+  for (const m of R.moments) if (R.traffic || m.direct) {
+    const at = x(m.t).toFixed(1);
+    shapes.push(s('line', { class: m.reply ? 'post answer' : 'post send', x1: at, x2: at, y1: m.reply ? 20 : 30, y2: 39 }));
+  }
+  if (!R.traffic) for (const t of d.tasks) {
     const spans = t.steps.map((k, i) => ({ state: k.state, a: Date.parse(k.at), b: t.steps[i + 1] ? Date.parse(t.steps[i + 1].at) : d.to })).filter(k => ['working', 'input_required'].includes(k.state) && k.b > d.from);
     if (!spans.length) continue;
     const a = x(spans[0].a), b = x(spans.at(-1).b), row = Math.min(2, [0, 1, 2].find(i => !(rows[i] ??= []).some(r => r.a < b + 4 && r.b > a - 4)) ?? 2);
