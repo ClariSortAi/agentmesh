@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { Transform } from 'node:stream';
+import { PingRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { STDIO_DEFAULT_MAX_BUFFER_SIZE } from '@modelcontextprotocol/sdk/shared/stdio.js';
@@ -124,7 +125,11 @@ export class StdioTransport extends StdioServerTransport {
       .catch(problem => console.error(`agentmesh: could not answer ${this.#me}:`, problem));
     return true;
   }
-  async start() { await super.start(); this.#input.on('error', this.#failed).pipe(this.#lines); }
+  async start() {
+    await super.start();
+    this.#lines.once('end', () => { void this.close(); });
+    this.#input.on('error', this.#failed).pipe(this.#lines);
+  }
   async close() { this.#input.off('error', this.#failed).unpipe(this.#lines).pause(); await super.close(); } // Paused, so that it does not keep the process running.
 }
 
@@ -135,6 +140,10 @@ export function meshServer({ db, repos = [], host = hostname(), channel = false,
   const tools = new Map(), fallback = connection();
   const caller = extra => ({ me, ...(remoteCaller ?? nativeCaller({ meta:extra?._meta, host, fallback, channel })) });
   if (channel) pushMail(server, db, me, pollMs, caller());
+  if (remoteCaller?.kind==='connection') server.server.setRequestHandler(PingRequestSchema,async()=>{
+    keepConnection(db,me,remoteCaller.binding);
+    return {};
+  });
   let heartbeat;
   function trackConnection(who) {
     if (remoteCaller || who.kind!=='connection' || heartbeat) return;

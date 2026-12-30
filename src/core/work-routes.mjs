@@ -29,6 +29,11 @@ export const nativeKey = (kind, id, host = hostname()) => bind(kind, host, id.to
 export function nativeCaller({ env = process.env, meta, host = hostname(), fallback = mailbox, cli = false, channel = false } = {}) {
   const claude = env.CLAUDE_CODE_SESSION_ID;
   const thread = meta?.threadId ?? (cli ? env.CODEX_THREAD_ID : null);
+  // Child harnesses can inherit the parent's shell environment.
+  if (cli && uuid(claude) && uuid(thread) && env.AGENTMESH_AGENT!=='codex') {
+    if (env.AGENTMESH_AGENT==='claude-code') return bind('claude-code',host,claude.toLowerCase());
+    throw new MeshError('invalid','Both Claude and Codex session IDs are present. Keep only the current native ID when using a custom agent name.');
+  }
   if (uuid(thread)) return bind('codex', host, thread.toLowerCase(), { native: thread.toLowerCase() });
   if (cli && uuid(claude)) return bind('claude-code', host, claude.toLowerCase());
   return { ...fallback, channel };

@@ -63,6 +63,11 @@ export function post(db, me, { body, to, re, title, community, artifact = false,
     touch(db, me);
     const parent = re == null ? null : db.prepare(`SELECT * FROM messages WHERE id = :re AND ${visible()}`).get({ me, re });
     if (re != null && !parent) throw new MeshError('not_found', `No message #${re} to reply to`);
+    if (parent?.sender === SYSTEM && parent.recipient === me) {
+      const expected = db.prepare('SELECT binding FROM message_sessions WHERE post=?').get(parent.id);
+      if (expected && expected.binding !== binding)
+        throw new MeshError('forbidden', 'This dispatch requires its original native session. In Claude Code, reply using agentmesh send --re '+parent.id+' - in that session’s shell.');
+    }
     if (parent && community && community !== parent.community) throw new MeshError('invalid', 'A reply stays in its thread\'s community');
     const room = requireCommunity(db, me, parent?.community ?? community ?? 'general');
     if (to != null && !canSee(db, to, room)) throw new MeshError('forbidden', `"${to}" cannot read "${room}", so the message would never arrive`);

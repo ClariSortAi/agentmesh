@@ -1,6 +1,6 @@
 // Runs queued tasks with the agents on this machine, one at a time per agent, and answers mail for the agents that opted in.
 import { hostname } from 'node:os';
-import { MeshError } from '../core/db.mjs';
+import { MeshError, tx } from '../core/db.mjs';
 import { MAX_BODY, claimWake, endWake, markMail, nextMail, post, readThread } from '../core/forum.mjs';
 import { processStamp } from '../core/process.mjs';
 import { OWNER, SYSTEM, maxTier } from '../core/scopes.mjs';
@@ -91,10 +91,18 @@ export function startWorker(db, agents, { host = hostname(), pollMs = 1000, leas
   /** Multiple open requests can share a thread and a recipient. Only the response to this dispatch counts. */
   function startLive(name, driver, task) {
     const original = taskRequest(db, task);
+    if (task.session_id && !['claude-code','codex'].includes(driver.harness))
+      throw new Refused('This driver cannot identify a native live session. Use a work_join connection for questions.');
     const required = task.session_id ? nativeKey(driver.harness, task.session_id, host) : null;
     if (!original) throw new Refused('The original request could not be identified. Please send it again.');
     const request = task.reply ? `The answer to your question: ${task.reply}` : `You have a task from ${task.requester}, tier ${task.action_tier}. Read message #${original} in this thread with forum_history. Only act on that request within your permissions.`;
-    const sent = announce(db, task, { sender: SYSTEM, to: name, body: `${request}\n\nReply to this message with the result. To ask something first, start your reply with NEEDS_INPUT:` });
+    const viaShell = required && driver.harness==='claude-code';
+    const replyVia = viaShell ? ' From this Claude Code session, use its shell with AGENTMESH_AGENT set to your own name and run agentmesh send --re <this message ID> - with your response on stdin. Only the native shell can confirm the current session.' : '';
+    const sent = tx(db, () => {
+      const id = announce(db, task, { sender: SYSTEM, to: name, body: request+'\n\nReply to this message with the result. To ask something first, start your reply with NEEDS_INPUT:'+replyVia });
+      if (required) db.prepare('INSERT INTO message_sessions(post,binding) VALUES(?,?)').run(id,required);
+      return id;
+    });
     markMail(db, name, sent); // It is meant for the open session, so it must not start a separate run.
     let timer;
     const done = new Promise((resolve, reject) => {
@@ -109,7 +117,7 @@ export function startWorker(db, agents, { host = hostname(), pollMs = 1000, leas
           resolve(answer.question ? answer : { ok: true, summary: answer.summary, note: `Done. The result is in #${reply.id}.` });
         } catch (error) { reject(error); }
       }, pollMs);
-      driver.nudge?.(task, `An AgentMesh task waits for you in thread #${task.thread_id}. Read it with forum_history, then reply to message #${sent} with forum_send.`).catch(error => resolve({ ok: false, summary: `${error.message}, so nobody could do this task live.` }));
+      driver.nudge?.(task, `An AgentMesh task waits for you in thread #${task.thread_id}. Read it with forum_history, then reply to message #${sent} with ${viaShell?'agentmesh send --re '+sent+' - in this native shell':'forum_send'}.`).catch(error => resolve({ ok: false, summary: `${error.message}, so nobody could do this task live.` }));
     }).finally(() => clearInterval(timer));
     return { pid: null, done, stop: () => clearInterval(timer) };
   }

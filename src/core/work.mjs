@@ -84,15 +84,46 @@ const record = (db, who, w, details = false) => {
   return data;
 };
 
-export function workStatus(db, who, { id, project, community, state, agent, search, limit = 50, before } = {}) {
+const needsReview = `(w.requester=:me AND w.origin IS :binding AND (
+  w.state IN ('answered','received','blocked') OR
+  w.state IN ('open','accepted') AND (w.due<:now OR r.retired IS NOT NULL OR r.kind='connection' AND r.seen<:expired OR
+    w.mode='worker' AND w.state='open' AND w.updated<:yesterday)))`;
+const reviewArgs = who => {
+  const now=Date.now();
+  return { me:who.me, binding:who.binding ?? null, now, expired:now-CONNECTION_TTL, yesterday:now-86400000 };
+};
+
+// One count per request in its current round, including unanswered requests.
+// An older verification never counts toward a new round.
+export function workOverview(db, who) {
+  const row = db.prepare(`SELECT count(*) AS total,
+    count(*) FILTER (WHERE w.state IN ('open','accepted','answered','received','blocked')) AS active,
+    count(*) FILTER (WHERE w.state='verified') AS verified,
+    count(*) FILTER (WHERE w.state IN ('received','verified')) AS received,
+    count(*) FILTER (WHERE w.state IN ('answered','received','verified')) AS answered,
+    count(*) FILTER (WHERE w.state IN ('accepted','answered','received','verified','blocked')) AS accepted,
+    count(*) FILTER (WHERE ${needsReview}) AS review,
+    count(*) FILTER (WHERE f.following=1 AND f.cursor<e.id) AS changed
+    FROM work w LEFT JOIN work_routes r ON r.id=w.route JOIN work_events e ON e.post=w.latest
+    LEFT JOIN work_follow f ON f.work=w.id AND f.agent=:me AND f.binding=:key
+    WHERE ${visible('w')}`).get({...reviewArgs(who),key:bound(who)});
+  return { ...row, items:row.review ? workStatus(db,who,{group:'review',limit:5}).items : [] };
+}
+
+export function workStatus(db, who, { id, project, community, state, agent, search, group, limit = 50, before } = {}) {
   if (id) return { work: record(db, who, rowFor(db, who, id), true) };
-  const rows = db.prepare(`${select} WHERE ${visible('w')} AND (:project IS NULL OR w.project=:project)
+  const rows = db.prepare(`${select}
+    LEFT JOIN work_follow f ON f.work=w.id AND f.agent=:me AND f.binding=:key
+    WHERE ${visible('w')} AND (:project IS NULL OR w.project=:project)
+    AND (:bucket IS NULL OR :bucket='review' AND ${needsReview}
+      OR :bucket='active' AND w.state IN ('open','accepted','answered','received','blocked')
+      OR :bucket='following' AND f.following=1 OR :bucket='changed' AND f.following=1 AND f.cursor<e.id)
     AND (:room IS NULL OR w.community=:room) AND (:agent IS NULL OR w.target=:agent OR w.requester=:agent)
     AND (:state IS NULL OR w.state=:state) AND e.id<:before
     AND (:term IS NULL OR instr(lower(m.title||' '||m.body||' '||w.criterion||' '||w.checklist||' '||w.project||' '||w.version||' '||coalesce(w.capability,'')),lower(:term)) OR
       EXISTS(SELECT 1 FROM work_events h JOIN messages b ON b.id=h.post WHERE h.work=w.id AND h.round=w.round AND
         instr(lower(b.body||' '||coalesce(h.evidence,'')||' '||coalesce(h.findings,'')),lower(:term))))
-    ORDER BY e.id DESC LIMIT :lim`).all({ me: who.me, project: project ?? null, room: community ?? null, state: state ?? null,
+    ORDER BY e.id DESC LIMIT :lim`).all({ ...reviewArgs(who), key:bound(who), bucket:group ?? null, project: project ?? null, room: community ?? null, state: state ?? null,
       agent: agent ?? null, term: search ?? null, before: before ?? Number.MAX_SAFE_INTEGER, lim: limit + 1 });
   return { items: rows.slice(0,limit).map(row => record(db, who, row)), more: rows.length > limit };
 }

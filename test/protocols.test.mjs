@@ -263,11 +263,19 @@ test('an address is bound to the live stdio thread, including across reconnects.
 test('a joined stdio bridge has its own route. REST callers use the shared mailbox',async t=>{
   const db=mesh(t), base=await hub(t,db), project='Shipment';
   const client=new Client({name:'other-host',version:'1'}), [x,y]=InMemoryTransport.createLinkedPair();
-  const bridge=await connectRemote({url:base+'/mcp',token:TOKENS.beta},x);
+  const bridge=await connectRemote({url:base+'/mcp',token:TOKENS.beta,heartbeatMs:30},x);
   await client.connect(y);
   t.after(async()=>{await client.close();await bridge.close()});
   const b=caller(client), join=await b('work_join',{project,label:'Other machine'});
   assert.equal(join.kind,'connection');
+  const eventually=async test=>{
+    const stop=Date.now()+4000;
+    while(!test() && Date.now()<stop)await new Promise(done=>setTimeout(done,20));
+    assert.ok(test());
+  };
+  const lease=()=>db.prepare('SELECT * FROM work_routes WHERE id=?').get(join.route);
+  db.prepare('UPDATE work_routes SET seen=1 WHERE id=?').run(join.route);
+  await eventually(()=>lease().seen>1);
   const rest=async (path,token,data={})=>{
     const res=await fetch(base+'/v1/'+path,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(data)});
     return {status:res.status,...await res.json()};
@@ -284,6 +292,8 @@ test('a joined stdio bridge has its own route. REST callers use the shared mailb
   const box=await rest('work/open',TOKENS.alpha,{...spec,mode:'mailbox',route:undefined,idempotency_key:'q1'});
   assert.equal((await rest('work/update',TOKENS.beta,{...accept,id:box.work.id})).work.state,'accepted');
   assert.equal((await b('work_update',{...accept,id:box.work.id,action:'answer',note:'unrelated',expected_revision:2})).error,'forbidden');
+  await client.close();
+  await eventually(()=>lease().retired);
 });
 
 test('stale process addresses disappear. A closed MCP connection stops taking requests', async t=>{

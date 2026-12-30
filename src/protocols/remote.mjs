@@ -15,7 +15,7 @@ export function checkHubUrl(url, path = '/mcp') {
   return hub;
 }
 
-export async function connectRemote({ url, token }, transport = new StdioTransport('this computer')) {
+export async function connectRemote({ url, token, heartbeatMs=30000 }, transport = new StdioTransport('this computer')) {
   const hub = checkHubUrl(url);
   if (typeof token !== 'string' || !/^\S{32,}$/.test(token)) throw new Error('A token of at least 32 characters is needed; create one on the hub');
   const client = new Client({ name: 'agentmesh-remote', version: VERSION });
@@ -24,13 +24,34 @@ export async function connectRemote({ url, token }, transport = new StdioTranspo
     const server = new Server({ name: 'agentmesh', version: VERSION }, { capabilities: { tools: {} }, instructions: client.getInstructions() });
     // Passed on just as it came, and not through the handlers of the library, which leave out what they do not know. The hub has to see all of it to refuse a claim to be the owner.
     // Never retried here: a lost answer may follow a post that was saved or an inbox that was marked read.
-    server.fallbackRequestHandler = ({ method, params }, extra) => {
+    // Only an explicitly joined project holds a connection lease. A ping
+    // refreshes that process handle without reading the inbox or posting.
+    const projects = new Map();
+    let heartbeat;
+    server.fallbackRequestHandler = async ({ method, params }, extra) => {
       const [answer, timeout] = { 'tools/list': [ListToolsResultSchema, 20_000], 'tools/call': [CallToolResultSchema, 30_000] }[method] ?? [];
       if (!answer) throw new McpError(ErrorCode.MethodNotFound, 'Method not found');
-      return client.request({ method, params }, answer, { signal: extra.signal, timeout });
+      const result = await client.request({ method, params }, answer, { signal: extra.signal, timeout });
+      if (method==='tools/call' && params.name==='work_join' && !result.isError) {
+        const { community='general', project, leave } = params.arguments;
+        const key = JSON.stringify([community,project]);
+        if (leave) projects.delete(key);
+        else projects.set(key,{community,project,leave:true});
+        if (!projects.size) { clearInterval(heartbeat); heartbeat=undefined; }
+        else if (!heartbeat) {
+          heartbeat=setInterval(()=>{void client.ping({timeout:10000}).catch(()=>{});},heartbeatMs);
+          heartbeat.unref();
+        }
+      }
+      return result;
     };
     guard(server, 'this computer', message => message.method?.startsWith('tools/') ? [] : claimsOf(message)); // The rest is answered here.
-    server.onclose = () => { void client.close(); };
+    server.onclose = () => {
+      clearInterval(heartbeat);
+      // Abrupt loss is covered by the same lease expiry on the hub.
+      const retire = args => client.request({method:'tools/call',params:{name:'work_join',arguments:args}},CallToolResultSchema,{timeout:2000});
+      void Promise.allSettled([...projects.values()].map(retire)).then(()=>client.close()).catch(()=>{});
+    };
     await server.connect(transport);
     return server;
   } catch (error) { await client.close(); throw error; }

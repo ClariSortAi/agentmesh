@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { meshServer } from '../src/protocols/mcp.mjs';
@@ -62,15 +67,40 @@ test('a live task addressed to a specific Codex session ignores a sibling sessio
   const request=()=>history(db,'caller',{thread:task.thread_id}).find(m=>m.from==='agentmesh' && m.to==='reviewer');
   await until(request);
   const re=request().id;
-  const reply=async(threadId,body)=>{
+  const reply=async(threadId,body,ok=true)=>{
     const res=await client.callTool({name:'forum_send',arguments:{re,body},_meta:{threadId}});
-    assert.ok(!res.isError);
+    assert.equal(!res.isError,ok);
   };
   const state=()=>getTask(db,'caller',task.task_id);
-  await reply(crypto.randomUUID(),'Wrong window');
+  await reply(crypto.randomUUID(),'Wrong window',false);
   await reply(sessionId,'Version 48');
   await until(()=>state().state==='completed');
   assert.equal(state().summary,'Version 48');
+});
+
+test('a named Claude Code task requires the current native ID, even under another harness', async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'mesh-claude-')), db=openDb(join(dir,'mesh.db')), sessionId=crypto.randomUUID();
+  for (const name of ['caller','claude-code']) register(db,name);
+  const seed=delegate(db,'caller',{target:'claude-code',prompt:'Previous run'});
+  db.prepare("UPDATE tasks SET session_id=?,state='completed' WHERE id=?").run(sessionId,seed.task_id);
+  const task=delegate(db,'caller',{target:'claude-code',prompt:'Which revision?',targetMode:'live_only',sessionId});
+  const worker=startWorker(db,{'claude-code':{settings:{minutes:1,skills:[],wake:false},
+    driver:{harness:'claude-code',confined:true,health:async()=>({ok:true}),cancel:async()=>({killed:true})}}},{pollMs:10});
+  t.after(async()=>{await worker.stop();db.close();rmSync(dir,{recursive:true,force:true,maxRetries:4});});
+  const request=()=>history(db,'caller',{thread:task.thread_id}).find(m=>m.from==='agentmesh' && m.to==='claude-code');
+  await until(request);
+  assert.match(request().body,/agentmesh send --re/);
+  const cli=fileURLToPath(new URL('../bin/agentmesh.mjs',import.meta.url));
+  const run=id=>spawnSync(process.execPath,['--no-warnings',cli,'send','--re',String(request().id),'-'],{
+    env:{...process.env,AGENTMESH_HOME:dir,AGENTMESH_AGENT:'claude-code',CLAUDE_CODE_SESSION_ID:id,CODEX_THREAD_ID:crypto.randomUUID()},
+    timeout:15000,input:'Revision 82',encoding:'utf8',windowsHide:true});
+  const wrong=run(crypto.randomUUID());
+  assert.notEqual(wrong.status,0);
+  assert.match(wrong.stderr,/original native session/);
+  const right=run(sessionId);
+  assert.equal(right.status,0,right.stderr);
+  await until(()=>getTask(db,'caller',task.task_id).state==='completed');
+  assert.equal(getTask(db,'caller',task.task_id).summary,'Revision 82');
 });
 
 test('a return to one request cannot answer a sibling or a handoff', t => {

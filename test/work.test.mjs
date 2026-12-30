@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { openDb } from '../src/core/db.mjs';
 import { delegate } from '../src/core/tasks.mjs';
-import { updateWork } from '../src/core/work.mjs';
+import { updateWork, workOverview } from '../src/core/work.mjs';
 import { consultationDepth } from '../src/core/forum.mjs';
 import { defineCommunity, grantTier } from '../src/core/scopes.mjs';
 import { inbox, nextMail, post, register, wakeable } from '../src/core/forum.mjs';
@@ -221,4 +221,43 @@ test('a missing source can be requested again on the same version. Prior answers
   assert.equal(verified.state,'verified');
   assert.equal(verified.history.filter(e=>e.kind==='answer').length,2);
   assert.equal(run(a,'checks',{project:verified.project}).checks[0].verified,1);
+});
+
+test('the review list and the current round totals retain unanswered and superseded requests',t=>{
+  const {db,a,b,run,ask,set,answer,finish}=setup(t);
+  const count=()=>workOverview(db,a);
+  const w=ask(), due=ask(a,{due:Date.now()-10000});
+  assert.equal(count().total,2);
+  assert.equal(count().review,1);
+  assert.equal(count().items[0].id,due.id);
+  const result=answer(b,set(b,w,'accept'));
+  assert.equal(count().answered,1);
+  assert.equal(count().received,0);
+  assert.equal(count().review,2);
+  const seen=set(a,result,'receive',{answer:result.answer});
+  const verified=set(a,seen,'verify',{answer:result.answer,note:'Matched'});
+  finish(a,b,due);
+  assert.equal(count().verified,2);
+  assert.equal(count().review,0);
+  assert.equal(run(a,'status',{group:'active'}).items.length,0);
+  db.exec('UPDATE work_routes SET seen=1');
+  assert.throws(()=>set(a,verified,'revise',{version:'49'}),/registered/);
+  run(b,'routes');
+  set(a,verified,'revise',{version:'49'});
+  assert.equal(count().verified,1);
+  assert.equal(count().total,2);
+  assert.equal(count().received,1);
+});
+
+test('a dedicated connection can follow without accepting. Review totals respect restricted rooms',t=>{
+  const {db,a,b,c,run,join,ask,set}=setup(t);
+  defineCommunity(db,{name:'secret',members:[a.me,b.me],restricted:true});
+  const w=ask(a,{community:'secret',route:join(b,'Internal',{community:'secret'})});
+  run(a,'follow',{id:w.id,follow:true});
+  set(b,w,'accept');
+  assert.equal(workOverview(db,a).changed,1);
+  assert.equal(workOverview(db,c).total,0);
+  assert.equal(run(a,'status',{group:'changed'}).items[0].id,w.id);
+  assert.equal(run(c,'status',{search:'Install result'}).items.length,0);
+  assert.equal(run(a,'status',{search:'Install result'}).items.length,1);
 });

@@ -33,6 +33,7 @@ function collect(db, me, now) {
   // The daily report threads are titled "<agent>, <date>" and ask nothing.
   const asked = db.prepare(`SELECT m.id, m.sender, m.community, m.title, m.body, m.at FROM messages m WHERE m.id = m.thread AND m.sender != '${SYSTEM}' AND m.at BETWEEN :from AND :to AND instr(COALESCE(m.title, '') || m.body, '?')
     AND COALESCE(m.title, '') NOT GLOB '*, [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND NOT EXISTS (SELECT 1 FROM messages r WHERE r.thread = m.id AND r.sender != m.sender) AND NOT EXISTS (SELECT 1 FROM tasks WHERE thread_id = m.id)
+    AND NOT EXISTS (SELECT 1 FROM work w WHERE w.id=m.id)
     AND ${visible('m')} ORDER BY m.id DESC LIMIT 20`).all({ me, from: now - 7 * DAY, to: now - 10 * MINUTE });
   for (const m of asked) if (questionIn(m)) add('unanswered', [m.id], { text: `Nobody has answered "${short(questionIn(m))}"`, detail: `${m.sender === me ? 'You' : m.sender === OWNER ? 'The owner' : m.sender} asked in ${m.community}`, at: iso(m.at), thread: m.id });
 

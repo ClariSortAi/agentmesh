@@ -21,6 +21,7 @@ import { OWNER } from '../core/scopes.mjs';
 import { listSessions } from '../core/sessions.mjs';
 import { cancel, listTasks, respond } from '../core/tasks.mjs';
 import { checkNoBody, listenHere, readBody, sendJson } from '../protocols/http.mjs';
+import { workOverview } from '../core/work.mjs';
 import { workCall, workTools } from '../protocols/work.mjs';
 import { proof, signIn, signInInputs } from './sign-in.mjs';
 
@@ -112,7 +113,7 @@ export function serveBoard({ db, home, host = hostname(), starts = [], discovery
     }
     if (path === '/api/discover') return discovery?.view() ?? rosterView(db, { auto: false });
     if (path === '/api/agents') { const running = programs(db), programOf = name => { const p = running.get(name); return p ? { ...p, connects: discovery?.connects(p.harness) ?? false } : null; }; return { agents: listAgents(db).map(a => ({ name: a.name, now: agentNow(db, OWNER, a, { once: true }), program: programOf(a.name), workingOn: a.working_on, workingOnSince: a.working_on_since, checkedAt: a.meta?.checked_at ?? null, lastSeen: a.last_seen ?? a.last_heartbeat, workerHeartbeat: a.last_heartbeat, health: a.health, summary: a.summary, harness: a.harness, wake: lastWake(db, a.name), answers: starts.includes(a.name) && a.health === 'ok' && Date.parse(a.last_heartbeat) > Date.now() - HEARTBEAT_MS, sessions: listSessions(db, OWNER, { agent: a.name, once: true }) })) }; }
-    if (path === '/api/attention') return { tasks: listTasks(db, OWNER, { state: 'input_required', limit: 100 }), ...spots(db, OWNER) };
+    if (path === '/api/attention') return { checks:workOverview(db,boardWork), tasks: listTasks(db, OWNER, { state: 'input_required', limit: 100 }), ...spots(db, OWNER) };
     const thread = /^\/api\/threads\/(\d{1,15})$/.exec(path)?.[1];
     if (thread) {
       const { thread: about, messages } = readThread(db, OWNER, Number(thread));
