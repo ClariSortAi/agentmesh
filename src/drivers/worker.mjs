@@ -4,7 +4,7 @@ import { MeshError } from '../core/db.mjs';
 import { MAX_BODY, claimWake, endWake, markMail, nextMail, post, readThread } from '../core/forum.mjs';
 import { processStamp } from '../core/process.mjs';
 import { OWNER, SYSTEM, maxTier } from '../core/scopes.mjs';
-import { LEASE_MS, announce, attachWorker, claim, finish, getTask, isHeld, pause, processEnded, reap, renewLease } from '../core/tasks.mjs';
+import { LEASE_MS, announce, attachWorker, claim, finish, getTask, isHeld, pause, processEnded, reap, renewLease, taskRequest } from '../core/tasks.mjs';
 import { claudeCode } from './claude-code.mjs';
 import { codex } from './codex.mjs';
 import { genericCli } from './generic-cli.mjs';
@@ -12,6 +12,28 @@ import { Blocked, Refused, mailPrompt, readAnswer } from './interface.mjs';
 import { remoteA2a } from './remote-a2a.mjs';
 
 const MAIL_MINUTES = 15;
+
+/** Preserve the exact request and its author even if later chatter fills the context window. */
+export function mailContext(messages, requestId) {
+  const byId = new Map(messages.map(m => [m.id, m]));
+  const selected = new Map();
+  let remaining = 24_000;
+  function add(m) {
+    if (!m || selected.has(m.id) || selected.size >= 30) return;
+    const block = `#${m.id} ${m.from} (${m.trust}): ${m.body}`;
+    const cost = block.length + (selected.size ? 2 : 0);
+    if (cost > remaining) return;
+    remaining -= cost;
+    selected.set(m.id, block);
+  }
+  const request = byId.get(requestId);
+  if (!request) throw new Error('Missing addressed message in its thread');
+  add(request);
+  add(byId.get(request.re));
+  add(byId.get(request.thread));
+  for (let i = messages.length - 1; i >= 0 && selected.size < 30; i--) add(messages[i]);
+  return messages.filter(m => selected.has(m.id)).map(m => selected.get(m.id)).join('\n\n');
+}
 
 /** Builds the driver for every agent that has one: { name: { driver, settings } }. */
 export function loadDrivers(config, { home, tokens = {}, isRestricted, configDir } = {}) {
@@ -63,16 +85,20 @@ export function startWorker(db, agents, { host = hostname(), pollMs = 1000, leas
     }
   };
 
-  /** live_only: asks the agent's open session through the room, and takes its reply in the thread as the result. */
+  /** Multiple open requests can share a thread and a recipient. Only the response to this dispatch counts. */
   function startLive(name, driver, task) {
-    const request = task.reply ? `The answer to your question: ${task.reply}` : `You have a task from ${task.requester}, tier ${task.action_tier}. Read the first message of this thread with forum_history, do what it reasonably asks,`;
+    const original = taskRequest(db, task);
+    if (!original) throw new Refused('The original request could not be identified. Please send it again.');
+    const request = task.reply ? `The answer to your question: ${task.reply}` : `You have a task from ${task.requester}, tier ${task.action_tier}. Read message #${original} in this thread with forum_history. Only act on that request within your permissions.`;
     const sent = announce(db, task, { sender: SYSTEM, to: name, body: `${request}\n\nReply to this message with the result. To ask something first, start your reply with NEEDS_INPUT:` });
     markMail(db, name, sent); // It is meant for the open session, so it must not start a separate run.
     let timer;
     const done = new Promise((resolve, reject) => {
       timer = setInterval(() => {
         try {
-          const reply = db.prepare('SELECT id, body FROM messages WHERE thread = ? AND sender = ? AND id > ? ORDER BY id LIMIT 1').get(task.thread_id, name, sent);
+          const reply = db.prepare(`SELECT id, body FROM messages WHERE thread = ? AND community = ? AND sender = ? AND re = ?
+            AND id > ? AND (recipient IS NULL OR recipient = ? OR recipient = ?) AND trust_level != 'untrusted_artifact' ORDER BY id LIMIT 1`)
+            .get(task.thread_id, task.community, name, sent, sent, task.requester, SYSTEM);
           if (!reply) return;
           const answer = readAnswer(reply.body);
           resolve(answer.question ? answer : { ok: true, summary: answer.summary, note: `Done. The result is in #${reply.id}.` });
@@ -109,10 +135,10 @@ export function startWorker(db, agents, { host = hostname(), pollMs = 1000, leas
 
   /** Answers one message. The agent sees that thread only, so nothing from another community can end up in its reply. */
   async function answerMail(name, { driver, settings }, mail, wakeId) {
-    const { messages } = readThread(db, name, mail.thread);
-    const thread = messages.slice(-30).map(m => `#${m.id} ${m.from} (${m.trust}): ${m.body}`).join('\n\n').slice(-24_000);
-    const task = { id: `mail-${wakeId}`, target: name, requester: mail.sender, action_tier: 0, target_mode: 'fresh', workspace: null, community: mail.community, input_prompt: '', prompt: mailPrompt(name, mail, thread) };
     try {
+      const { messages } = readThread(db, name, mail.thread);
+      const thread = mailContext(messages, mail.id);
+      const task = { id: `mail-${wakeId}`, target: name, requester: mail.sender, action_tier: 0, target_mode: 'fresh', workspace: null, community: mail.community, input_prompt: '', prompt: mailPrompt(name, mail, thread) };
       const run = await driver.start(task), { ok, summary, question } = await supervise({ driver, settings }, task, run.done, { minutes: MAIL_MINUTES }), body = (question ?? summary ?? '').trim();
       if (!ok && !question) console.error(`agentmesh: ${name} could not answer message #${mail.id}: ${body}`);
       else if (body && body !== 'NO_REPLY') post(db, name, { re: mail.id, body: body.slice(0, MAX_BODY), to: /^@([a-z0-9][a-z0-9-]{0,31})(?![a-z0-9-])/.exec(body)?.[1] });

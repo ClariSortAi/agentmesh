@@ -39,12 +39,21 @@ export function transition(db, task, state, set = {}) {
   return taskById(db, task.id);
 }
 
+/** A context may contain many tasks. Older tasks have no creation pointer, so require a unique matching post. */
+export function taskRequest(db, task) {
+  const id = latest(db, task.id, 'created')?.message;
+  if (id) return id;
+  const rows = db.prepare('SELECT id FROM messages WHERE thread = ? AND community = ? AND sender = ? AND body = ? LIMIT 2')
+    .all(task.thread_id, task.community, task.requester, task.input_prompt.slice(0, MAX_BODY));
+  return rows.length === 1 ? rows[0].id : null;
+}
+
 /**
  * Replies in the task's thread, one hop further than the task itself (a person's reply starts again at 0). Address the target only
  * by leaving `to` null: the queue already delivers the task to it, and an addressed message would start a second run.
  */
 export function announce(db, task, { sender = task.target, to = task.requester, body, trust = trustOf(sender) }) {
-  return insertMessage(db, { sender, recipient: to, re: task.thread_id, community: task.community, body: body.slice(0, MAX_BODY), hops: sender === OWNER ? 0 : task.chain_hops + 1, trust });
+  return insertMessage(db, { sender, recipient: to, re: taskRequest(db, task) ?? task.thread_id, community: task.community, body: body.slice(0, MAX_BODY), hops: sender === OWNER ? 0 : task.chain_hops + 1, trust });
 }
 
 export const unlock = (db, id) => db.prepare('DELETE FROM workspace_locks WHERE task_id = ?').run(id);
@@ -128,7 +137,7 @@ export function delegate(db, me, { target, prompt, skill = null, contextId, thre
       VALUES (:id, :context, :thread, :me, :target, :skill, :room, :trust, :tier, :targetMode, :sessionId, :folder, :state, :prompt, :hops, :ttl, :now, :now)`)
       .run({ id, context: contextId ?? randomUUID(), thread: prior?.thread_id ?? message, me, target, skill, room, trust: trustOf(me), tier, targetMode, sessionId, folder,
         state: verdict === 'ask' ? 'input_required' : 'submitted', prompt, hops, ttl: now + QUEUE_TTL_MS, now });
-    addEvent(db, id, 'created', me, null, surface);
+    addEvent(db, id, 'created', me, { message }, surface);
     if (key) db.prepare('INSERT OR REPLACE INTO ingested_keys (key, source, task_id, at) VALUES (?, ?, ?, ?)').run(key, me, id, now);
     if (verdict === 'ask') {
       addEvent(db, id, 'input_required', SYSTEM, { kind: 'approval', prompt: reason });

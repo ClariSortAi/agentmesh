@@ -154,9 +154,15 @@ export function readThread(db, me, id) {
  */
 export function withReceipts(db, messages) {
   const cursor = db.prepare('SELECT seen FROM agents WHERE name = ?'), handled = db.prepare('SELECT 1 FROM ingested_keys WHERE key = ?');
+  const byId = new Map(messages.map(m => [m.id, m])), answered = new Set();
+  for (const reply of messages) {
+    const request = byId.get(reply.re);
+    if (request && reply.id > request.id && reply.thread === request.thread && reply.community === request.community
+      && reply.from === request.to && (!reply.to || reply.to === request.from)) answered.add(request.id);
+  }
   return messages.map(m => {
     if (!m.to || m.to === OWNER || m.to === SYSTEM) return m;
-    if (messages.some(x => x.id > m.id && x.from === m.to)) return { ...m, receipt: 'answered' };
+    if (answered.has(m.id)) return { ...m, receipt: 'answered' };
     return { ...m, receipt: (cursor.get(m.to)?.seen ?? 0) >= m.id || handled.get(`wake:${m.to}:${m.id}`) ? 'read' : 'waiting' };
   });
 }

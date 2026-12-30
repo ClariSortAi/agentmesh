@@ -117,7 +117,9 @@ test('a message to an agent shows whether it was read, and who answers without b
   assert.deepEqual(await receipts(), { alpha: 'waiting', beta: 'waiting', gamma: 'waiting', delta: 'waiting' }, 'one that never connected waits too');
   inbox(db, 'beta');
   markMail(db, 'gamma', history(db, OWNER).find(m => m.to === 'gamma').id);
-  post(db, 'delta', { re: id, body: 'I can take the second part' });
+  post(db, 'delta', { re: id, body: 'Reading the thread' });
+  assert.equal((await receipts()).delta, 'waiting', 'a general comment does not answer an addressed question');
+  post(db, 'delta', { re: history(db, OWNER).find(m => m.to === 'delta').id, body: 'I can take the second part' });
   assert.deepEqual(await receipts(), { alpha: 'waiting', beta: 'read', gamma: 'read', delta: 'answered' }, 'a run that the worker started counts as reading');
   assert.ok((await get(`/api/threads/${id}`)).messages.filter(m => !m.to).every(m => !('receipt' in m)), 'a post to everyone has none');
 
