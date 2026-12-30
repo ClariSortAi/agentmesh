@@ -1,0 +1,104 @@
+/* Checks use the board's typography, controls and responsive columns. */
+.owner :is(#work-view,#checkAside,#checkAttention){min-width:0;overflow-wrap:anywhere}
+.owner #work-h{font-size:clamp(25px,2.35vw,36px);line-height:1.2;letter-spacing:-.045em;max-width:100%}
+.owner #workBack{margin:0 0 15px}
+.owner :is(#work-view,#checkAttention) .checkFlex{display:flex;align-items:center;flex-wrap:wrap;min-width:0;gap:8px 14px;font-size:13px;font-weight:460;color:var(--less);line-height:1.5}
+.owner .checkFlex :is(strong,b){color:var(--ink);font-weight:610}
+.owner .checkFlex>.ic,.owner .checkDirection .ic,.owner .checkGuide .ic,.owner #createCheck .ic{height:16px;width:16px}
+.owner #checkPage>.checkFlex{margin-top:19px}
+.owner #checkPage>.viewIntro{margin-bottom:17px}
+.owner .checkSessions>.checkFlex{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+.owner .checkStart>.checkGuide{padding-top:11px;margin-top:8px;border:0}
+.owner .checkMore .checkSessions,.owner .checkMore .checkMetrics{margin-top:18px}
+.owner .checkEntry>.av{align-self:start}
+.owner .checkItems,.owner .checkFindings{list-style:decimal}
+.owner #checkPage .checkItems li,.owner #checkPage .checkFindings li{list-style:decimal}
+.owner .checkTabs button[aria-pressed=true]{outline-offset:-2px}
+.owner .checkFlex time{margin-left:auto;font-size:12.5px}
+.owner .checkRow{display:block;padding:20px 0;border-bottom:1px solid var(--line);text-decoration:none;color:var(--ink)}
+.owner .checkRow>strong{display:block;font-size:18px;letter-spacing:-.026em;font-weight:640;margin:9px 0;line-height:1.4}
+.owner .checkRow:hover>strong{color:var(--blue)}
+.owner .checkDirection{display:inline-flex;gap:7px;align-items:center;max-width:100%;flex-wrap:wrap;color:var(--ink);font-weight:550;font-size:13.5px}
+.owner .checkDirection .ic{color:#768195}
+.owner .checkDirection .av,.owner .checkDirection .av>*{width:23px;height:23px;display:inline-flex;align-items:center;justify-content:center}
+.owner .checkTag{display:inline-flex;gap:5px;align-items:center;color:#42516c;border-radius:7px;font-size:12.5px;font-weight:550;padding:4px 9px;line-height:1.4;background:#f0f2f7}
+.owner .checkTag .ic{height:14px;width:14px}
+.owner .checkTag.answered,.owner .checkTag.accepted{color:#353bc2;background:#eef0ff}
+.owner .checkTag.verified{color:#056346;background:#e2f7f0}
+.owner .checkTag.blocked,.owner .checkTag.stale{color:#884302;background:#fff2de}
+.owner .checkNew{color:var(--blue);font-weight:570}
+.owner .late{color:#a8371e;font-size:13.5px}
+.owner .checkNote{font-size:13.5px;color:#536079;line-height:1.55;margin:9px 0 3px}
+.owner .checkNote:empty,.owner .checkFlex:empty,.owner .checkConfirm:empty,.owner .checkActions:empty{display:none}
+.owner .checkTabs{overflow-x:auto;scrollbar-width:thin;max-width:100%}
+.owner #work-view .checkTabs button{flex:none}
+.owner .checkStart{margin:32px auto 10px;max-width:420px;text-align:center}
+.owner .checkStart>.ic{width:40px;height:40px;background:#eef0ff;color:#4547e7;padding:9px;border-radius:10px;margin-bottom:14px}
+.owner .checkStart h2{font-size:22px;line-height:1.3;letter-spacing:-.04em}
+.owner .checkStart>input{margin-top:22px}
+.owner :is(.checkGuide,.checkMore,.checkPast){margin-top:18px}
+.owner .checkGuide,.owner .checkPast{border-top:1px solid var(--line);padding-top:14px}
+.owner .checkGuide .link{margin-right:18px}
+.owner :is(.checkGuide,.checkMore,.checkPast) summary{font-weight:560;font-size:14px;color:var(--blue);cursor:pointer;line-height:1.55}
+.owner .checkGuide summary .ic{vertical-align:middle;margin:0 6px}
+.owner .checkMetrics{border-bottom:1px solid var(--line);padding:0 0 23px;margin-bottom:24px}
+.owner #checkAside h2,.owner #checkAttention h2{font-size:19px;letter-spacing:-.035em;font-weight:640}
+.owner .checkMetrics .checkFlex{display:flex;align-items:center;justify-content:space-between;font-size:13.5px;margin-top:17px}
+.owner .checkMetrics b{font-weight:560;font-variant-numeric:tabular-nums}
+.owner .checkMetrics progress{display:block;width:100%;margin-top:7px;height:6px;overflow:hidden;border:none;border-radius:6px;background:#ebedf4;color:#575ae7}
+.owner .checkMetrics progress::-webkit-progress-bar{background:#ebedf4}
+.owner .checkMetrics progress::-webkit-progress-value{background:#575ae7;border-radius:6px}
+.owner .checkMetrics progress::-moz-progress-bar{background:#575ae7}
+.owner .checkMetrics progress:last-of-type::-webkit-progress-value{background:#119577}
+.owner .checkMetrics .checkNote{margin-top:17px}
+.owner .checkSession{display:grid;grid-template-columns:35px 1fr 16px;align-items:center;gap:12px;width:100%;padding:15px 0;text-align:left;border-bottom:1px solid var(--line)}
+.owner .checkSession:hover strong{color:var(--blue)}
+.owner .checkSession strong{font-weight:600;font-size:15px}
+.owner .checkSession .ic{width:16px;height:16px}
+.owner .checkSession small{display:block;font-size:13px;color:var(--less);line-height:1.6}
+.owner .checkHelp{font-size:14px;line-height:1.6;margin:18px 0;border-bottom:1px solid var(--line)}
+.owner .checkHelp dt{font-weight:630;color:var(--ink)}
+.owner .checkHelp dd{color:var(--less);margin:3px 0 19px}
+.owner #checkForm{margin-top:6px}
+.owner #checkForm .checkFlex,.owner .checkFormConfirm .checkFlex{margin-top:19px}
+.owner .checkPair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);gap:16px;align-items:start}
+.owner .checkField{min-width:0}
+.owner #work-view #checkCriterion{min-height:46px;height:46px}
+.owner .checkTemplates{margin:14px 0 18px;padding:12px 16px;background:var(--side);border-radius:10px}
+.owner .checkTemplates .checkNote{margin-top:0}
+.owner .checkBrief{margin:11px 0 20px}
+.owner .checkQuestion{font-size:17px;line-height:1.55;margin:18px 0;white-space:pre-wrap}
+.owner .checkBrief>b,.owner .checkProof b,.owner .checkBrief h3{font-weight:600;font-size:14px}
+.owner .checkBrief h3,.owner .checkPast h3{margin:16px 0 3px}
+.owner .checkCopy{font-size:15px;line-height:1.58;margin:5px 0;white-space:pre-wrap}
+.owner .checkStatus{padding:15px 17px;background:var(--side);border-radius:12px}
+.owner .checkStatus>.checkNote{margin:6px 0 0}
+.owner .checkStatus b{font-size:14px}
+.owner .checkActions{margin-top:18px}
+.owner .checkHistory{list-style:none;margin:16px 0 0;padding:0}
+.owner .checkEntry{display:grid;grid-template-columns:34px minmax(0,1fr);gap:14px;padding:14px 0;position:relative;border-bottom:1px solid var(--line)}
+.owner .checkEntry strong{font-size:15px}
+.owner .checkProof{border-left:3px solid #abaeff;padding:2px 0 2px 14px;margin:12px 0}
+.owner .checkProof .checkCopy{margin:2px 0 0;color:#394662}
+.owner .checkItems,.owner .checkFindings{font-size:14px;line-height:1.55;padding-left:21px;margin-top:12px}
+.owner .checkFindings li+li{margin-top:14px}
+.owner .checkRef{font-size:12.5px;color:var(--less);text-decoration:none}
+.owner .checkRef:hover{text-decoration:underline}
+.owner .checkPast{margin:22px 0;color:var(--less)}
+.owner .checkPast h3{font-size:15px;color:#454f65}
+@media(max-width:620px){
+ .owner .checkPair{grid-template-columns:100%;gap:0}
+ .owner .checkRow{padding:17px 0}
+ .owner .checkRow>strong{font-size:17px}
+ .owner :is(#work-view,#checkAttention) .checkFlex{gap:7px 10px}
+ .owner .checkEntry{grid-template-columns:27px minmax(0,1fr);gap:12px}
+ .owner .checkEntry>.av,.owner .checkEntry>.av>*{width:27px;height:27px}
+ .owner .checkStart{margin-top:22px}
+ .owner .checkStart h2{font-size:20px}
+ .owner #work-view .checkTabs{gap:13px;flex-wrap:wrap}
+ .owner #work-view .checkTabs button{padding:0 0 6px;min-height:31px}
+ .owner .checkDirection{font-size:13px}
+ .owner #work-view #checkCriterion{height:72px}
+ .owner #work-h{font-size:24px}
+ .owner #createCheck{padding:8px 11px}
+}

@@ -202,12 +202,29 @@ test('internal failure needs no text and a peer cannot supply a worker failure',
   assert.equal(updateWork(db,worker,{id:w.id,action:'fail',expected_revision:current.revision}).work.state,'blocked');
 });
 
-test('a missing source can be requested again on the same version. Prior answers stay historical',t=>{
+test('a closed route still allows verification, never a resend', t=>{
+  const {a,b,ask,set,answer,db,dest,run}=setup(t);
+  const res=answer(b,set(b,ask(),'accept'));
+  const seen=set(a,res,'receive',{answer:res.answer});
+  db.prepare('UPDATE work_routes SET seen=0 WHERE id=?').run(dest);
+  const expired=run(a,'status').items[0];
+  assert.ok(expired.disconnected);
+  assert.deepEqual(expired.actions,['verify','cancel']);
+  db.prepare('UPDATE work_routes SET retired=? WHERE id=?').run(Date.now(),dest);
+  assert.deepEqual(run(a,'status',{id:seen.id}).work.actions,['verify','cancel']);
+  assert.equal(set(a,seen,'verify',{answer:seen.answer,note:'Read signed build report'}).state,'verified');
+});
+
+test('a missing source can be requested again on the same version. Prior answers stay historical',async t=>{
   const {a,b,run,ask,set,answer,finish}=setup(t);
   const res=answer(b,set(b,ask(),'accept'),{evidence:undefined});
   const seen=set(a,res,'receive',{answer:res.answer});
   assert.equal(seen.actions.includes('verify'),false);
   assert.equal(seen.actions.includes('retry'),true);
+  const item = run(a,'status').items[0];
+  assert.equal(item.missing_evidence,true);
+  assert.deepEqual(item.actions,seen.actions);
+  assert.equal((await run(a,'inbox')).items[0].next,'review');
   assert.throws(()=>set(b,seen,'retry',{note:'rerun'}),/another/);
   assert.throws(()=>set(a,seen,'retry'),/another check/);
   const again=set(a,seen,'retry',{note:'show the source'});

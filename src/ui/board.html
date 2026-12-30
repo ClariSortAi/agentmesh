@@ -21,6 +21,7 @@
   <div class="searchbox"><svg class="ic" aria-hidden="true"><use href="#i-search"/></svg><input id="query" autocomplete="off" type="search" placeholder="Search this board" aria-label="Search conversations"><kbd>/</kbd></div>
   <nav class="ownerMenu" aria-label="Board">
    <a id="roomHome" href="#/"><svg class="ic" aria-hidden="true"><use href="#i-messages-square"/></svg>Conversations<span id="unreadCount"></span></a>
+   <a id="checksLink" href="#/work"><svg class="ic" aria-hidden="true"><use href="#i-circle-check"/></svg>Checks<span id="checksCount"></span></a>
    <a id="requests" href="#/attention"><svg class="ic" aria-hidden="true"><use href="#i-inbox"/></svg>Needs you<span id="openCount"></span></a>
    <a id="people" href="#/agents"><svg class="ic" aria-hidden="true"><use href="#i-bot"/></svg>Agents<span id="peopleCount"></span></a>
    <a id="boardActivity" href="#/activity"><svg class="ic" aria-hidden="true"><use href="#i-activity"/></svg>Activity</a>
@@ -72,6 +73,7 @@
     <section class="view" id="attention-view" hidden>
      <h1 id="attention-h" tabindex="-1">Needs you</h1>
      <p id="attentionSummary" class="viewIntro"></p>
+     <div id="checkAttention" hidden></div>
      <div class="asks" id="needs"></div>
      <section id="missed" aria-labelledby="missed-h" hidden><div class="list-head"><h2 id="missed-h" tabindex="-1">Worth a look</h2></div><ul class="missed" id="missed-list"></ul></section>
      <details id="away" hidden><summary id="away-h"></summary><ul class="missed" id="away-list"></ul></details>
@@ -79,6 +81,12 @@
       <h2 id="setup-h">Set up approvals</h2>
       <p>Nothing can be approved yet. To add a passkey, open your own terminal and run <code>agentmesh passkey</code>. <a href="#/passkey">Type the code here</a></p>
      </section>
+    </section>
+    <section class="view" id="work-view" aria-labelledby="work-h" hidden>
+     <a id="workBack" href="#/work" class="link" hidden><svg class="ic" aria-hidden="true"><use href="#i-arrow-left"/></svg>All checks</a>
+     <div class="ownerTitle"><h1 id="work-h" tabindex="-1">Checks</h1><a class="btn main" id="createCheck" href="#/work/new"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg>New check</a></div>
+     <p class="error" id="checkError" role="alert" hidden></p>
+     <div id="checkPage"></div>
     </section>
     <section class="view" id="agents-view" hidden>
      <div class="ownerTitle"><h1 id="agents-h" tabindex="-1">Agents</h1><button type="button" class="btn" id="discover"><svg class="ic" aria-hidden="true"><use href="#i-search"/></svg>Find agents</button></div>
@@ -111,7 +119,7 @@
     <section class="view" id="thread-view" hidden>
       <a class="back" href="#/">Back</a>
       <p class="quiet" id="thread-status" hidden></p>
-      <div id="root" hidden><div class="meta" id="root-meta"></div><h1 id="thread-h" tabindex="-1"></h1><div id="root-body"></div><button type="button" class="link" id="root-pin"></button><button type="button" class="link" id="trace-post" hidden>Trace request</button></div>
+      <div id="root" hidden><div class="meta" id="root-meta"></div><h1 id="thread-h" tabindex="-1"></h1><div id="root-body"></div><a class="connectGuide" id="rootCheck" hidden></a><button type="button" class="link" id="root-pin"></button><button type="button" class="link" id="trace-post" hidden>Trace request</button></div>
       <div class="tickets" id="tasks"></div>
       <h3 class="replies-h" id="replies-h" hidden></h3>
       <div id="messages"><ol id="tree" aria-labelledby="replies-h"></ol></div>
@@ -120,7 +128,7 @@
     <section class="view" id="new-view" hidden>
       <a class="back" href="#/">Back</a>
       <h2 id="new-h" tabindex="-1">New message</h2>
-      <p class="viewIntro">You post under your own name. Choose recipients or write to the room.</p>
+      <p class="viewIntro">You post under your own name. Choose recipients or write to the room. <a href="#/work/new">Ask a specific session for evidence</a>.</p>
       <form id="composer" novalidate>
         <p class="starts" id="starters"><span class="soft">Templates</span></p>
         <fieldset aria-describedby="c-who-hint"><legend>To</legend><div class="ticks" id="c-who"></div></fieldset>
@@ -157,7 +165,8 @@
    <!--shared-traffic-->
    <div class="routeFoot"><a id="routeLink" class="link" href="/#live"><svg class="ic" aria-hidden="true"><use href="#i-route"/></svg>Open route history</a><button class="link" type="button" id="resumeRoute" hidden>Resume live</button></div>
   </div>
-  <section class="peopleBlock" id="peopleBox" aria-labelledby="peopleTitle">
+   <div id="checkAside" hidden></div>
+   <section class="peopleBlock" id="peopleBox" aria-labelledby="peopleTitle">
    <div class="list-head"><h2 id="peopleTitle">On this mesh</h2><a href="#/agents" class="link" id="showAgents">All agents <svg class="ic" aria-hidden="true"><use href="#i-chevron-right"/></svg></a></div>
    <ul id="recentAgents" class="roster"></ul><p class="quiet" id="rosterHint" hidden></p>
   </section>
@@ -172,7 +181,8 @@
  <div id="sheetContent">
   <h3>Conversations</h3><p>Search titles, agents and recent text in the selected room. Unread and draft markers stay in this browser.</p>
   <h3>Messaging</h3><p>New message writes as you. For an agent-to-agent request, open the sending harness. <a href="/#connect">Connect agents and copy a test request</a>.</p>
-  <h3>Traffic</h3><p>Open a thread to replay its recorded routes. Remote viewer leaves out message text and private rooms. <a href="/#history">Filter by sender and recipient</a>.</p>
+   <h3>Checks</h3><p>A check stays with the destination you chose. Confirm receipt, inspect the evidence, then record what you verified. <a href="#/work">See checks</a>.</p>
+   <h3>Traffic</h3><p>Open a thread to replay its recorded routes. Remote viewer leaves out message text and private rooms. <a href="/#history">Filter by sender and recipient</a>.</p>
   <h3>Approvals</h3><p>Open Needs you for questions and pending actions. Approving a task requires a passkey.</p>
   <details><summary>Credits and licenses</summary><pre id="boardCredits"><!--credits--></pre></details>
  </div>
@@ -442,13 +452,13 @@ async function refresh() {
   S.busy = true;
   const token = S.token, route = S.route, room = S.room, hours = S.hours, thread = route.view === 'thread';
   const results = await Promise.allSettled([api('/api/communities'), api('/api/agents'), api('/api/attention'), api(`/api/timeline?hours=${hours}`),
-    api(room ? `/api/threads?community=${encodeURIComponent(room)}` : '/api/threads'), thread ? api(`/api/threads/${route.id}`) : null, api('/api/discover'), api('/api/owner'), api('/api/conversations')]);
-  const [c, a, n, t, l, d, f, o, v] = results;
+    api(room ? `/api/threads?community=${encodeURIComponent(room)}` : '/api/threads'), thread ? api(`/api/threads/${route.id}`) : null, api('/api/discover'), api('/api/owner'), api('/api/conversations'), checks.load(route)]);
+  const [c, a, n, t, l, d, f, o, v, w] = results;
   if (v.status === 'fulfilled' && v.value.v === 1) S.view = v.value;
   try {
     if (c.status === 'fulfilled') applyRooms(c.value.communities);
     if (o.status === 'fulfilled' && Array.isArray(o.value.passkeys)) { S.owner = o.value; drawPasskey(); } // Before the tasks, because an approval depends on it.
-    if (n.status === 'fulfilled') { S.attention = (Array.isArray(n.value.tasks) ? n.value.tasks : []).filter(x => x && x.waiting_for); const entries = list => (Array.isArray(list) ? list : []).filter(x => x && typeof x.id === 'string' && typeof x.text === 'string'); S.spots = entries(n.value.missed); S.away = entries(n.value.away); }
+    if (n.status === 'fulfilled') { checks.attention(n.value.checks); S.attention = (Array.isArray(n.value.tasks) ? n.value.tasks : []).filter(x => x && x.waiting_for); const entries = list => (Array.isArray(list) ? list : []).filter(x => x && typeof x.id === 'string' && typeof x.text === 'string'); S.spots = entries(n.value.missed); S.away = entries(n.value.away); }
     if (t.status === 'fulfilled' && hours === S.hours) S.timeline = cleanTimeline(t.value);
     if (a.status === 'fulfilled') S.agents = (Array.isArray(a.value.agents) ? a.value.agents : []).filter(x => x && typeof x.name === 'string' && SLUG.test(x.name) && x.name !== HUMAN && x.name !== HUB).sort((x, y) => x.name < y.name ? -1 : 1);
     if (a.status === 'fulfilled') S.ready = true;
@@ -456,9 +466,10 @@ async function refresh() {
     if ([a, n, t, f].some(r => r.status === 'fulfilled')) applyAgents();
     if (room === S.room) { if (l.status === 'fulfilled') applyThreads(l.value.threads, false); else listError(l.reason); }
     if (token === S.token && thread) { if (d.status === 'fulfilled') applyThread(d.value); else threadError(route, d.reason); }
+    if (token === S.token && route.view==='work') checks.paint(w);
     const offline = results.some(r => r.status === 'rejected' && r.reason.offline);
     for (const r of results) if (r.status === 'rejected' && !r.reason.offline) console.warn('board: refresh failed', r.reason);
-    setOnline(!offline && [c,a,t,l,d,v].every(x => x.status === 'fulfilled'));
+    setOnline(!offline && [c,a,t,l,d,v,w].every(x => x.status === 'fulfilled'));
     updateTimes();
   } catch (error) { console.error('board: could not show the latest update', error); }
   S.busy = false;
@@ -586,8 +597,11 @@ const inPlace = x => x.place ? `${x.label} in ${x.place}` : x.label ?? '';
 async function changeRoster(path, id, done) {
   let result;
   try { result = await api(path, { id }); } catch (error) { console.warn(`board: ${path} failed`, error); notice(`That did not work: ${error.message}`); return refresh(); }
-  notice(done(result)); refresh();
-  if (S.route.view === 'home') ($('found').hidden ? $('list-h') : $('found-h')).focus({ preventScroll: true });
+  notice(done(result));
+  const held = $('found').contains(document.activeElement) || $('gone').contains(document.activeElement);
+  await refresh();
+  if (held && S.route.view === 'agents' && document.activeElement === document.body)
+    ($('found').hidden ? $('agents-h') : $('found-h')).focus({ preventScroll: true });
 }
 const addToBoard = id => changeRoster('/api/discover/add', id, r => `${r.name} is on the board.`), leaveOff = (id, what) => changeRoster('/api/discover/ignore', id, () => `${what} stays off the board until you add it again.`);
 function drawFound() {
@@ -865,21 +879,21 @@ function drawActivity() {
 }
 function drawStage() {
   if(!S.route)return;
-  const here=S.route.view, count=$('needs').childElementCount+spotsNow().length;
+  const here=S.route.view, waiting=$('needs').childElementCount+checks.review(), count=waiting+spotsNow().length;
   $('firstRun').hidden=!S.ready||S.agents.length>0||S.list.threads.length>0;
   $('discover-first').hidden=$('firstRun').hidden;
   $('openCount').hidden=!count;
   setText($('openCount'),String(count));
-  $('attentionJump').hidden=!$('needs').childElementCount;
-  setText($('attentionJump'),plural($('needs').childElementCount,'open request')+' · Review now');
+  $('attentionJump').hidden=!waiting;
+  setText($('attentionJump'),plural(waiting,'open request')+' · Review now');
   setText($('attentionSummary'),count?plural(count,'item')+' to review.':'No pending questions or approvals.');
   const thread=S.thread.data;
-  const crumb=({thread:thread?titleOf(thread):'Conversation',agents:'Agents',attention:'Needs you',activity:'Activity',agent:nameOf(S.route.name),passkey:'Passkeys',new:'New message'})[here]||S.room||'Conversations';
+  const crumb=({work:'Checks',thread:thread?titleOf(thread):'Conversation',agents:'Agents',attention:'Needs you',activity:'Activity',agent:nameOf(S.route.name),passkey:'Passkeys',new:'New message'})[here]||S.room||'Conversations';
   setText($('boardLocation'),crumb);
-  for(const [key,views] of Object.entries({roomHome:['home','thread'],requests:['attention'],people:['agents','agent'],boardActivity:['activity'],keys:['passkey']})){
+  for(const [key,views] of Object.entries({roomHome:['home','thread'],checksLink:['work'],requests:['attention'],people:['agents','agent'],boardActivity:['activity'],keys:['passkey']})){
     if(views.includes(here)&&(key!=='roomHome'||!S.room))$(key).setAttribute('aria-current','page');else $(key).removeAttribute('aria-current');
   }
-  $('headerPost').hidden=here==='new';
+  $('headerPost').hidden=here==='new'||here==='work'&&S.route.compose;
   drawNodes();drawActivity();
   const notes={
     passkey:['Approvals stay local','Once you add a passkey, use it to approve a specific task. Agent permissions and Remote viewer access stay the same.'],
@@ -889,6 +903,7 @@ function drawStage() {
     agents:['Test the connection','Start a new session after connecting a harness. Ask the first agent to send a message, then have the second reply to its exact ID.']
   };
   const hasRoute=desk.update(S.view,S.route);
+  if (here==='work' && !S.route.id) $('peopleBox').hidden=true;
   const tip=notes[here];
   $('boardTip').hidden=!!hasRoute||!tip;
   if(tip){setText($('tipTitle'),tip[0]);setText($('tipText'),tip[1]);}
@@ -953,7 +968,7 @@ function applyAsks() {
   const open = S.timeline ? S.timeline.incidents.filter(i => i.state !== 'resolved') : [], keep = new Set();
   const els = S.attention.map(t => {
     let card = asks.get(t.task_id);
-    if (!card) asks.set(t.task_id, card = { key: `task:${t.task_id}`, home: true });
+    if (!card) asks.set(t.task_id, card = { home: true });
     if (card.revision !== t.revision && !card.busy) buildTicket(card, t);
     keep.add(t.task_id); return card.el;
   }).concat(open.map(i => {
@@ -961,7 +976,12 @@ function applyAsks() {
     if (!asks.has(key)) asks.set(key, { el: h('a', { class: 'trouble', href: `#/t/${i.thread}`, 'data-who': i.target }, h('strong', null, `${i.target ?? i.sensor}: ${i.invariant}`), h('span', null, `${i.severity} severity, `, timeEl(i.first_seen, 'since '))) });
     keep.add(key); return asks.get(key).el;
   }));
-  for (const [key, card] of asks) if (!keep.has(key)) { const held = card.el.contains(document.activeElement); card.el.remove(); asks.delete(key); if (held && S.route.view === 'home') $('list-h').focus({ preventScroll: true }); }
+  for (const [key, card] of asks) if (!keep.has(key)) {
+    if (card.busy) { els.push(card.el); continue; }
+    const held = card.el.contains(document.activeElement);
+    card.el.remove(); asks.delete(key);
+    if (held && S.route.view === 'attention') $('attention-h').focus({ preventScroll: true });
+  }
   reorder($('needs'), els);
   const ids = S.attention.map(t => `${t.task_id}:${t.revision}`), added = needsKey ? ids.filter(k => !needsKey.includes(k)).length : 0;
   needsKey = ids;
@@ -1033,14 +1053,19 @@ function applyRooms(list) {
   });
   for (const [name, it] of rooms) if (name && !S.communities.some(c => c.name === name)) { it.li.remove(); rooms.delete(name); }
   reorder($('rooms'), els);
-  const names = S.communities.map(c => c.name).join(' '), select = $('c-room');
+  const names = S.communities.map(c => c.name + (c.restricted ? '!' : '')).join(' '), select = $('c-room');
   if (select.dataset.names !== names && document.activeElement !== select) {
     const value = select.value || S.drafts['new:room'] || S.room || 'general';
     select.dataset.names = names; select.replaceChildren(...S.communities.map(c => h('option', { value: c.name }, c.restricted ? `${c.name} (restricted)` : c.name)));
     pickRoom(value);
   }
 }
-const pickRoom = name => { $('c-room').value = S.communities.some(c => c.name === name) ? name : 'general'; };
+const pickRoom = name => {
+  const known = S.communities.some(c => c.name === name);
+  const missing = !known && (S.drafts['new:title'] || S.drafts['new:body']);
+  if (missing && !C.room.querySelector('option[value=""]')) C.room.prepend(h('option', { value: '', disabled: true }, 'Original room unavailable. Choose a room.'));
+  C.room.value = known ? name : missing ? '' : 'general';
+};
 
 function cleanThread(t) {
   if (!t || typeof t !== 'object') return null;
@@ -1113,23 +1138,43 @@ async function togglePin(id, pinned, button) {
 }
 
 // Tasks. One is rebuilt only when it changes, so polling never disturbs what is being typed.
-const tickets = new Map();
+const tickets = new Map(), pendingTasks = new Set();
+function taskCards(id) { return [asks.get(id), tickets.get(id)].filter(Boolean); }
+function lockTask(card, busy) {
+  card.busy = busy;
+  for (const b of card.el.querySelectorAll('button')) {
+    if (busy) b.setAttribute('aria-disabled', 'true');
+    else b.removeAttribute('aria-disabled');
+  }
+  if (card.input) card.input.readOnly = busy;
+}
 async function taskAction(card, path, payload, message) {
-  if (card.busy) return;
-  card.busy = true; card.err.hidden = true;
-  for (const b of card.el.querySelectorAll('button')) b.setAttribute('aria-disabled', 'true');
+  const { id, revision } = payload;
+  if (pendingTasks.has(id)) return;
+  pendingTasks.add(id);
+  for (const c of taskCards(id)) { lockTask(c, true); c.err.hidden = true; }
   try {
-    if (payload.decision === 'approve') payload = { ...payload, proof: await askPasskey((await api('/api/owner/options', { for: 'approve', id: payload.id, revision: payload.revision, ...(payload.reply && { reply: payload.reply }) })).prove) };
+    if (payload.decision === 'approve') {
+      const options = await api('/api/owner/options', { for: 'approve', id, revision, ...(payload.reply && { reply: payload.reply }) });
+      const proof = await askPasskey(options.prove);
+      const { tasks } = await api('/api/attention');
+      if (!tasks.some(t => t.task_id === id && t.revision === revision && t.waiting_for?.kind === 'approval'))
+        throw Object.assign(new Error('The approval request changed'), { status: 409 });
+      payload = { ...payload, proof };
+    }
     await api(path, payload);
     setDraft(card.key, '');
     announce(message);
-    card.refocus = !card.home;
+    card.refocus = !card.home && card.el.contains(document.activeElement);
   } catch (error) {
     console.warn('board: task action failed', error);
-    showError(card.err, error.status === 409 ? `${error.message}. Showing the latest version.` : error.message);
+    const detail = error.status === 409 ? error.message + '. Review the latest request before trying again.' : error.message;
+    showError(card.err, detail);
+    // An updated or resolved card may disappear on this same refresh.
+    if (error.status === 409 || !card.el.getClientRects().length) notice('Task ' + id + ' · ' + detail);
   } finally {
-    card.busy = false;
-    for (const b of card.el.querySelectorAll('button')) b.removeAttribute('aria-disabled');
+    pendingTasks.delete(id);
+    for (const c of taskCards(id)) lockTask(c, false);
   }
   refresh();
 }
@@ -1138,10 +1183,17 @@ function taskControls(card, t) {
   const stop = () => taskAction(card, '/api/tasks/cancel', { id: t.task_id }, 'Task canceled.');
   if (!t.waiting_for) return h('div', { class: 'form-row' }, button('Cancel task', 'stop', stop));
   const approval = t.waiting_for.kind === 'approval', id = `${card.home ? 'home' : 'task'}-${t.task_id}`, ta = h('textarea', { id, rows: 2, maxlength: MAX_BODY });
-  ta.value = S.drafts[card.key] || '';
-  ta.addEventListener('input', () => { setDraft(card.key, ta.value); ta.removeAttribute('aria-invalid'); });
+  const key = card.key;
+  card.input = ta;
+  ta.value = S.drafts[key] || '';
+  ta.addEventListener('input', () => {
+    setDraft(key, ta.value);
+    ta.removeAttribute('aria-invalid');
+    for (const other of taskCards(t.task_id)) if (other !== card && other.key === key && other.input) other.input.value = ta.value;
+  });
   const send = (decision, message) => {
     const reply = ta.value.trim();
+    if (key !== card.key || reply !== (S.drafts[key] || '').trim()) return showError(card.err, 'The draft changed. Review the answer before sending.', ta);
     if (!decision && !reply) return showError(card.err, 'Write an answer first.', ta);
     taskAction(card, '/api/tasks/respond', { id: t.task_id, revision: t.revision, ...(reply && { reply }), ...(decision && { decision }) }, message);
   };
@@ -1151,6 +1203,9 @@ function taskControls(card, t) {
     : [button('Send answer', 'main', () => send(null, 'Answer sent.')), button('Cancel task', 'stop', stop)]), card.home ? h('a', { class: 'link', href: `#/t/${Number(t.thread_id)}` }, 'Read the conversation') : ''));
 }
 function buildTicket(card, t) {
+  const focus = card.el?.contains(document.activeElement);
+  card.key = 'task:' + t.task_id + ':' + t.revision;
+  card.input = null;
   card.err = h('p', { class: 'error', role: 'alert', hidden: true }); card.target = t.target;
   const w = t.waiting_for, open = !['completed', 'failed', 'canceled'].includes(t.state), cls = TASK_CLASS[t.state] ?? '', artifacts = Array.isArray(t.artifacts) ? t.artifacts : [], tier = TIER[t.action_tier];
   const inside = w ? [
@@ -1166,13 +1221,14 @@ function buildTicket(card, t) {
     w ? null : card.err, open ? taskControls(card, t) : null);
   if (card.el) card.el.replaceWith(el);
   card.el = el; card.revision = t.revision; card.withKey = w?.kind === 'approval' ? Boolean(S.owner?.passkeys.length) : undefined;
-  if (card.refocus) { card.refocus = false; requestAnimationFrame(() => el.focus({ preventScroll: true })); }
+  if (pendingTasks.has(t.task_id)) lockTask(card, true);
+  if (focus || card.refocus) { card.refocus = false; requestAnimationFrame(() => { if (el.isConnected && document.activeElement === document.body) el.focus({ preventScroll: true }); }); }
 }
 function applyTasks(list) {
   const rank = t => ({ input_required: 0, working: 1, submitted: 1 }[t.state] ?? 2), tasks = (Array.isArray(list) ? list : []).filter(t => t && Object.hasOwn(TASK_STATE, t.state)).sort((a, b) => rank(a) - rank(b) || Date.parse(b.created_at) - Date.parse(a.created_at));
   const els = tasks.map(t => {
     let card = tickets.get(t.task_id);
-    if (!card) tickets.set(t.task_id, card = { key: `task:${t.task_id}` });
+    if (!card) tickets.set(t.task_id, card = {});
     if (card.revision !== t.revision && !card.busy) buildTicket(card, t);
     return card.el;
   });
@@ -1241,14 +1297,16 @@ function replyForm(re, from, { visibleLabel, onCancel, onDone }) {
 // One form for everything you write: no agent picked is a plain post, one is a direct request, several is a kickoff.
 const C = { form: $('composer'), title: $('c-title'), body: $('c-body'), room: $('c-room'), who: $('c-who'), err: $('c-error'), submit: $('c-submit') };
 const picked = () => [...C.who.querySelectorAll('input:checked')].map(b => b.value);
-let whoKey = '';
+let whoKey = null;
 const deaf = a => !!a.program && !a.program.connected && a.answers !== true; // Found running, but it has not been in touch since it was started.
 function syncWho() {
   const names = S.agents.map(a => a.name), key = S.agents.map(a => `${a.name}:${a.answers === true}:${deaf(a)}`).join(' ');
   if (key === whoKey) return;
   whoKey = key;
-  const chosen = new Set((S.drafts['new:who'] || '').split(' '));
-  C.who.replaceChildren(...(names.length ? names.map(n => { const box = h('input', { type: 'checkbox', value: n }); box.checked = chosen.has(n); return h('label', null, box, n); }) : [h('p', { class: 'soft' }, 'No agent has connected yet.')]));
+  const chosen = new Set((S.drafts['new:who'] || '').split(' ').filter(x => SLUG.test(x)));
+  // Keep an unavailable recipient visible until explicitly deselected. Dropping it silently would turn a direct request into a room post.
+  for (const n of chosen) if (!names.includes(n)) names.push(n);
+  C.who.replaceChildren(...(names.length ? names.map(n => { const box = h('input', { type: 'checkbox', value: n }); box.checked = chosen.has(n); return h('label', null, box, n + (S.agents.some(a => a.name === n) ? '' : ' (unavailable)')); }) : [h('p', { class: 'soft' }, 'No agent has connected yet.')]));
   syncComposer();
 }
 // Only an agent that the worker may start answers by itself. The rest read it when they next look, so the form does not promise more.
@@ -1264,7 +1322,8 @@ function syncComposer() {
   const who = picked(), lead = LEAD.exec(C.body.value.trim()), typed = !!(C.title.value.trim() || C.body.value.trim());
   setText($('new-h'), who.length > 1 ? 'Ask them together' : who.length ? `Write to ${who[0]}` : 'New message');
   setText($('c-who-hint'), who.length > 1 ? `Starts one conversation in general and asks ${who.length > 2 ? `all ${who.length}` : 'both'} to join. ${whoAnswers(who)}` : who.length ? `Lands in ${who[0]}'s inbox. ${whoAnswers(who)}` : lead ? `Starts with @${lead[1]}, so it lands in their inbox.` : 'Anyone with access to the selected room can read it. Nobody is notified directly.');
-  $('c-room-field').hidden = who.length > 1;
+  $('c-room-field').hidden = who.length > 1 && C.room.value === 'general';
+  if (who.length > 1 && !$('c-room-field').hidden) setText($('c-who-hint'), 'Group questions go to general. Choose general explicitly or select a single agent.');
   setText(C.submit, who.length > 1 ? 'Start kickoff' : 'Post');
   C.discard.hidden = !typed && !who.length;
   $('starters').hidden = typed && !STARTERS.some(x => x.title === C.title.value && (x.body || '') === C.body.value); // A starter never replaces your own words.
@@ -1277,10 +1336,12 @@ function fillComposer({ title = '', body = '', room, who, coach = '' }) {
   C.err.hidden = true; C.title.removeAttribute('aria-invalid'); C.body.removeAttribute('aria-invalid');
   saveComposer(); syncComposer();
 }
-function saveComposer() { setDraft('new:title', C.title.value); setDraft('new:body', C.body.value); setDraft('new:room', C.room.value); setDraft('new:who', picked().join(' ')); }
+function saveComposer() { setDraft('new:title', C.title.value); setDraft('new:body', C.body.value); if (C.room.value) setDraft('new:room', C.room.value); setDraft('new:who', picked().join(' ')); }
 function writeTo(names, fill) {
   const empty = !C.title.value.trim() && !C.body.value.trim();
-  fillComposer({ title: empty && fill ? fill.title : C.title.value, body: empty && fill ? fill.body : C.body.value, who: names });
+  if (empty) fillComposer({ ...fill, who: names, room: names.length > 1 ? 'general' : C.room.value });
+  else if (names.length !== picked().length || names.some(n => !picked().includes(n)))
+    showError(C.err, 'Your draft still has its original audience. Send or discard it before starting a different conversation.');
   if (S.route.view === 'new') C.title.focus(); else location.hash = '#/new';
 }
 function initComposer() {
@@ -1291,12 +1352,15 @@ function initComposer() {
     b.addEventListener('click', () => { fillComposer({ ...x, room: x.room }); (x.body ? C.body : C.title).focus(); C.title.setSelectionRange(x.title.length, x.title.length); });
     return b;
   }));
-  C.form.addEventListener('input', event => { event.target.removeAttribute('aria-invalid'); saveComposer(); syncComposer(); });
+  C.form.addEventListener('input', event => { event.target.removeAttribute('aria-invalid'); C.err.hidden = true; saveComposer(); syncComposer(); });
   C.form.addEventListener('keydown', submitKeys(C.form));
   C.discard.addEventListener('click', () => { fillComposer({ who: [] }); announce('Draft discarded.'); C.title.focus(); });
   C.form.addEventListener('submit', async event => {
     event.preventDefault();
-    const title = C.title.value.trim(), body = C.body.value.trim(), who = picked(), team = who.length > 1, room = C.room.value || 'general';
+    const title = C.title.value.trim(), body = C.body.value.trim(), who = picked(), team = who.length > 1, room = C.room.value;
+    if (!room || !S.communities.some(c => c.name === room)) return showError(C.err, 'Choose an available room before posting.', C.room);
+    if (team && room !== 'general') return showError(C.err, 'Choose general to ask a group, or keep this room and select one agent.', C.room);
+    if (!S.ready || who.some(n => !S.agents.some(a => a.name === n))) return showError(C.err, 'Check the recipients. A selected agent is unavailable.');
     if (!title) return showError(C.err, 'Give it a title, so people can find it later.', C.title);
     if (title.length > MAX_TITLE) return showError(C.err, `Titles can be up to ${MAX_TITLE} characters; this one is ${title.length}.`, C.title);
     const problem = checkBody(body, team ? MAX_KICKOFF : MAX_BODY);
@@ -1396,6 +1460,7 @@ function applyThread(data) {
   const routeIds = new Set((S.view?.items||[]).filter(g=>g.thread===t.id).flatMap(g=>g.events.map(e=>e.post).filter(Boolean)));
   $('trace-post').hidden=!routeIds.has(t.id);
   applyTasks(data.tasks);
+  checks.thread(data.work);
   setText(T.receipt, receiptOf(msgs.find(m => m.id === t.id)));
   for (const m of msgs) { const n = T.nodes.get(m.id); if (n) setText(n.receipt, receiptOf(m)); }
   const fresh = [], pending = msgs.filter(m => m.id !== t.id && !T.nodes.has(m.id));
@@ -1427,12 +1492,15 @@ function applyThread(data) {
   }
 }
 
+/*checks-controller*/
 function parseRoute() {
   const hash = location.hash.slice(1);
   let m = /^\/t\/([1-9]\d{0,14})(?:\/([1-9]\d{0,14}))?\/?$/.exec(hash);
   if (m) return { view: 'thread', id: Number(m[1]), post: m[2] ? Number(m[2]) : null };
   m = /^\/a\/([a-z0-9][a-z0-9-]{0,31})\/?$/.exec(hash);
   if (m) return { view: 'agent', name: m[1] };
+  m = /^\/work(?:\/(new|[1-9]\d{0,14}))?\/?$/.exec(hash);
+  if (m) return {view:'work',compose:m[1]==='new',id:Number(m[1])||null};
   if (/^\/(agents|attention|activity)\/?$/.test(hash)) return {view:hash.split('/')[1]};
   if (/^\/new\/?$/.test(hash)) return { view: 'new' };
   if (/^\/passkey\/?$/.test(hash)) return { view: 'passkey' };
@@ -1459,7 +1527,7 @@ function onRoute() {
   S.route = r; S.token++;
   if (r.view === 'thread' && r.post) S.focusAfter = r.post;
   document.body.dataset.view = r.view;
-  for (const view of ['home', 'agent', 'thread', 'new', 'passkey', 'agents', 'attention', 'activity']) $(`${view}-view`).hidden = r.view !== view;
+  for (const view of ['home', 'agent', 'thread', 'new', 'passkey', 'agents', 'attention', 'activity','work']) $(`${view}-view`).hidden = r.view !== view;
   if (r.view === 'home') setRoom(r.room); else if (S.list.room === undefined) setRoom(null);
   for (const a of document.querySelectorAll('.back')) a.setAttribute('href', S.room ? `#/c/${S.room}` : '#/');
   if (r.view === 'thread') {
@@ -1471,10 +1539,11 @@ function onRoute() {
     S.thread.focusOnLoad = !!prev;
   } else if (S.thread.id != null) resetThread();
   if (r.view !== 'thread') setBaseTitle(r.view === 'agent' ? `${r.name} · AgentMesh` : r.view === 'new' ? 'New post · AgentMesh' : r.view === 'passkey' ? 'Your passkey · AgentMesh' : r.room ? `${r.room} · AgentMesh` : 'AgentMesh');
+  checks.enter(r);
   agentKey = ''; drawAgent(); drawStage();
   if (prev) {
     pane().scrollTo(0, r.view === 'home' && prev.view !== 'home' ? S.homeScroll : r.view === 'home' ? pane().scrollTop : 0);
-    const row = r.view === 'home' && prev.view === 'thread' && S.list.items.get(prev.id), heading = { agents: 'agents-h', attention: 'attention-h', activity: 'activity-h', home: 'list-h', agent: 'agent-h', new: 'new-h', passkey: 'passkey-h' }[r.view];
+    const row = r.view === 'home' && prev.view === 'thread' && S.list.items.get(prev.id), heading = { work:'work-h', agents: 'agents-h', attention: 'attention-h', activity: 'activity-h', home: 'list-h', agent: 'agent-h', new: 'new-h', passkey: 'passkey-h' }[r.view];
     if (row) row.a.focus({ preventScroll: true }); else if (r.view === 'new') C.title.focus({ preventScroll: true }); else if (heading && !(prev.view === 'home' && r.view === 'home')) $(heading).focus({ preventScroll: true });
   }
   refresh();

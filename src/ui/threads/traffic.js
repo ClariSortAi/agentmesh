@@ -36,7 +36,9 @@ function drawArrow(path) {
 function graph(animate) {
   cancelAnimationFrame(flight);
   const focused=document.activeElement?.dataset?.station, m=curr();
-  const earlier=story.events.slice(0,idx+1);
+  const steps=story.events.slice(0,idx+1), currentRound=new Map();
+  for(const e of steps)if(e.check&&e.kind==='revised')currentRound.set(e.check,e.post);
+  const earlier=steps.filter(e=>!e.check||!currentRound.has(e.check)||e.post>=currentRound.get(e.check));
   const recent=earlier.filter(e=>e.to).at(-1) || story.events[0];
   // Large fan-outs stay legible: track this leg and its immediate predecessor.
   const agents=story.actors.length<=3 ? story.actors : [...new Set([m.from,m.to,recent.from,recent.to,
@@ -51,17 +53,22 @@ function graph(animate) {
   defs.append(halo);chart.append(defs);
   for(const [cx,cy] of positions)chart.append(svg('circle',{cx,cy,r:77,fill:'url(#halo)'}));
   const paths=[];
-  const round=earlier.slice(Math.max(0,earlier.map(e=>e.kind).lastIndexOf('revised')));
-  const ready=story.connector && round.some(e=>e.kind==='reply') && !round.some(e=>['received','stale','canceled'].includes(e.kind));
+  // A confirmed child reply does not acknowledge a sibling or its parent.
+  const waitingReturns=new Set();
+  if(story.connector)for(const e of earlier) {
+    if(e.kind==='reply')waitingReturns.add(e.check);
+    if(['received','stale','canceled'].includes(e.kind))waitingReturns.delete(e.check);
+  }
+  const ready=waitingReturns.size>0;
   const returnedNow=story.connector && m.kind==='received';
   let hotPath,queued=false;
   for(const e of routes.values()) {
     const f=agents.indexOf(e.from), t=agents.indexOf(e.to);
     if(f<0||t<0)continue;
-    const lit=(e.id===m.id || returnedNow && e.kind==='reply') && !e.later;
+    const lit=(e.id===m.id || returnedNow && e.kind==='reply' && e.check===m.check) && !e.later;
     const kind=e.later?'later':e.kind==='queue'?'queue':isReply(e)?'reply':'request';
     if(kind==='queue')queued=true;
-    const arc=svg('g',{class:'arc '+kind+(lit?' hot':'')+(ready&&kind==='reply'?' pending':''),'data-route':e.from+'-'+e.to,'data-from':e.from,'data-to':e.to});
+    const arc=svg('g',{class:'arc '+kind+(lit?' hot':'')+(waitingReturns.has(e.check)&&kind==='reply'?' pending':''),'data-route':e.from+'-'+e.to,'data-from':e.from,'data-to':e.to});
     const path=svg('path',{class:'cord',d:svgRoute(f,t,agents.length)});
     arc.append(path);chart.append(arc);
     if(!e.later && kind!=='queue')paths.push(path);
@@ -78,8 +85,9 @@ function graph(animate) {
   $('graph').replaceChildren(chart,...nodes);
   for (const path of paths)drawArrow(path);
   if(focused)nodes.find(b=>b.dataset.station===focused)?.focus({preventScroll:true});
-  if(animate&&!ready&&(m.to||returnedNow)&&m.kind!=='queue')animateAlong(hotPath);
+  if(animate&&(!waitingReturns.has(m.check)||m.kind!=='reply')&&(m.to||returnedNow)&&m.kind!=='queue')animateAlong(hotPath);
   const legend=[span('',el('i'),'Request'),ready?span('qlegend',el('i'),isEnd()&&m.kind==='unconfirmed'?'Unconfirmed':'Return pending'):span('',el('i'),'Reply')];
+  if(ready && earlier.some(e=>isReply(e)&&!waitingReturns.has(e.check)))legend.splice(1,0,span('',el('i'),'Reply'));
   if(queued)legend.push(span('qlegend',el('i'),isEnd()?'Expired':'Queued'));
   if(story.actors.length>3)legend.push(span('smallLegend','3 of '+story.actors.length+' agents'));
   $('legend').replaceChildren(...legend);

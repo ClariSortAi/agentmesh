@@ -108,7 +108,7 @@ function sheet(title,...content) {
 $('close').onclick=()=>$('sheet').close();
 $('sheet').onclose=()=>{
   $('sheetContent').replaceChildren();
-  if(following&&list.length&&frame&&list[0].id!==active)selectTopic(list[0].id,{keepLive:true,remember:false});
+  if(following&&list.length&&frame&&rootKey(list[0].g)!==active)selectTopic(rootKey(list[0].g),{keepLive:true,remember:false});
 };
 for(const d of [$('sheet'),$('big')])d.addEventListener('click',ev=>{
   if(ev.target!==d)return;
@@ -139,14 +139,17 @@ function settings(where) {
   }
   ['Asks','Investigates','Tests'].forEach((title,i)=>{
     const picker=el('select');picker.id='agent'+i;
-    for(const [key,name] of Object.entries(names))if(Object.hasOwn(marks,key))picker.append(option(name,key));
+    for(const [key,name] of Object.entries(names))if(Object.hasOwn(marks,key)){
+      const id=key==='claude'?'claude-code':key;
+      picker.append(option(nameOf(id),id));
+    }
     picker.onchange=()=>{const who=picker.value,j=local.indexOf(who);if(j!==-1)local[j]=local[i];local[i]=who;sync();};
     pickers.push(picker);roles.append(el('label','',title,picker));
   });
   sync();
   const reset=btn('quiet','Reset'), apply=btn('solid',ic('play'),'Play scenario');
   reset.id='reset';apply.id='apply';
-  reset.onclick=()=>{local.splice(0,3,'grok','claude','codex');sync();choices.querySelector('[value=full]').checked=true;};
+  reset.onclick=()=>{local.splice(0,3,'grok','claude-code','codex');sync();choices.querySelector('[value=full]').checked=true;};
   apply.onclick=()=>{
     actors=local;scenario=choices.querySelector('input:checked').value;
     $('sheet').close();setTraffic(true);selectTopic('release');drawList();

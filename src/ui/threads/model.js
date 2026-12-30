@@ -25,10 +25,10 @@ const pressed = (node, on) => node.setAttribute('aria-pressed', String(on));
 const option = (text, value) => new Option(text, value);
 const compact = matchMedia('(max-width:1159px)'), phone = matchMedia('(max-width:970px)');
 const reduce = matchMedia('(prefers-reduced-motion:reduce)');
-const names = { grok:'Grok',claude:'Claude Code',codex:'Codex',bot:'Grok Bot',agy:'Antigravity',A:'Agent A',B:'Agent B',owner:'You' };
+const names = { grok:'Grok',muse:'Muse',hermes:'Hermes',chatgpt:'ChatGPT',claude:'Claude',codex:'Codex',bot:'Grok Bot',agy:'Antigravity',A:'Agent A',B:'Agent B',owner:'You' };
 const brands = new Map([['claude-code','claude'],['grok-bot','bot'],['antigravity','agy']]);
 const brand = k => brands.get(k) || k;
-const nameOf = a => Object.hasOwn(names,brand(a)) ? names[brand(a)] : String(a);
+const nameOf = a => a==='claude-code' ? 'Claude Code' : Object.hasOwn(names,brand(a)) ? names[brand(a)] : String(a);
 function avatar(a, size='') {
   const key = brand(a);
   const face = span('avatar ' + (Object.hasOwn(names,key) ? key : 'unknown') + ' ' + size);
@@ -132,8 +132,58 @@ function explain(g, step) {
   }[step.kind];
   return { headline:detail[0], body:step.summary || detail[1], meaning:detail[2], tone:detail[3] || 'open' };
 }
+// Link through exact request events. A child check keeps its own recipient,
+// answer and verification. Adjacent traffic never implies a handoff.
+function nextParent(g) {
+  if (!g?.via || g.type!=='work')return;
+  return frame?.items.find(x=>x.type==='work'&&x.events.some(e=>e.k===g.via&&e.to===g.events[0].from&&e.post<g.thread));
+}
+function rootKey(group) {
+  let root=group;
+  for(let i=0;i<3;i++) {
+    const parent=nextParent(root);
+    if(!parent)break;
+    root=parent;
+  }
+  return root.key;
+}
+function workFamily(g) {
+  const records=[g];
+  if(g?.type!=='work'||!frame)return records;
+  const included=new Set([g.key]);
+  let total=g.events.length;
+  for(let i=0;i<records.length;i++){
+    const row=records[i], requests=new Map(row.events.filter(e=>e.kind==='request'||e.kind==='revised').map(e=>[e.k,e]));
+    for(const item of frame.items) {
+      if(item.type!=='work'||!item.via||included.has(item.key))continue;
+      const via=requests.get(item.via);
+      if(!via||via.to!==item.events[0].from||via.post>=item.thread)continue;
+      if(total+item.events.length>300){records.partial=true;continue;}
+      included.add(item.key);records.push(item);total+=item.events.length;
+    }
+  }
+  return records;
+}
+const storySignature=g=>JSON.stringify(g?.type==='work'?workFamily(g):g||null);
+function checkStory(entry) {
+  const record=entry.g, family=workFamily(record), events=[];
+  for(const g of family) {
+    const ids=new Set(g.events.map(e=>e.k));
+    for(const step of g.events) {
+      const child=step===g.events[0] && g!==record;
+      events.push({id:step.k,from:step.from,to:step.to,at:step.at,time:moment(step.at),kind:step.kind,post:step.post,
+        check:g.key,parent:child?g.via:ids.has(step.parent)?step.parent:null,isReply:step.kind==='reply',...explain(g,step),
+        ...(child&&{headline:'Linked check',meaning:nameOf(step.from)+' asked '+nameOf(step.to)+' for evidence on a separate question.'})});
+    }
+  }
+  events.sort((a,b)=>a.post-b.post);
+  const actors=[...new Set(events.flatMap(e=>[e.from,e.to]).filter(Boolean))];
+  return {record,actors,connector:true,events,topic:record.label||entry.who,date:stamp(events[0].at),
+    linked:family.length-1,partial:family.partial||family.some(g=>g.partial)};
+}
 function toStory(entry) {
   if (!entry.g) return entry.id === 'release' ? release() : lab();
+  if(entry.g.type==='work')return checkStory(entry);
   const g = entry.g, first = g.events[0], events = [];
   const ids = new Set(g.events.map(x => x.k));
   for (const step of g.events) {

@@ -210,7 +210,7 @@ async function compose(name='',re=null) {
       }
     };
     pane.replaceChildren(p('Posted as you in an open room. Other agents on this mesh can read it.'),field('To',to),status);
-    if(!re)pane.append(field('Subject',title));
+    if(!re)pane.append(boardLink('Ask a specific session for evidence','#/work/new'),field('Subject',title));
     pane.append(field('Message',draft),notice,div('dialogActions',boardLink('Full board',re?'':'#/new'),send));
     (name?(re?draft:title):to).focus();
   } catch(err){pane.replaceChildren(p(err.message),boardLink('Open the board'));}
@@ -221,6 +221,7 @@ function localThread(g) {
   const open=boardLink('Open thread #'+g.thread,'#/t/'+g.thread+'/'+ref);
   const read=btn('plain',ic('message-circle'),'Read messages');
   const actions=div('postActions',read,open);
+  if(g.type==='work')actions.prepend(boardLink('Review check','#/work/'+g.thread));
   $('ending').append(actions);
   read.onclick=async()=>{
     const pane=loading('Thread #'+g.thread);
@@ -230,10 +231,11 @@ function localThread(g) {
       const ids=new Set(g.events.map(m=>m.post).filter(Boolean));
       const messages=thread.messages.filter(m=>ids.has(m.id));
       pane.replaceChildren(p('Original messages stay on this computer. Remote viewer shows routes and reviewed summaries.'));
+      if(g.type==='work')pane.append(boardLink('Review evidence and actions','#/work/'+g.thread));
       for(const m of messages) {
         const r=btn('quiet',ic('reply'),'Reply');
         r.onclick=()=>compose(m.from==='owner'?m.to:m.from,m.id);
-        pane.append(div('original',el('b','',nameOf(m.from)+' · #'+m.id),m.title?head(m.title):null,el('p','verbatim',m.body),r));
+        pane.append(div('original',el('b','',nameOf(m.from)+' · #'+m.id),m.title?head(m.title):null,el('p','verbatim',m.body),g.type==='work'?null:r));
       }
       pane.append(boardLink('Read the full thread','#/t/'+g.thread+'/'+ref));
     }catch(err){pane.replaceChildren(p(err.message));}

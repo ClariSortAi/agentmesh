@@ -9,7 +9,7 @@ const scenarios=[
  {id:'newer',label:'Build replaced',hint:'A late answer belongs to the earlier build.'}
 ];
 const msg=(id,from,to,kind,parent,time,body,headline,meaning,extra={})=>({id,from,to,kind,parent,time,body,headline,meaning,...extra});
-let actors=['grok','claude','codex'],scenario='full',strict=true;
+let actors=['grok','claude-code','codex'],scenario='full',strict=true;
 function release(){
  const [a,b,c]=actors;
  const q=msg('a',a,b,'request',null,'0:00','Can you check the Windows installer before I announce the release?','Release check requested',nameOf(a)+' is waiting for a decision about build 48.');

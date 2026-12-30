@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { connection } from '../src/core/work-routes.mjs';
+import { workCall } from '../src/protocols/work.mjs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { openDb } from '../src/core/db.mjs';
@@ -15,6 +18,38 @@ function fixture(t) {
   for (const agent of ['first', 'next', 'last']) register(db, agent);
   return db;
 }
+
+test('the map links the exact check round and keeps child returns separate from parent returns',t=>{
+  const db=fixture(t), project='redacted project';
+  const person=me=>({me,...connection()});
+  const a=person('first'), b=person('next'), c=person('last');
+  const ask=(from,to,key,parent)=>workCall(db,from,'work_open',{project,target:to.me,mode:'session',
+    route:workCall(db,to,'work_join',{project,label:'redacted label'}).route,version:'redacted version',title:'redacted title',
+    question:'redacted question',criterion:'redacted source',idempotency_key:key,parent:parent?.id,parent_revision:parent?.revision}).work;
+  const update=(actor,w,action,extra={})=>workCall(db,actor,'work_update',{id:w.id,expected_revision:w.revision,action,...extra}).work;
+  const question=update(b,ask(a,b,'one'),'accept');
+  const child=update(c,ask(b,c,'two',question),'accept');
+  const repeat=ask(b,c,'three');
+  const reply=update(c,child,'answer',{note:'redacted answer',evidence:'redacted report'});
+  update(b,update(b,reply,'receive',{answer:reply.answer}),'verify',{answer:reply.answer,note:'redacted verification'});
+  const view=conversations(db,{includeOwner:false});
+  assert.doesNotMatch(JSON.stringify(view),/redacted/);
+  const root=view.items.find(g=>g.thread===question.id), link=view.items.find(g=>g.thread===child.id);
+  assert.equal(link.via,root.key);
+  assert.equal(root.state,'working');
+  assert.equal(link.state,'verified');
+  assert.equal(view.items.find(g=>g.thread===repeat.id).via,undefined);
+  assert.equal(conversations(db,{limit:1}).items[0].via,undefined);
+  const js=readFileSync(new URL('../src/ui/threads/model.js',import.meta.url),'utf8');
+  const story=runInNewContext(js+'\nframe=view; toStory(asEntry(root))',{isRemoteViewer:true,matchMedia:()=>({}),view,root});
+  assert.equal(story.events.length,7);
+  assert.equal(story.actors.join(','),'first,next,last');
+  assert.equal(story.events[2].parent,root.key);
+  assert.deepEqual([...story.events.filter(e=>e.to).map(e=>e.from+'>'+e.to)],['first>next','next>last','last>next']);
+  const parent=ask({me:'owner',kind:'owner',binding:null},b,'private-parent');
+  const nested=ask(b,c,'private-child',update(b,parent,'accept'));
+  assert.equal(conversations(db,{includeOwner:false}).items.find(g=>g.thread===nested.id).via,undefined);
+});
 
 test('the display only sees allowlisted facts from open rooms, including direct calls', t => {
   const db = fixture(t), home = mkdtempSync(join(tmpdir(), 'display-'));

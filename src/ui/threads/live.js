@@ -23,7 +23,7 @@ function selectTopic(id,{keepLive=false,remember=true,step,animate=false,scroll=
   if(changed)fold.clear();
   halt();active=id;story=next.data;selected=next.entry;
   idx=step===undefined ? story.events.length-1 : Math.max(0,Math.min(story.events.length-1,step));
-  currentSignature=JSON.stringify(story.record||null);
+  currentSignature=storySignature(story.record);
   $('start').hidden=true;$('article').hidden=false;$('right').hidden=false;
   $('main').classList.remove('starting');
   updateHead();renderTopic();drawReplies();
@@ -60,7 +60,7 @@ function follow() {
   if(!isRemoteViewer)history.replaceState(null,'','#live');
   tab='all';clearFilters();stopLiveSteps();following=true;incoming=0;
   if(compact.matches)navState(false);
-  if(list.length)selectTopic(list[0].id,{keepLive:true,remember:false});
+  if(list.length)selectTopic(rootKey(list[0].g),{keepLive:true,remember:false});
   else if(frame)showStart();
   drawList();$('list').parentElement.scrollTop=0;showStatus();
   if(currentHost.refresh)currentHost.refresh();
@@ -70,11 +70,14 @@ function nextLiveStep() {
   if(!following)return;
   if(document.hidden||!online||$('sheet').open){stopLiveSteps();return;}
   while(backlog.length) {
-    const {key,k}=backlog.shift(), entry=list.find(x=>x.id===key);
+    const {key:leg,k}=backlog.shift(), source=list.find(x=>x.id===leg);
+    if(!source)continue;
+    const root=list.find(x=>x.id===rootKey(source.g));
+    const entry=root&&root!==source&&workFamily(root.g).includes(source.g)?root:source, key=entry.id;
     if(!entry)continue;
     const at=toStory(entry).events.findIndex(m=>m.id===k);
     if(at<0)continue;
-    if(active!==key||currentSignature!==JSON.stringify(entry.g))selectTopic(key,{keepLive:true,remember:false,step:at,scroll:active!==key});
+    if(active!==key||currentSignature!==storySignature(entry.g))selectTopic(key,{keepLive:true,remember:false,step:at,scroll:active!==key});
     go(at,{automatic:true,animate:true,focus:true});
     if(backlog.length)liveTimer=setTimeout(nextLiveStep,reduce.matches?180:Math.max(550,Math.min(1500,4800/backlog.length)));
     return;
@@ -97,7 +100,7 @@ function receive(view) {
       if(!selectTopic(requested,{remember:false}) && !isRemoteViewer){unfollow();showStart(true);}
     }
     if(following){
-      if(list.length)selectTopic(list[0].id,{keepLive:true,remember:false});
+      if(list.length)selectTopic(rootKey(list[0].g),{keepLive:true,remember:false});
       else showStart();
     }
     drawList();
@@ -120,14 +123,14 @@ function receive(view) {
       if(!following)incoming+=added.length;
       const record=list.find(t=>t.id===active);
       if(real() && !record) {
-        if(following&&list.length)selectTopic(list[0].id,{keepLive:true,remember:false});
+        if(following&&list.length)selectTopic(rootKey(list[0].g),{keepLive:true,remember:false});
         else showStart(!following);
-      } else if(record && JSON.stringify(record.g)!==currentSignature) {
+      } else if(record && storySignature(record.g)!==currentSignature) {
         const prior=curr().id,wasEnd=isEnd(),playing=running;
         const dest=toStory(record).events.findIndex(e=>e.id===prior);
         selectTopic(active,{keepLive:following,remember:false,step:wasEnd?undefined:Math.max(0,dest),scroll:false});
         if(playing && !isEnd())go(idx,{play:true,animate:false});
-      } else if(!story&&following&&list.length)selectTopic(list[0].id,{keepLive:true,remember:false});
+      } else if(!story&&following&&list.length)selectTopic(rootKey(list[0].g),{keepLive:true,remember:false});
     }
   }
   if(changed && real())$('jump').replaceChildren(additional());

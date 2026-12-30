@@ -4,7 +4,7 @@ import { MeshError, tx } from './db.mjs';
 import { insertMessage, MAX_HOPS, runDepth, touch } from './forum.mjs';
 import { assertOwner } from './owner.mjs';
 import { OWNER, SYSTEM, assertAgent, canSee, requireCommunity, shownTrust, trustOf, visible } from './scopes.mjs';
-import { CONNECTION_TTL, digest, recipient } from './work-routes.mjs';
+import { CONNECTION_TTL, digest, recipient, workerAvailable } from './work-routes.mjs';
 
 const invalid = message => { throw new MeshError('invalid', message); };
 const conflict = message => { throw new MeshError('conflict', message); };
@@ -17,9 +17,10 @@ const checkCaller = (db, who) => {
 };
 
 const select = `SELECT w.*, m.title,m.body AS question,m.at AS created,m.hops,m.trust_level,
-  r.label AS destination,r.retired,r.seen AS route_seen, e.id AS event
+  r.label AS destination,r.retired,r.seen AS route_seen, e.id AS event,
+  a.evidence IS NOT NULL AS has_evidence, a.findings AS answer_findings
   FROM work w JOIN messages m ON m.id=w.id JOIN work_events e ON e.post=w.latest
-  LEFT JOIN work_routes r ON r.id=w.route`;
+  LEFT JOIN work_routes r ON r.id=w.route LEFT JOIN work_events a ON a.post=w.answer`;
 function rowFor(db, { me }, id) {
   const row = db.prepare(`${select} WHERE w.id=:id AND ${visible('w')}`).get({ id, me });
   if (!row) throw new MeshError('not_found', 'No such work in a room you can read.');
@@ -45,7 +46,6 @@ function allowed(w, who) {
   return list;
 }
 
-const act = (w, who) => allowed(w, who).find(k => !['cancel','revise','retry'].includes(k));
 const watcher = (db, who, id) => db.prepare('SELECT cursor,following FROM work_follow WHERE work=? AND agent=? AND binding=?').get(id, who.me, bound(who));
 const record = (db, who, w, details = false) => {
   const follow = watcher(db, who, w.id);
@@ -59,6 +59,15 @@ const record = (db, who, w, details = false) => {
     ...(w.state === 'open' || w.state === 'accepted' ? { waiting_for: w.target } :
       w.state === 'answered' || w.state === 'received' ? { waiting_for: w.requester } : {})
   };
+  if (w.state === 'received') {
+    data.missing_evidence = !w.has_evidence || JSON.parse(w.answer_findings ?? '[]').some(item => item.blocked);
+    if (data.missing_evidence) data.actions = data.actions.filter(action => action !== 'verify');
+  }
+  if (w.mode === 'worker' && data.actions.some(a => a === 'retry' || a === 'revise'))
+    data.worker_unavailable = !workerAvailable(db, who.me, w.target) ||
+      (!!w.parent && !db.prepare('SELECT 1 FROM work_workers WHERE agent=? AND confined=1').get(w.target));
+  if (data.retired || data.disconnected || data.worker_unavailable)
+    data.actions = data.actions.filter(action => action !== 'retry' && action !== 'revise');
   if (details) {
     const events = db.prepare(`SELECT e.id AS event,e.kind,e.revision,e.round,e.version,e.post,e.cause,e.evidence,e.findings,
       m.sender AS agent,m.trust_level,m.body,m.at FROM work_events e JOIN messages m ON m.id=e.post
@@ -72,11 +81,7 @@ const record = (db, who, w, details = false) => {
     }
     data.question = w.question;
     data.instructions = data.history.find(e=>e.round===w.round && ['retry','revise'].includes(e.kind))?.body;
-    if (w.state==='received') {
-      const current = data.history.find(e=>e.post===w.answer);
-      data.missing_evidence = !current?.evidence || !!current.findings?.some(item=>item.blocked);
-      if (data.missing_evidence) data.actions = data.actions.filter(action=>action!=='verify');
-    }
+
     data.criterion = w.criterion;
     data.checklist = JSON.parse(w.checklist);
     data.children = db.prepare('SELECT w.id,title,state,version FROM work w JOIN messages m ON m.id=w.id WHERE parent=? ORDER BY w.id DESC LIMIT 100').all(w.id);
@@ -267,7 +272,12 @@ export function inboxWork(db, who, { project, community, id, limit = 30, after =
       OR (f.following=1 AND f.cursor<e.id)
     ) ORDER BY e.id LIMIT :lim`).all({ me, binding, key: bound(who), project:project ?? null, room:community ?? null,
       work:id ?? null, after, lim:limit+1 });
-  return { items: rows.slice(0,limit).map(w => ({ ...record(db, who, w), next: act(w, who) ?? 'review' })), more: rows.length > limit };
+  const items = rows.slice(0,limit).map(w => {
+    const data = record(db, who, w);
+    data.next = data.actions.find(k => !['cancel','revise','retry'].includes(k)) ?? 'review';
+    return data;
+  });
+  return { items, more: rows.length > limit };
 }
 
 // Conventional inbox reads can point a client to its checks. Never consume

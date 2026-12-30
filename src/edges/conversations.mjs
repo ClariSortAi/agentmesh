@@ -44,7 +44,9 @@ const kinds = { open:'request', accept:'accepted', answer:'reply', receive:'rece
 
 /** Only explicit work transitions count. No session, project, question, version or evidence. */
 function checks(db, allowed, groups) {
-  const work = db.prepare(`SELECT w.id,w.requester,w.target,w.state,w.updated,w.community,m.at
+  const work = db.prepare(`SELECT w.id,w.requester,w.target,w.state,w.updated,w.community,m.at,
+      (SELECT e.post FROM work_events e JOIN work p ON p.id=e.work AND p.community=w.community
+        WHERE e.work=w.parent AND e.round=w.parent_round AND e.kind IN ('open','retry','revise') LIMIT 1) AS via
     FROM work w JOIN communities c ON c.name=w.community AND c.restricted=0
     JOIN messages m ON m.id=w.id AND m.community=w.community WHERE w.requester!=w.target
     ORDER BY w.updated DESC,w.id DESC LIMIT ?`).all(TASKS+1);
@@ -73,7 +75,7 @@ function checks(db, allowed, groups) {
         events.push(index(k,sender,null,at,kind,{ post, parent:['received','verified'].includes(kind) ? answer : question }));
       }
     }
-    groups.push({ key, type:'work', thread, state:stages[w.state], events, updated:w.updated, partial:history.length>=STEPS });
+    groups.push({ key, type:'work', thread, ...(w.via && { via:'m'+w.via }), state:stages[w.state], events, updated:w.updated, partial:history.length>=STEPS });
   }
   return work.length>TASKS;
 }
@@ -148,7 +150,21 @@ export function conversations(db, { home, now = Date.now(), includeOwner = false
   const actors = [...new Set(items.flatMap(g => g.events.flatMap(e => [e.from, e.to])).filter(allowed))].sort();
   const beats = db.prepare("SELECT name,last_heartbeat AS at FROM agent_cards WHERE name IN (SELECT value FROM json_each(?)) AND health='ok' AND last_heartbeat > ? AND last_heartbeat <= ? ORDER BY name")
     .all(JSON.stringify(actors), now - 60_000, now + 1000).filter(b => number(b.at)).map(b => ({ name: b.name, at: b.at }));
-  return { v: 1, checked: now, actors, beats, items, truncated: rows.length > ROWS || cutTasks || cutChecks || groups.length > items.length || direct.length === 250 || items.some(g => g.partial) };
+  return { v: 1, checked: now, actors, beats, items:linkedWithin(items), truncated: rows.length > ROWS || cutTasks || cutChecks || groups.length > items.length || direct.length === 250 || items.some(g => g.partial) };
+}
+
+// Retain an exact parent only when that request is in the same public frame.
+// Owner and restricted traffic must not leak through an agent's subquestion.
+function linkedWithin(items) {
+  const parents = new Map();
+  for (const g of items) if (g.type==='work') {
+    for (const e of g.events) if (['request','revised'].includes(e.kind)) parents.set(e.k,e.to);
+  }
+  return items.map(g=>{
+    if (!g.via || parents.get(g.via)===g.events[0].from) return g;
+    const { via, ...shown }=g;
+    return shown;
+  });
 }
 
 /** Drop whole conversations only. Mark a bounded frame so a partial history never looks complete. */
@@ -162,5 +178,5 @@ export function boundedFrame(view, maxBytes = 220_000) {
     used += cost;
   }
   if (!items.length && view.items.length) throw new Error('Display frame cannot fit its newest conversation');
-  return { ...view, items, truncated: view.truncated || items.length !== view.items.length };
+  return { ...view, items:linkedWithin(items), truncated: view.truncated || items.length !== view.items.length };
 }

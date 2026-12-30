@@ -59,6 +59,7 @@ function update(view, route, post=null) {
   }
   frame=view;
   const routes=(view?.items||[]).filter(g=>{
+    if(route.view==='work')return g.type==='work' && g.thread===route.id;
     if(route.view==='thread')return g.thread===route.id;
     if(route.view==='agent')return g.events.some(e=>e.from===route.name||e.to===route.name);
     if(route.view==='home'&&route.room)return false;
@@ -72,7 +73,7 @@ function update(view, route, post=null) {
     if(story){pauseAll();story=null;routeKey='';signature='';}
     return false;
   }
-  const current=JSON.stringify(group);
+  const current=storySignature(group);
   if(signature===current&&!focus){highlight();return true;}
   const prior=story&&routeKey===group.key?curr().id:null;
   const animate=!!signature && following && !changed && !document.hidden;

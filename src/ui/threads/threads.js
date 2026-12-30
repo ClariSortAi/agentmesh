@@ -45,7 +45,9 @@ function threadButton(e) {
   if(e.g) {
     const state = e.g.state;
     const status = span('threadState'+(needs.has(state)||state==='ready'?' attention':ongoing(e.g)?' ongoing':returned.has(state)?' returned':''),outcomes[state]);
-    if(e.g.events.length > 1)status.append(span('steps',e.g.events.length+' events'));
+    const family=workFamily(e.g);
+    const steps=family.reduce((n,g)=>n+g.events.length,0);
+    if(steps>1)status.append(span('steps',steps+' events'));
     b.append(status);
   }
   b.dataset.pick=e.id;
@@ -136,7 +138,8 @@ function renderTopic() {
   $('root').replaceChildren(...[meta,el('h1','',story.topic),stepBtn(0,'rootText',first.body),result,details,actions].filter(Boolean));
   $('root').querySelector('h1').id='subject';
   $('replies').textContent=story.lab?'Routing test':story.connector?'Receipts':'Conversation';
-  if(story.record?.partial)$('root').append(el('p','warn','Part of this conversation is outside the history window.'));
+  if(story.linked)$('root').append(el('p','asideCopy',story.linked+' linked '+(story.linked===1?'check':'checks')+' · Each answer returns to its own caller.'));
+  if(story.record?.partial||story.partial)$('root').append(el('p','warn','Part of this conversation is outside the history window.'));
 }
 function testLink() {
   const action=btn('testLink',span('signFail',ic('circle-x')),
@@ -150,6 +153,7 @@ function comment(m,depth=0) {
   body.removeAttribute('title');
   const text=div('postText',div('byline',author(m),timestamp(m)),body);
   if(m.test)text.append(testLink());
+  if(m.check&&m.kind==='request'&&m.parent)text.append(span('ack',ic('git-branch'),'Linked check #'+m.post));
   if(m.ack || m.kind==='received')text.append(span('ack',ic('check-check'),real()?'Delivered to '+nameOf(m.from):'Back in the original conversation'));
   if(m.late)text.append(span('warn',ic('clock-3'),'Checked build 48 only'));
   if(story.lab && m.id==='b')text.append(span('ack',ic('check-check'),'Answered · A dozen copies'));

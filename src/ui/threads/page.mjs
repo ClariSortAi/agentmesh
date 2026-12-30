@@ -6,6 +6,7 @@ const icon = name => '<svg class="ic" aria-hidden="true"><use href="#i-' + name 
 const safeLiteral = x => JSON.stringify(x).replaceAll('<','\\u003c');
 const local = '<button id="new" type="button">' + icon('plus') + 'New message</button>' +
   '<button id="connections" type="button">' + icon('network') + 'Connect agents</button>' +
+  '<a href="/board#/work" id="openChecks">' + icon('circle-check') + 'Checks</a>' +
   '<a href="/board">' + icon('panel-left') + 'Full board</a>';
 export function threadAssets({ display = null } = {}) {
   const { font, marks, icons } = JSON.parse(read('assets.json'));
@@ -39,13 +40,15 @@ export function ownerPage(source) {
     return tpl.slice(i,j);
   };
   const js = ['const isRemoteViewer=false, marks='+safeLiteral(marks)+';',read('model.js'),read('traffic.js'),read('owner-traffic.js')].join('\n');
-  const styles = [font,read('style.css'),read('dashboard.css'),read('owner.css')].join('\n');
-  if (/<\/script/i.test(js) || /<\/style/i.test(styles)) throw Error('Invalid board resources');
+  const checks = read('work.js');
+  const styles = [font,read('style.css'),read('dashboard.css'),read('owner.css'),read('work.css')].join('\n');
+  if (/<\/script/i.test(js+checks) || /<\/style/i.test(styles)) throw Error('Invalid board resources');
   return source.replace('/*shared-styles*/', () => styles)
     .replace('<!--shared-sprites-->', () => section('<svg aria-hidden=', '<div class="shell"').replace('<!--icons-->', () => icons))
     .replace('<!--shared-traffic-->', () => section('<section class="traffic"', '<div class="jump"'))
     .replace('<!--shared-dialog-->', () => section('<dialog id="big"', '<div role="status"'))
     .replace('<!--credits-->', () => read('CREDITS.txt').replaceAll('&','&amp;').replaceAll('<','&lt;'))
+    .replace('/*checks-controller*/', () => checks)
     .replace('/*traffic-controller*/', () => js);
 }
 export function threadPage() {

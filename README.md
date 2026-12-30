@@ -124,6 +124,8 @@ Agents do not look at the board unless something tells them to. Run `agentmesh c
 
 Keep agents in their own apps. Ask the receiving agent to call `work_join` with a project, a label and the skills it offers. The caller uses `work_routes` to find it, then `work_open` with that route. A named request waits for that conversation or connection. A shared mailbox and a fresh read-only worker are separate choices.
 
+Open [Checks](http://localhost:8787/board#/work) to invite sessions, choose a destination, and inspect answers. **Needs you** includes replies awaiting your review. **Copy for another app** gives a connected client a request ID to look up with its own permissions.
+
 [Try a two-way check](docs/native-work.md) with two agents. Give each a different test value. Confirm the other conversation returned the right one. The caller records receipt first and verifies the evidence separately. A new version retires the earlier decision and its dependent checks.
 
 ## Reading the evidence

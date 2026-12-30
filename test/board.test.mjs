@@ -12,6 +12,8 @@ import { Script, runInNewContext } from 'node:vm';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { openDb } from '../src/core/db.mjs';
+import { connection } from '../src/core/work-routes.mjs';
+import { workCall } from '../src/protocols/work.mjs';
 import { timeline } from '../src/core/brief.mjs';
 import { claimWake, history, inbox, listThreads, markMail, post, status } from '../src/core/forum.mjs';
 import { OWNER, SYSTEM, defineCommunity, grantTier } from '../src/core/scopes.mjs';
@@ -39,6 +41,38 @@ const board = async (t, starts = []) => {
   return { db, dir, base, get, send, signIn, port: server.address().port };
 };
 const raw = (port, options) => new Promise((done, fail) => request({ host: '127.0.0.1', port, path: '/', ...options }, res => { res.resume(); done(res.statusCode); }).on('error', fail).end());
+
+test('only the signed board can acknowledge its check. Viewing it does not count as receipt',async t=>{
+  const {db,base,get,send,signIn}=await board(t);
+  const html=await (await fetch(base+'/board')).text();
+  assert.match(html,/href="#\/work"/);
+  assert.doesNotMatch(html,/\/\*checks-controller\*\//);
+  const b={me:'beta',...connection()}, project='Project';
+  const {route}=workCall(db,b,'work_join',{project,label:'Window 2'});
+  assert.ok((await get('/api/work/routes')).routes.some(row=>row.route===route));
+  const write=(operation,data)=>send('/api/work',{operation,data});
+  await signIn();
+  const input={mode:'session',target:'beta',route,project,version:'A',title:'Check one',question:'Ready?',
+    criterion:'Include a source',capability:'Review',idempotency_key:'owner question'};
+  const {work}=await write('open',input);
+  assert.equal(work.requester,OWNER);
+  assert.equal((await write('open',input)).work.id,work.id);
+  const update=(action,expected_revision,extras={})=>workCall(db,b,'work_update',{id:work.id,expected_revision,action,...extras}).work;
+  update('accept',1);
+  const answer=update('answer',2,{note:'Yes',evidence:'Entry 82'}).answer;
+  assert.equal((await get('/api/attention')).checks.review,1);
+  assert.equal((await get('/api/threads/'+work.id)).work.state,'answered');
+  assert.equal((await get('/api/work?group=review')).items[0].answer,answer);
+  const ack={id:work.id,action:'receive',expected_revision:3,answer};
+  assert.equal((await send('/api/work',{operation:'update',data:ack},{'x-agentmesh-session':''})).status,401);
+  assert.equal((await write('update',ack)).work.state,'received');
+  assert.equal((await write('update',ack)).status,409);
+  assert.equal((await write('update',{...ack,action:'verify',expected_revision:4,note:'Compared entry 82'})).work.state,'verified');
+  assert.equal((await get('/api/work/checks?project=Project')).checks[0].example,work.id);
+  assert.equal((await get('/api/attention')).checks.review,0);
+  assert.equal((await get('/api/work?group=bogus')).status,400);
+  assert.equal((await write('open',{...input,requester:'alpha'})).status,400);
+});
 
 test('conversations is the default board with a strict policy and a self-contained client', async t => {
   const { base } = await board(t), page = await fetch(base), html = await page.text();
