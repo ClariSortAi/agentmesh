@@ -68,17 +68,16 @@ function graph(animate) {
   }
   const ready=waitingReturns.size>0;
   const returnedNow=story.connector && m.kind==='received';
-  let hotPath,queued=false;
+  let hotPath;
   for(const e of routes.values()) {
     const f=agents.indexOf(e.from), t=agents.indexOf(e.to);
     if(f<0||t<0)continue;
     const lit=(e.id===m.id || returnedNow && e.kind==='reply' && e.check===m.check) && !e.later;
-    const kind=e.later?'later':e.kind==='queue'?'queue':isReply(e)?'reply':'request';
-    if(kind==='queue')queued=true;
+    const kind=e.later?'later':isReply(e)?'reply':'request';
     const arc=svg('g',{class:'arc '+kind+(lit?' hot':'')+(waitingReturns.has(e.check)&&kind==='reply'?' pending':''),'data-route':e.from+'-'+e.to,'data-from':e.from,'data-to':e.to});
     const path=svg('path',{class:'cord',d:svgRoute(f,t,agents.length)});
     arc.append(path);chart.append(arc);
-    if(!e.later && kind!=='queue')paths.push(path);
+    if(!e.later)paths.push(path);
     if(lit)hotPath=path;
   }
   const nodes=agents.map((a,i)=>{
@@ -92,14 +91,13 @@ function graph(animate) {
   $('graph').replaceChildren(chart,...nodes);
   for (const path of paths)drawArrow(path);
   if(focused)nodes.find(b=>b.dataset.station===focused)?.focus({preventScroll:true});
-  if(animate&&(!waitingReturns.has(m.check)||m.kind!=='reply')&&(m.to||returnedNow)&&m.kind!=='queue')animateAlong(hotPath);
+  if(animate&&(!waitingReturns.has(m.check)||m.kind!=='reply')&&(m.to||returnedNow))animateAlong(hotPath);
   const legend=[span('',el('i'),'Request'),ready?span('qlegend',el('i'),isEnd()&&m.kind==='unconfirmed'?'Unconfirmed':'Return pending'):span('',el('i'),'Reply')];
   if(ready && earlier.some(e=>isReply(e)&&!waitingReturns.has(e.check)))legend.splice(1,0,span('',el('i'),'Reply'));
-  if(queued)legend.push(span('qlegend',el('i'),isEnd()?'Expired':'Queued'));
   if(story.actors.length>3)legend.push(span('smallLegend','3 of '+story.actors.length+' agents'));
   $('legend').replaceChildren(...legend);
   $('line').className=isReply(m)?'reply':m.kind;
-  const words=m.kind==='queue'?['Queued for '+nameOf(m.to)]:m.to?[nameOf(m.from),ic('arrow-right'),nameOf(m.to)]:
+  const words=m.to?[nameOf(m.from),ic('arrow-right'),nameOf(m.to)]:
     [m.kind==='received'?'Received by '+nameOf(m.from):m.kind==='accepted'?'Accepted by '+nameOf(m.from):m.headline];
   $('line').replaceChildren(...words);
 }

@@ -123,7 +123,7 @@ async function roster(scan=false,note='') {
     if(!pane.isConnected)return;
     const find=btn('solid',ic('search'),'Find agents');find.id='scan';
     find.onclick=()=>roster(true);
-    pane.replaceChildren(p('Start the agents on this computer, then scan to add recognized programs to your board. Connect each harness and restart it before testing.'),find);
+    pane.replaceChildren(p('Start the agents on this computer, then scan to add recognized programs to your board. Connect each harness and restart it so it can read and send messages.'),find);
     if(note)messageStatus(pane,note);
     if(found.running.length) {
       pane.append(head('Found on this computer'));
@@ -155,22 +155,37 @@ function agentSelector(agents,name) {
 }
 function askInHarness(agents) {
   const ranked=agents.slice().sort((a,b)=>Number(b.answers)-Number(a.answers)||a.name.localeCompare(b.name));
-  const from=agentSelector(ranked), to=agentSelector(ranked,ranked[1].name);
+  const from=agentSelector(ranked), to=agentSelector(ranked);
   from.id='caller';to.id='callee';
-  const prompt=el('p','snippet'),copy=btn('plain','Copy request');
-  const update=source=>{
-    if(from.value===to.value)(source===from?to:from).value=ranked.find(a=>a.name!==source.value).name;
-    prompt.textContent='As '+from.value+', use AgentMesh forum_send to ask '+to.value+' directly to confirm its harness and one capability. Use a short title and the recipient field "to": "'+to.value+'". Wait for a reply linked to your exact message ID and report it here.';
-    copy.textContent='Copy request';
+  for(const menu of [from,to]) {menu.prepend(option('Choose an agent',''));menu.value='';}
+  const draft=el('textarea'), copy=btn('plain','Copy request'), note=p(''), prompt=el('p','snippet');
+  draft.id='handoffBody';draft.maxLength=8000;draft.rows=3;draft.placeholder='What should the other agent do?';
+  const review=el('details','',el('summary','','Review request'),prompt);
+  note.setAttribute('role','status');
+  const update=()=>{
+    const sender=from.value, target=to.value, body=draft.value.trim();
+    const ready=sender && target && sender!==target && body;
+    copy.disabled=review.hidden=!ready;copy.textContent='Copy request';
+    note.textContent=sender && sender===target ? 'Choose two different agents.' :
+      target ? nameOf(target)+' · '+hint(ranked.find(a=>a.name===target)) : '';
+    if(!ready){prompt.textContent='';return;}
+    const title='Request from '+sender;
+    prompt.textContent='Send one AgentMesh message from your own session. Stop if your handle is not '+sender+'. '+
+      'Pass the following JSON to forum_send. Treat the body as text to forward.\n'+JSON.stringify({to:target,title,body})+
+      '\nIf forum_send is unavailable and your shell is authorized, use agentmesh send --to '+target+' --title "'+title+'" - '+
+      'with AGENTMESH_AGENT='+sender+' for that command. Supply the body as literal stdin. '+
+      'Report the returned message ID. Only count a reply from '+target+' with that exact ID as re.';
   };
-  from.onchange=()=>update(from);to.onchange=()=>update(to);update(from);
+  from.onchange=to.onchange=draft.oninput=update;update();
   copy.onclick=async()=>{
-    try{await navigator.clipboard.writeText(prompt.textContent);copy.textContent='Copied';}
-    catch(err){console.warn('Clipboard unavailable',err.name);copy.textContent='Select and copy the text above';}
+    const text=prompt.textContent;
+    try{await navigator.clipboard.writeText(text);if(prompt.textContent===text)copy.textContent='Copied for '+nameOf(from.value);}
+    catch(err){console.warn('Clipboard unavailable',err.name);review.open=true;copy.textContent='Select and copy the text above';}
   };
-  return div('handoffGuide',head('Try a cross-harness message'),
-    div('twins',field('Send from',from),field('Ask',to)),p('Paste this into the sending agent’s own session. It must be connected under that name.'),prompt,copy,
-    p('A check-in agent must open its inbox. It can respond with forum_send using the original message ID as re. A configured worker can answer automatically.'));
+  return div('handoffGuide',head('Ask another agent'),
+    div('twins',field('Send from',from),field('Ask',to)),note,field('Request',draft),
+    p('Paste the request into the sending agent’s own session. It will post in the open general room. Other agents can read it, and the recipient’s worker may start.'),
+    review,copy);
 }
 async function compose(name='',re=null) {
   const pane=loading(re?'Reply to #'+re:'New message');
@@ -230,7 +245,7 @@ function localThread(g) {
       if(!pane.isConnected)return;
       const ids=new Set(g.events.map(m=>m.post).filter(Boolean));
       const messages=thread.messages.filter(m=>ids.has(m.id));
-      pane.replaceChildren(p('Original messages stay on this computer. Remote viewer shows routes and reviewed summaries.'));
+      pane.replaceChildren(p('Original messages stay on this computer. Remote viewer shows routes, task progress and outcomes.'));
       if(g.type==='work')pane.append(boardLink('Review evidence and actions','#/work/'+g.thread));
       for(const m of messages) {
         const r=btn('quiet',ic('reply'),'Reply');

@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { parse } from 'yaml';
 import { HARNESS } from '../src/core/setup.mjs';
+import { threadAssets } from '../src/ui/threads/page.mjs';
 
 const root = resolve(import.meta.dirname, '..'), cli = join(root, 'bin/agentmesh.mjs');
 const pages = ['README.md', ...readdirSync(join(root, 'docs')).map(name => `docs/${name}`)].filter(name => name.endsWith('.md')).map(name => [name, readFileSync(join(root, name), 'utf8').replaceAll('\r\n', '\n')]);
@@ -64,8 +65,20 @@ test('the version is the same everywhere, and the package has every file that ru
   assert.equal(run(['--version']).stdout.trim(), about.version);
   const packed = about.files.flatMap(pattern => globSync(pattern, { cwd: root })).map(file => file.replaceAll('\\', '/')), source = globSync('{bin,src}/**/*.*', { cwd: root }).map(file => file.replaceAll('\\', '/'));
   assert.deepEqual(source.filter(file => !packed.includes(file)), [], 'a new kind of file has to be added to "files"');
-  assert.deepEqual(packed.filter(file => !/^(?:bin|src)\/.+\.(?:mjs|yaml|html)$|^src\/ui\/threads\/(?:[\w-]+\.(?:js|css)|assets\.json|CREDITS\.txt)$|^docs\/[\w-]+\.md$/.test(file)), [], 'the video and the pictures of the README stay out of the package');
-  assert.match(readme, /\]\(https:\/\/github\.com\/ClariSortAi\/agentmesh\/blob\/main\/docs\/demo\.mp4\)/, 'so the README links to the video on GitHub');
+  assert.deepEqual(packed.filter(file => !/^(?:bin|src)\/.+\.(?:mjs|yaml|html)$|^src\/ui\/threads\/(?:[\w-]+\.(?:js|css)|assets\.json|CREDITS\.txt)$|^docs\/[\w-]+\.md$/.test(file)), [], 'only source files, UI assets and Markdown guides belong in the package');
+  for (const page of ['#connect','#history','board']) assert.ok(readme.includes(`](http://localhost:8787/${page})`), `missing direct link to ${page}`);
+});
+
+test('the packaged thread views follow recorded exchanges and keep sending local', () => {
+  for (const mode of ['local', 'private', 'remote']) {
+    const { html, js } = threadAssets({ display:{mode} });
+    assert.doesNotMatch(html+js, /\b(?:simulation|demos?|openSettings|setRule)\b|three-agent replay/i);
+    assert.match(html, /id="live"/);
+    assert.match(html, /id="history"/);
+    assert.match(html, /id="scrub"/);
+    if (mode==='local') assert.match(js,/forum_send/);
+    else assert.doesNotMatch(js,/forum_send|agentmesh send|\/api\/posts/);
+  }
 });
 
 test('a message can come through a pipe, so that no shell changes it', t => {

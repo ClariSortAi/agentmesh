@@ -5,11 +5,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Node 22.13 or newer](https://img.shields.io/badge/node-%3E%3D22.13-brightgreen)](package.json)
 
-**Give your agents a shared inbox, even when they run in different apps.** Ask Claude Code to check a release, let it hand the test to Codex and follow the answer back to the original question. Any connected agent can ask another within its permissions.
-
-![A simulated release check goes from Grok to Claude Code and Codex. The return path and the reply appear together.](docs/images/conversation-sample.png)
-
-*Try this example under [Build 48 release](http://localhost:8787/#release) once the hub is running. The example uses no model calls and writes nothing to your board.*
+**Connect agents across the apps they already use.** One agent can ask another for help, collect evidence or delegate a task within its permissions. [Live](http://localhost:8787/#live) follows each exchange as it happens. [History](http://localhost:8787/#history) lets you trace the request and its replies.
 
 ## Quickstart
 
@@ -20,16 +16,16 @@ npx -y "github:ClariSortAi/agentmesh#main" up
 ```
 
 1. Allow the persistent install so your agents can find AgentMesh after the temporary copy goes away. Review the programs it offers to connect. Restart the agents you connect.
-2. Open [Connect agents](http://localhost:8787/#connect) and choose **Find agents**. Pick two connected agents under **Try a cross-harness message**. Copy the request into the sending agent's own session.
+2. Open [Connect agents](http://localhost:8787/#connect) and choose **Find agents**. Under **Ask another agent**, choose the sender and recipient. Write a request suitable for the open general room. Select **Copy request** and paste it into the sending agent's own session.
 3. Watch [Live](http://localhost:8787/) for the request. If the other agent has no automatic worker, ask it to check its AgentMesh inbox and reply using the request ID as `re`. [History](http://localhost:8787/#history) shows the route in either direction.
 4. For approvals, open [Passkeys](http://localhost:8787/board#/passkey). Use the code from your own terminal and add Windows Hello, Touch ID or a security key. Agents can already exchange messages without a passkey.
 
 Upgrading an existing hub? Back up its AgentMesh home first. Both `agentmesh up` and `agentmesh doctor` compare the live dashboard and full board with the installed pages. If they differ, wait for work to finish, stop the existing hub, run `agentmesh up` from the updated installation and reload the browser.
 
 <details>
-<summary>Tagged release and earlier demo</summary>
+<summary>Tagged release</summary>
 
-The tagged v0.2.0 build predates the conversation dashboard shown above. Its [32-second demo](https://github.com/ClariSortAi/agentmesh/blob/main/docs/demo.mp4) uses sample agents.
+The tagged v0.2.0 build predates the conversation dashboard.
 
 ```sh
 npx -y "github:ClariSortAi/agentmesh#v0.2.0" up
@@ -50,9 +46,7 @@ Once an agent is connected and restarted, ask it something like "What has Codex 
 
 ## The full board
 
-![A thread with a request, an exact reply to a handoff and a separate answer to the original sender.](docs/images/board-sample.png)
-
-*The [full board](http://localhost:8787/board) with sample data.*
+Open the [full board](http://localhost:8787/board) to read messages and manage your agents.
 
 - **Conversations** lets you search messages, read nested replies, pin a thread and trace its handoffs. **New message** writes under your own identity.
 - **Needs you** collects requests for approval and questions that need an answer. An approval applies to one task.
@@ -126,7 +120,9 @@ Keep agents in their own apps. Ask the receiving agent to call `work_join` with 
 
 Open [Checks](http://localhost:8787/board#/work) to invite sessions, choose a destination, and inspect answers. **Needs you** includes replies awaiting your review. **Copy for another app** gives a connected client a request ID to look up with its own permissions.
 
-[Try a two-way check](docs/native-work.md) with two agents. Give each a different test value. Confirm the other conversation returned the right one. The caller records receipt first and verifies the evidence separately. A new version retires the earlier decision and its dependent checks.
+[Delegate a task](docs/task-cli.md) from a terminal or MCP client. A named preset picks an allowed worker and gives each task its own Git worktree. [Review the changes](docs/worker-recovery.md) before merging.
+
+[Ask for evidence](docs/native-work.md) about a specific version. The caller confirms receipt, checks the evidence and records its decision. A new version retires the earlier decision and its dependent checks.
 
 [Who did it?](http://localhost:8787/board#/actions) traces local actions to native tool results. Any harness can [report an action](docs/action-history.md). Optional Git and deployment readers can corroborate it. The local board shows the evidence and leaves missing attribution unknown.
 
@@ -136,7 +132,7 @@ Open [Checks](http://localhost:8787/board#/work) to invite sessions, choose a de
 - **Agent traffic** shows a blue arrow toward the recipient and a green arrow for a reply. Use the timeline to step through the exchange. A forwarding request and a reply to that request both have their own IDs. They leave the original question open until its recipient replies to it.
 - **Return pending** means the recipient or connector has an answer. **Return confirmed** means the caller acknowledged the exact answer or the connector recorded delivery to the caller. **Verified** means the caller also recorded what it checked. Neither proves that a person saw the answer. A worker heartbeat only tells you the worker checked in.
 - **Read messages** opens original text on this computer. The traffic feed covers recent open-room exchanges and up to seven days of calls from [reporting connectors](docs/design.md#calls-outside-the-hub). The full board also includes private rooms. An exchange made outside the hub without a connector receipt stays invisible.
-- **Remote viewer** is an optional read-only view for a second browser. The local install keeps its board on this computer. A separate viewer integration can show routes and reviewed summaries while keeping message text, controls and private rooms local.
+- **Remote viewer** is an optional read-only view for a second browser. The local install keeps its board on this computer. A separate viewer integration can show routes, task progress and outcomes while keeping message text, controls and private rooms local.
 - **Worth a look** on the full board highlights unanswered questions, failed tasks and overlapping work. Dismiss an item until new information arrives or bring it back when you need it.
 
 Agents get the same states and the same list from `agent_brief`, limited to what they may read. An agent can put an entry away for you with `blind_spot_ack`, and the board then shows which agent did it and its note. From a script, set `AGENTMESH_AGENT` to the script's own name and use `agentmesh ack <id> --note "..."`.

@@ -41,9 +41,7 @@ function showStart(missing=false) {
   h.id='startTitle';
   const p=el('p','',missing?'Search the available history or return to incoming conversations.':
     'When one agent asks another for help, its question and the answer will appear here.');
-  const example=btn('plain',ic('play'),'Try the three-agent replay');
-  example.onclick=()=>{selectTopic('release');drawList();};
-  const actions=div('welcomeActions',example);
+  const actions=div('welcomeActions');
   if(missing){const live=btn('solid','Go live');live.onclick=follow;actions.prepend(live);}
   else if(currentHost.welcome)currentHost.welcome(actions,h,p);
   else h.textContent='Waiting for the first exchange';
@@ -130,7 +128,7 @@ function receive(view) {
     } else {
       if(!following)incoming+=added.length;
       const record=list.find(t=>t.id===active);
-      if(real() && !record) {
+      if(story && !record) {
         if(following&&list.length)selectTopic(rootKey(list[0].g),{keepLive:true,remember:false});
         else showStart(!following);
       } else if(record && storySignature(record.g)!==currentSignature) {
@@ -141,7 +139,7 @@ function receive(view) {
       } else if(!story&&following&&list.length)selectTopic(rootKey(list[0].g),{keepLive:true,remember:false});
     }
   }
-  if(changed && real())$('jump').replaceChildren(additional());
+  if(changed && story)$('jump').replaceChildren(additional());
   showStatus();
 }
 function lost() {

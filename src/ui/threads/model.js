@@ -25,7 +25,7 @@ const pressed = (node, on) => node.setAttribute('aria-pressed', String(on));
 const option = (text, value) => new Option(text, value);
 const compact = matchMedia('(max-width:1159px)'), phone = matchMedia('(max-width:970px)');
 const reduce = matchMedia('(prefers-reduced-motion:reduce)');
-const names = { grok:'Grok',muse:'Muse',hermes:'Hermes',chatgpt:'ChatGPT',claude:'Claude',codex:'Codex',bot:'Grok Bot',agy:'Antigravity',A:'Agent A',B:'Agent B',owner:'You' };
+const names = { grok:'Grok',muse:'Muse',hermes:'Hermes',chatgpt:'ChatGPT',claude:'Claude',codex:'Codex',bot:'Grok Bot',agy:'Antigravity',owner:'You' };
 const brands = new Map([['claude-code','claude'],['grok-bot','bot'],['antigravity','agy']]);
 const brand = k => brands.get(k) || k;
 const nameOf = a => a==='claude-code' ? 'Claude Code' : Object.hasOwn(names,brand(a)) ? names[brand(a)] : String(a);
@@ -68,7 +68,6 @@ let frame = null, list = [], selected = null, lastGood = 0, online = false, inco
 const fold = new Set(), saved = new Set(readStorage());
 const curr = () => story.events[idx];
 const isEnd = () => idx === story.events.length-1;
-const real = () => !!story?.record;
 const waiting = new Set(['pending','working','sent','picked','submitted','forwarded']);
 const needs = new Set(['failed','timeout','unconfirmed','input_required','canceled','stale']);
 const returned = new Set(['answered','delivered','completed','verified']);
@@ -118,6 +117,10 @@ function explain(g, step) {
     claimed: ['Task claimed',a+'’s worker claimed the task.','The worker holds a lease on this task.'],
     accepted: ['Request accepted',a+' acknowledged the request.','The connector acknowledged the handoff. The answer is still pending.'],
     started: ['Worker started',a+'’s worker started this task.','A worker started or began waiting for the selected session.'],
+    searched: ['Searched files',worker+' searched the workspace.','The search tool finished. Matches stay in the native session.'],
+    file_read: ['Read a file',worker+' read a file in the workspace.','The file contents stay in the native session.'],
+    file_edited: ['Saved an edit',worker+' changed a file.','The native tool reported a successful file change. Review the result before publishing.'],
+    diff_ready: ['Changes ready',worker+' returned a local change for review.','The worker captured a Git diff. Publication is a separate step.','ok'],
     input_required: ['Needs input',worker+' needs an answer or permission to continue.','The task is paused. Check the owner board on the computer.','hold'],
     approved: ['Approved','The owner approved this step.','The approval applies to this task revision.','ok'],
     replied: ['Input supplied','A response was added to this task.','The task can proceed with the additional input.'],
@@ -182,7 +185,6 @@ function checkStory(entry) {
     linked:family.length-1,partial:family.partial||family.some(g=>g.partial)};
 }
 function toStory(entry) {
-  if (!entry.g) return entry.id === 'release' ? release() : lab();
   if(entry.g.type==='work')return checkStory(entry);
   const g = entry.g, first = g.events[0], events = [];
   const ids = new Set(g.events.map(x => x.k));
@@ -202,9 +204,8 @@ function toStory(entry) {
   return { record:g, connector:direct(g)||g.type==='work', actors:entry.people, events, topic, date:stamp(first.at) };
 }
 function dataFor(id) {
-  const entry = list.find(t=>t.id===id) || demos.find(t=>t.id===id);
+  const entry = list.find(t=>t.id===id);
   return entry ? { entry, data:toStory(entry) } : null;
 }
-const members = e => e.people || (e.id==='release'?actors:['A','B']);
 const childrenOf = id => story.events.slice(1).filter(m=>m.parent===id);
 const isReply = e => e.isReply || e.kind==='reply';
