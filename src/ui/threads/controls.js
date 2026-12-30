@@ -132,7 +132,9 @@ function activitySheet() {
   for(const [number,description] of [
     [recent.length,'Conversations updated in the last 24 hours.'],
     [recent.filter(g=>g.state==='answered').length,'Board exchanges with a linked reply.'],
-    [recent.filter(g=>g.state==='completed').length,'Completed tasks.'],
+    [recent.filter(g=>g.state==='completed').length,'Completed tasks without a release.'],
+    [recent.filter(g=>releaseStates.has(g.state)&&ongoing(g)).length,'Releases in progress.'],
+    [recent.filter(g=>g.state==='published').length,'Releases verified live by their publisher.'],
     [recent.filter(g=>g.state==='delivered').length,'Direct calls with a confirmed return.'],
     [recent.filter(g=>g.state==='ready').length,'Answers ready at the connector, awaiting a return receipt.'],
     [recent.filter(g=>waiting.has(g.state)).length,'Awaiting an answer or a task result.'],

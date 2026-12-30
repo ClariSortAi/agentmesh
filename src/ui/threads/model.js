@@ -68,13 +68,24 @@ let frame = null, list = [], selected = null, lastGood = 0, online = false, inco
 const fold = new Set(), saved = new Set(readStorage());
 const curr = () => story.events[idx];
 const isEnd = () => idx === story.events.length-1;
+const releaseStates = new Set(['release_checking','preview_ready','publishing','published','release_blocked','release_unconfirmed']);
+// Older consumers see a completed task and can ignore the optional publisher timeline.
+function withReleases(view) {
+  if (!view?.items?.some(g=>g.release?.length)) return view;
+  return { ...view, items:view.items.map(g=>{
+    if (g.type!=='task'||g.state!=='completed'||!Array.isArray(g.release)) return g;
+    const steps=g.release.filter(e=>releaseStates.has(e.kind)).map(({k,at,kind})=>({k,at,kind,system:true}));
+    return steps.length ? {...g,events:[...g.events,...steps],state:steps.at(-1).kind} : g;
+  }) };
+}
 const waiting = new Set(['pending','working','sent','picked','submitted','forwarded']);
-const needs = new Set(['failed','timeout','unconfirmed','input_required','canceled','stale']);
-const returned = new Set(['answered','delivered','completed','verified']);
-const categories = { waiting, ready:new Set(['ready']), stopped:needs, returned, delivered:new Set(['delivered','verified']) };
-const ongoing = g => ['pending','working','ready'].includes(g.state) && frame.checked - g.updated < 3600000;
+const needs = new Set(['failed','timeout','unconfirmed','input_required','canceled','stale','release_blocked','release_unconfirmed']);
+const returned = new Set(['answered','delivered','completed','verified','published']);
+const categories = { waiting, releases:releaseStates, ready:new Set(['ready']), stopped:needs, returned, delivered:new Set(['delivered','verified']) };
+const ongoing = g => ['pending','working','ready','release_checking','preview_ready','publishing'].includes(g.state) && frame.checked - g.updated < 3600000;
 const direct = g => ['call','second-opinion'].includes(g.type);
 const outcomes = {
+  release_checking:'Checking release',preview_ready:'Preview ready',publishing:'Publishing',published:'Live verified',release_blocked:'Release blocked',release_unconfirmed:'Live status unknown',
   verified:'Verified',stale:'Out of date',submitted:'Queued',working:'In progress',input_required:'Needs input',completed:'Completed',failed:'Failed',canceled:'Canceled',
   pending:'Request sent',ready:'Return pending',delivered:'Return confirmed',answered:'Reply recorded',unconfirmed:'Return unconfirmed',
   timeout:'Timed out',forwarded:'Handed off',sent:'Sent',picked:'Picked up'
@@ -89,7 +100,7 @@ function asEntry(g) {
   return { id:g.key, title, tag, people, g, who, label:ago(g.updated) };
 }
 function explain(g, step) {
-  const a = nameOf(step.from), b = step.to ? nameOf(step.to) : '';
+  const a = step.system ? 'System' : nameOf(step.from), b = step.to ? nameOf(step.to) : '';
   const first = g.events[0], author = nameOf(first.from), worker = nameOf(first.to);
   const duration = spanTime(Math.max(0,step.at-first.at));
   const call = direct(g);
@@ -120,6 +131,12 @@ function explain(g, step) {
     searched: ['Searched files',worker+' searched the workspace.','The search tool finished. Matches stay in the native session.'],
     file_read: ['Read a file',worker+' read a file in the workspace.','The file contents stay in the native session.'],
     file_edited: ['Saved an edit',worker+' changed a file.','The native tool reported a successful file change. Review the result before publishing.'],
+    release_checking: ['Checking release','The publisher is checking the completed change.','The worker has finished. No production release is confirmed.'],
+    preview_ready: ['Preview ready','The preview and required checks passed.','The publisher verified the preview for this revision. Production is a separate step.','ok'],
+    publishing: ['Publishing','The publisher started the production release.','Waiting for the production destination and content checks.'],
+    published: ['Live verified','The publisher verified the change at its live destination.','The production receipt matches the checked revision and content.','ok'],
+    release_blocked: ['Release blocked','A release check stopped publication.','The worker’s edits are preserved. Ask the requesting agent for the failed check.','fail'],
+    release_unconfirmed: ['Live status unknown','The publisher could not confirm the live result.','Verify the production destination before taking another action.','hold'],
     diff_ready: ['Changes ready',worker+' returned a local change for review.','The worker captured a Git diff. Publication is a separate step.','ok'],
     input_required: ['Needs input',worker+' needs an answer or permission to continue.','The task is paused. Check the owner board on the computer.','hold'],
     approved: ['Approved','The owner approved this step.','The approval applies to this task revision.','ok'],
@@ -133,6 +150,7 @@ function explain(g, step) {
     unconfirmed: ['Return unconfirmed','The reporting window ended without a confirmed return.','The record contains no final receipt. The work may have continued elsewhere.','hold'],
     received: ['Return confirmed',author+' received the answer from '+worker+'.','The connector confirmed delivery after '+duration+'. How the answer was used is unknown.','ok']
   }[step.kind];
+  if(!detail)return { headline:'Status update',body:'A new step was recorded.',meaning:'Update the viewer for more detail.',tone:'open' };
   return { headline:detail[0], body:step.summary || detail[1], meaning:detail[2], tone:detail[3] || 'open' };
 }
 // Link through exact request events. A child check keeps its own recipient,

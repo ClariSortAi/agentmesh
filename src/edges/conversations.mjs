@@ -6,16 +6,22 @@ import { directCalls } from './direct.mjs';
 
 const DAY = 86_400_000, ROWS = 3000, TASKS = 300, STEPS = 100, THREADS = 450;
 const states = new Set(['submitted', 'working', 'input_required', 'completed', 'failed', 'canceled']);
+const releasePhases = new Set(['release_checking','preview_ready','publishing','published','release_blocked','release_unconfirmed']);
 const phases = new Set(['claimed', 'started', 'searched', 'file_read', 'file_edited', 'diff_ready', 'input_required', 'approved', 'replied', 'completed', 'failed', 'canceled', 'retried', 'declined']);
 const valid = a => typeof a === 'string' && /^[a-z0-9][a-z0-9-]{0,31}$/.test(a) && !['agentmesh', 'owner'].includes(a);
 const number = a => Number.isSafeInteger(a) && a > 0;
 const short = id => createHash('sha256').update(id).digest('hex').slice(0, 24);
 const index = (k, from, to, at, kind, more = {}) => ({ k, from, ...(to && { to }), at, kind, ...more });
 
-/** Exact task events. The only field selected from a payload is a numeric post ID. */
+/** Project post links and publisher milestones without returning payloads or release identifiers. */
 function tasks(db, allowed, groups, omitted, byId) {
-  const rows = db.prepare('SELECT t.id,t.thread_id,t.requester,t.target,t.created_at,t.updated_at,t.state,t.community FROM tasks t JOIN communities c ON c.name=t.community AND c.restricted=0 JOIN messages r ON r.id=t.thread_id AND r.community=t.community AND r.thread=r.id ORDER BY t.updated_at DESC,t.rowid DESC LIMIT ?').all(TASKS + 1);
-  const fields = "id,kind,at,actor,CASE WHEN json_valid(payload_json) THEN json_extract(payload_json,'$.message') END AS mid";
+  const rows = db.prepare('SELECT t.id,t.thread_id,t.requester,t.target,t.created_at,t.updated_at,t.state,t.community,t.revision,t.target_mode FROM tasks t JOIN communities c ON c.name=t.community AND c.restricted=0 JOIN messages r ON r.id=t.thread_id AND r.community=t.community AND r.thread=r.id ORDER BY t.updated_at DESC,t.rowid DESC LIMIT ?').all(TASKS + 1);
+  const fields = `id,kind,at,actor,surface,
+    CASE WHEN json_valid(payload_json) THEN json_extract(payload_json,'$.message') END AS mid,
+    CASE WHEN surface='release' AND json_valid(payload_json) THEN json_extract(payload_json,'$.revision') END AS revision,
+    CASE WHEN surface='release' AND json_valid(payload_json) THEN
+      length(json_extract(payload_json,'$.receipt'))=64 AND json_extract(payload_json,'$.receipt') NOT GLOB '*[^a-f0-9]*'
+    END AS verified`;
   const created = db.prepare("SELECT "+fields+" FROM task_events WHERE task_id=? AND kind='created' ORDER BY id LIMIT 1");
   const changes = db.prepare("SELECT "+fields+" FROM task_events WHERE task_id=? AND kind!='created' ORDER BY id DESC LIMIT ?");
   for (const t of rows.slice(0, TASKS)) {
@@ -27,7 +33,15 @@ function tasks(db, allowed, groups, omitted, byId) {
     const post = request?.actor === from && linked(first, from) ? first.id : null;
     if (post) omitted.add(post);
     const events = [index('request', from, to, t.created_at, 'task', post ? { post } : {})];
+    const release = [];
     for (const e of history.slice(0, STEPS).reverse()) {
+      if (releasePhases.has(e.kind)) {
+        // The publisher is a local process. These steps have no sender or recipient.
+        if (t.state === 'completed' && t.target_mode === 'worktree' && e.actor === 'agentmesh' &&
+            e.surface === 'release' && e.revision === t.revision && (e.kind !== 'published' || e.verified === 1))
+          release.push({k:'e'+e.id,at:e.at,kind:e.kind});
+        continue;
+      }
       if (!phases.has(e.kind)) continue;
       const m = number(e.mid) && byId.get(e.mid);
       const message = linked(m,e.actor) && (post ? m.re === post : m.re === thread);
@@ -45,7 +59,8 @@ function tasks(db, allowed, groups, omitted, byId) {
         ...(message && { post:m.id }), ...(returned && { reply:true })
       }));
     }
-    groups.push({ key, type: 'task', state: t.state, thread, events, updated: t.updated_at, partial: history.length > STEPS });
+    groups.push({ key, type: 'task', state:t.state, thread, events, updated:t.updated_at,
+      partial:history.length > STEPS, ...(release.length && {release}) });
   }
   return rows.length > TASKS;
 }

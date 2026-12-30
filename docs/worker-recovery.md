@@ -21,3 +21,18 @@ git diff --cached --binary --full-index --no-color --no-ext-diff --no-textconv -
 - Unstaged, untracked and ignored files are outside that export. Inspect them separately and keep private files local.
 
 A worker that finds an unexpected prior checkout stops. Preserve it and review its contents before requesting more work. A clean run with no changes can remove its own temporary checkout. The worker does not automatically commit or publish your changes.
+
+## Show a release in the same thread
+
+A completed edit and a live release are different events. A local publisher can attach its own receipts with `reportRelease(db, { id, revision, artifact, kind, commit, receipt })` from `src/core/releases.mjs`. This hook records progress only. It is unavailable over the board, MCP and HTTP. Keep approval, credentials, target selection, publishing and verification in the publisher.
+
+Use the completed task ID and revision. Set `artifact` to the lowercase SHA-256 of the original patch bytes. Verify the patch, destination and approval independently before releasing. The hook accepts a single complete worktree patch.
+
+1. Report `release_checking` when the release checks start.
+2. After the preview and required checks pass, report `preview_ready` with the full Git commit ID. Use that same ID for all production steps.
+3. Report `publishing` when starting the production operation.
+4. Verify the live destination, revision and expected content. Only then report `published` with `receipt` set to the lowercase SHA-256 of the publisher’s retained verification record.
+
+If checks stop the release before publication, report `release_blocked` without a commit. If production was attempted and the result is uncertain, report `release_unconfirmed` with the commit. Check the provider before taking another action. A later verification can settle an uncertain result.
+
+The worker’s task stays completed. The conversation shows the latest release milestone as a system update. Remote viewers receive the phase and time. The commit, patch and receipt stay local. The hub checks the order and identity of the receipts. It relies on the publisher to verify the destination.

@@ -90,6 +90,7 @@ function nextLiveStep() {
 function receive(view) {
   if(!view || view.v!==1 || !Number.isSafeInteger(view.checked)||!Array.isArray(view.items)||!Array.isArray(view.actors)||!Array.isArray(view.beats))throw Error('Unexpected feed version');
   if(frame && view.checked<frame.checked)return;
+  view=withReleases(view);
   const previous=frame, first=!previous, before=previous?.items||[];
   const changed=first || previous.truncated!==view.truncated || JSON.stringify(before)!==JSON.stringify(view.items);
   frame=view;online=true;lastGood=Date.now();

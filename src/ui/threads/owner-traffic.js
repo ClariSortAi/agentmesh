@@ -57,6 +57,7 @@ function update(view, route, post=null) {
     if($('big').open)$('big').close();
     $('right').scrollTop=0;
   }
+  view=withReleases(view);
   frame=view;
   const routes=(view?.items||[]).filter(g=>{
     if(route.view==='work')return g.type==='work' && g.thread===route.id;
