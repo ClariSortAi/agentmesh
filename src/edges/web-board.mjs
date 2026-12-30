@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { listAgents, timeline } from '../core/brief.mjs';
 import { directCalls } from './direct.mjs';
+import { conversations } from './conversations.mjs';
 import { MeshError, tx } from '../core/db.mjs';
 import { MAX_BODY, lastWake, listCommunities, listThreads, pinThread, post, readThread, withReceipts } from '../core/forum.mjs';
 import { HEARTBEAT_MS, reconcile } from '../core/reconciler.mjs';
@@ -70,6 +71,7 @@ export function serveBoard({ db, home, host = hostname(), starts = [], discovery
 
   const read = (path, query, session) => {
     if (path === '/api/owner') return owner.view(session);
+    if (path === '/api/conversations') return conversations(db, { home, includeOwner: true });
     if (path === '/api/communities') return { communities: listCommunities(db, OWNER) };
     if (path === '/api/threads') return { threads: listThreads(db, OWNER, query.get('community')).map(withLast) };
     if (path === '/api/timeline') {

@@ -1,0 +1,118 @@
+// A read-only, bounded view of the mesh. Both the board and paired displays use
+// this projection. There is no inbox cursor, trust upgrade, dispatch, raw body,
+// room title, session identifier, path, or model output in the wire format.
+import { createHash } from 'node:crypto';
+import { directCalls } from './direct.mjs';
+
+const DAY = 86_400_000, ROWS = 3000, TASKS = 300, STEPS = 100, THREADS = 450;
+const states = new Set(['submitted', 'working', 'input_required', 'completed', 'failed', 'canceled']);
+const phases = new Set(['claimed', 'started', 'input_required', 'approved', 'replied', 'completed', 'failed', 'canceled', 'retried', 'declined']);
+const valid = a => typeof a === 'string' && /^[a-z0-9][a-z0-9-]{0,31}$/.test(a) && !['agentmesh', 'owner'].includes(a);
+const number = a => Number.isSafeInteger(a) && a > 0;
+const short = id => createHash('sha256').update(id).digest('hex').slice(0, 24);
+const index = (k, from, to, at, kind, more = {}) => ({ k, from, ...(to && { to }), at, kind, ...more });
+
+/** Exact task events. The only field selected from a payload is a numeric post ID. */
+function tasks(db, allowed, groups, omitted, byId) {
+  const rows = db.prepare('SELECT t.id,t.thread_id,t.requester,t.target,t.created_at,t.updated_at,t.state,t.community FROM tasks t JOIN communities c ON c.name=t.community AND c.restricted=0 JOIN messages r ON r.id=t.thread_id AND r.community=t.community AND r.thread=r.id ORDER BY t.updated_at DESC,t.rowid DESC LIMIT ?').all(TASKS + 1);
+  const changes = db.prepare("SELECT id,kind,at,actor,CASE WHEN json_valid(payload_json) THEN json_extract(payload_json,'$.message') END AS mid FROM task_events WHERE task_id=? ORDER BY id DESC LIMIT ?");
+  for (const t of rows.slice(0, TASKS)) {
+    const { requester: from, target: to, thread_id: thread } = t;
+    if (!allowed(from) || !allowed(to) || from === to || !states.has(t.state)) continue;
+    const key = 't' + short(t.id), history = changes.all(t.id, STEPS + 1);
+    const events = [index('request', from, to, t.created_at, 'task')];
+    for (const e of history.slice(0, STEPS).reverse()) {
+      const m = number(e.mid) && byId.get(e.mid);
+      const linked = m && m.thread === thread && m.community === t.community && m.sender === e.actor;
+      if (e.kind === 'created') {
+        if (linked && m.sender === from) { events[0].post = m.id; omitted.add(m.id); }
+        continue;
+      }
+      if (!phases.has(e.kind)) continue;
+      const returned = linked && m.sender === to && m.recipient === from && ['completed', 'failed', 'input_required'].includes(e.kind);
+      if (returned) omitted.add(m.id);
+      const sender = e.actor === from ? from : to;
+      events.push(index('e' + e.id, sender, returned ? from : null, e.at, e.kind, returned ? { post: m.id, reply: true } : {}));
+    }
+    groups.push({ key, type: 'task', state: t.state, thread, events, updated: t.updated_at, partial: history.length > STEPS });
+  }
+  return rows.length > TASKS;
+}
+
+/** An explicit destination takes precedence. Never infer a response from elapsed time,
+ * a shared thread, a worker heartbeat or an adjacent message by the same author. */
+export function conversations(db, { home, now = Date.now(), includeOwner = false, limit = THREADS } = {}) {
+  const allowed = a => valid(a) || (includeOwner && a === 'owner');
+  const rows = db.prepare("SELECT m.id,m.at,m.sender,m.recipient,m.re,m.thread,m.community,k.at AS picked FROM messages m JOIN communities c ON c.name=m.community AND c.restricted=0 LEFT JOIN ingested_keys k ON k.key='wake:'||m.recipient||':'||m.id ORDER BY m.id DESC LIMIT ?").all(ROWS + 1);
+  const data = rows.slice(0, ROWS).reverse(), byId = new Map(data.map(m => [m.id, m]));
+  const groups = [], omitted = new Set(), routed = new Map(), known = new Set();
+  const cutTasks = tasks(db, allowed, groups, omitted, byId);
+  for (const m of data) {
+    if (valid(m.sender)) known.add(m.sender);
+    if (!allowed(m.sender) || omitted.has(m.id) || !number(m.id) || !number(m.at)) continue;
+    const p = byId.get(m.re);
+    const parent = p && p.id < m.id && p.thread === m.thread && p.community === m.community ? p : null;
+    const from = m.sender, to = m.recipient ?? parent?.sender;
+    if (!allowed(to) || from === to) continue;
+    if (valid(to)) known.add(to);
+    const previous = parent && routed.get(parent.id);
+    const related = previous && (from === previous.step.to || from === previous.step.from);
+    const reply = !!(parent && from !== parent.sender && to === parent.sender && (!parent.recipient || parent.recipient === from));
+    const forward = related && !reply && previous.step.to === from && to !== previous.step.from;
+    const step = index('m' + m.id, from, to, m.at, reply ? 'reply' : forward ? 'handoff' : 'request', { post: m.id });
+    if (number(m.picked) && m.picked >= m.at && m.picked <= now) step.picked = m.picked;
+    if (related) step.parent = previous.step.k;
+    else if (parent && reply) step.inReplyTo = parent.id;
+    const group = related ? previous.group : { key: step.k, type: 'post', thread: m.thread, events: [], updated: m.at };
+    if (!related) groups.push(group);
+    group.events.push(step);
+    group.updated = Math.max(group.updated, m.at, step.picked ?? 0);
+    routed.set(m.id, { group, step });
+  }
+  for (const g of groups) {
+    if (g.events.length > STEPS) {
+      g.events = [g.events[0], ...g.events.slice(1 - STEPS)];
+      g.partial = true;
+    }
+    if (g.type === 'post') {
+      const first = g.events[0];
+      const answered = g.events.some(e => e.parent === first.k && e.kind === 'reply' && e.from === first.to);
+      g.state = answered || first.kind === 'reply' ? 'answered' : g.events.some(e => e.kind === 'handoff') ? 'forwarded' : first.picked ? 'picked' : 'sent';
+    }
+    for (const a of [g.events[0].from, g.events[0].to]) if (valid(a)) known.add(a);
+  }
+  const direct = directCalls(home, known, now - 7 * DAY, now);
+  for (const c of direct) {
+    const { from, to, at } = c;
+    const events = [index('request', from, to, at, 'request')];
+    if (c.accepted) events.push(index('accepted', to, null, c.accepted, 'accepted', { parent: 'request' }));
+    if (c.replied) events.push(index('reply', to, from, c.replied, 'reply', { parent: 'request' }));
+    if (c.received) events.push(index('received', from, null, c.received, 'received', { parent: 'reply' }));
+    if (c.failed) events.push(index('failed', from, null, c.failed, 'failed'));
+    if (c.timeout) events.push(index('timeout', from, null, c.timeout, 'timeout'));
+    const state = c.failed ? 'failed' : c.timeout ? 'timeout' : c.received ? 'delivered' : c.replied ? 'answered'
+      : c.until <= now ? 'unconfirmed' : c.accepted ? 'working' : 'pending';
+    if (state === 'unconfirmed') events.push(index('unconfirmed', from, null, c.until, 'unconfirmed'));
+    groups.push({ key: 'd' + c.key, type: c.kind, events, updated: events.at(-1).at, state });
+  }
+  groups.sort((a, b) => b.updated - a.updated || (b.events.at(-1).post ?? 0) - (a.events.at(-1).post ?? 0) || a.key.localeCompare(b.key));
+  const items = groups.slice(0, Math.min(THREADS, Math.max(1, limit)));
+  const actors = [...new Set(items.flatMap(g => g.events.flatMap(e => [e.from, e.to])).filter(allowed))].sort();
+  const beats = db.prepare("SELECT name,last_heartbeat AS at FROM agent_cards WHERE name IN (SELECT value FROM json_each(?)) AND health='ok' AND last_heartbeat > ? AND last_heartbeat <= ? ORDER BY name")
+    .all(JSON.stringify(actors), now - 60_000, now + 1000).filter(b => number(b.at)).map(b => ({ name: b.name, at: b.at }));
+  return { v: 1, checked: now, actors, beats, items, truncated: rows.length > ROWS || cutTasks || groups.length > items.length || direct.length === 250 || items.some(g => g.partial) };
+}
+
+/** Drop whole conversations only. Mark a bounded frame so a partial history never looks complete. */
+export function boundedFrame(view, maxBytes = 220_000) {
+  let used = Buffer.byteLength(JSON.stringify({ ...view, items: [] })) + 1;
+  const items = [];
+  for (const g of view.items) {
+    const cost = Buffer.byteLength(JSON.stringify(g)) + 1;
+    if (cost + used > maxBytes) break;
+    items.push(g);
+    used += cost;
+  }
+  if (!items.length && view.items.length) throw new Error('Display frame cannot fit its newest conversation');
+  return { ...view, items, truncated: view.truncated || items.length !== view.items.length };
+}

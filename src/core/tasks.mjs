@@ -65,7 +65,7 @@ function view(db, me, t) {
   const summary = ['completed', 'failed'].includes(t.state) ? latest(db, t.id, t.state)?.summary : null;
   return { task_id: t.id, context_id: t.context_id, thread_id: t.thread_id, state: t.state, revision: t.revision, requester: t.requester, target: t.target, community: t.community,
     skill: t.skill, action_tier: t.action_tier, trust: shownTrust(t.requester, t.trust_level), prompt: t.input_prompt, artifacts: parse(t.artifacts_json), created_at: iso(t.created_at), updated_at: iso(t.updated_at),
-    ...(pause && { waiting_for: pause }), ...(summary && { summary }), ...(involved && { target_mode: t.target_mode, session_id: t.session_id, workspace: t.workspace, worker_host: t.worker_host, worker_pid: t.worker_pid }) };
+    ...(pause && { waiting_for: { kind: pause.kind, prompt: pause.prompt } }), ...(summary && { summary }), ...(involved && { target_mode: t.target_mode, session_id: t.session_id, workspace: t.workspace, worker_host: t.worker_host, worker_pid: t.worker_pid }) };
 }
 
 function requireTask(db, me, id) {
@@ -253,8 +253,8 @@ export function pause(db, { id, revision, prompt, kind = 'question', sessionId =
     const task = heldTask(db, { id, revision });
     unlock(db, id);
     const approval = kind === 'approval';
-    addEvent(db, id, 'input_required', approval ? SYSTEM : task.target, { kind, prompt });
-    announce(db, task, approval ? { sender: SYSTEM, to: OWNER, body: `Approval needed before ${task.target} starts. ${prompt}.` } : { body: prompt });
+    const message = announce(db, task, approval ? { sender: SYSTEM, to: OWNER, body: `Approval needed before ${task.target} starts. ${prompt}.` } : { body: prompt });
+    addEvent(db, id, 'input_required', approval ? SYSTEM : task.target, { kind, prompt, message });
     return transition(db, task, 'input_required', { worker_pid: null, lease_until: null, session_id: sessionId ?? task.session_id });
   });
 }
@@ -264,8 +264,8 @@ export function finish(db, { id, revision, ok = true, summary = '', artifacts = 
   return tx(db, () => {
     const task = heldTask(db, { id, revision });
     unlock(db, id);
-    addEvent(db, id, ok ? 'completed' : 'failed', task.target, { summary });
-    announce(db, task, { body: note.trim() || (ok ? 'Done.' : 'The task failed without a message.') });
+    const message = announce(db, task, { body: note.trim() || (ok ? 'Done.' : 'The task failed without a message.') });
+    addEvent(db, id, ok ? 'completed' : 'failed', task.target, { summary, message });
     return transition(db, task, ok ? 'completed' : 'failed', { artifacts_json: artifacts && JSON.stringify(artifacts), worker_pid: null, lease_until: null, session_id: sessionId ?? task.session_id });
   });
 }

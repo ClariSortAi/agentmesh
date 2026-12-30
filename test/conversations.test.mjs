@@ -1,0 +1,95 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { openDb } from '../src/core/db.mjs';
+import { markMail, post, register } from '../src/core/forum.mjs';
+import { defineCommunity } from '../src/core/scopes.mjs';
+import { claim, delegate, finish } from '../src/core/tasks.mjs';
+import { boundedFrame, conversations } from '../src/edges/conversations.mjs';
+
+function fixture(t) {
+  const db = openDb(':memory:');
+  t.after(() => db.close());
+  for (const agent of ['first', 'next', 'last']) register(db, agent);
+  return db;
+}
+
+test('the display only sees allowlisted facts from open rooms, including direct calls', t => {
+  const db = fixture(t), home = mkdtempSync(join(tmpdir(), 'display-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  defineCommunity(db, { name: 'hidden-room', members: ['first', 'hidden-member'], audience: 'team', restricted: true });
+  post(db, 'first', { to: 'hidden-member', community: 'hidden-room', body: 'hidden-contents' });
+  post(db, 'owner', { to: 'first', body: 'hidden-owner' });
+  post(db, 'first', { to: 'next', title: 'hidden-title', body: '<script>hidden-body</script>' });
+  const now = Date.now(), id = 'a'.repeat(32);
+  const request = { id, event: 'request', from: 'next', to: 'first', at: now - 500, until: now + 500, kind: 'second-opinion', prompt: 'hidden-prompt' };
+  const rows = [request, { ...request, id: 'b'.repeat(32), to: 'hidden-member' }, ...['accepted', 'replied', 'received'].map((event, i) => ({ id, event, at: now - 300 + i, output: 'hidden-text' }))];
+  writeFileSync(join(home, 'direct.jsonl'), rows.map(row => JSON.stringify({ v: 1, ...row })).join('\n') + '\n');
+  const before = db.prepare('SELECT total_changes() n').get().n;
+  const view = conversations(db, { home, now });
+  assert.equal(db.prepare('SELECT total_changes() n').get().n, before);
+  assert.doesNotMatch(JSON.stringify(view), /hidden-|owner|script|prompt|target_mode|\.jsonl|session|workspace|artifact|secret|title|body/);
+  assert.deepEqual(view.actors, ['first', 'next']);
+  assert.equal(view.items.length, 2);
+  const g = view.items.find(x => x.type === 'second-opinion');
+  assert.deepEqual(g.events.map(e => [e.from, e.to]), [['next','first'],['first',undefined],['first','next'],['next',undefined]]);
+  assert.equal(g.state, 'delivered');
+  assert.ok(conversations(db, { includeOwner: true }).actors.includes('owner'));
+});
+
+test('many agents and several directions can share a poll without making a false return', t => {
+  const db = fixture(t);
+  const ask = post(db, 'first', { to: 'next', body: 'A' });
+  markMail(db, 'next', ask.id);
+  assert.equal(conversations(db).items[0].state, 'picked');
+  const sub = post(db, 'next', { re: ask.id, to: 'last', body: 'B' });
+  post(db, 'last', { re: sub.id, body: 'C' });
+  assert.equal(conversations(db).items[0].state, 'forwarded');
+  const reply = post(db, 'next', { re: ask.id, body: 'D' });
+  const g = conversations(db).items[0];
+  assert.equal(g.state, 'answered');
+  assert.deepEqual(g.events.map(e => [e.kind, e.from, e.to]), [
+    ['request','first','next'], ['handoff','next','last'], ['reply','last','next'], ['reply','next','first']
+  ]);
+  assert.equal(g.events[3].parent, 'm' + ask.id);
+  assert.equal(g.events[3].post, reply.id);
+  assert.equal(g.events[2].parent, 'm' + sub.id);
+  assert.equal(g.events.filter(e => e.kind === 'received').length, 0);
+});
+
+test('two tasks in one room carry independent lifecycle records and never duplicate the return', t => {
+  const db = fixture(t);
+  const a = delegate(db, 'first', { target: 'next', prompt: 'hidden-task' });
+  const b = delegate(db, 'first', { target: 'next', contextId: a.context_id, prompt: 'hidden-second' });
+  const held = claim(db, 'next', { host: 'hidden-host' });
+  finish(db, { id: held.id, revision: held.revision, summary: 'hidden-output' });
+  const view = conversations(db);
+  assert.equal(view.items.length, 2);
+  assert.equal(view.items.filter(g => g.state === 'submitted').length, 1);
+  const done = view.items.find(g => g.state === 'completed');
+  assert.equal(done.thread, b.thread_id);
+  assert.equal(done.events.at(-1).from, 'next');
+  assert.equal(done.events.at(-1).to, 'first');
+  assert.equal(done.events.at(-1).reply, true);
+  assert.notEqual(view.items[0].events[0].post, view.items[1].events[0].post);
+  assert.doesNotMatch(JSON.stringify(view), /hidden-|worker_pid|input_prompt|payload_json/);
+});
+
+test('a bounded history drops whole exchanges and signals the limit', t => {
+  const db = fixture(t);
+  for (let i=0; i<25; ++i) {
+    const a = post(db, 'first', { to: 'next', body: 'A' });
+    post(db, 'next', { re: a.id, body: 'B' });
+  }
+  const all = conversations(db);
+  assert.equal(all.truncated, false);
+  const view = boundedFrame(all, 1800);
+  assert.equal(view.truncated, true);
+  assert.ok(view.items.length && view.items.length < all.items.length);
+  assert.equal(view.items[0].key, all.items[0].key);
+  assert.ok(view.items.every(g => g.events.length === 2));
+  assert.ok(Buffer.byteLength(JSON.stringify(view)) <= 1800);
+  assert.equal(conversations(db, { limit: 10 }).truncated, true);
+});
