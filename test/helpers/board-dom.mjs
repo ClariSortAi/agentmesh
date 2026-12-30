@@ -1,0 +1,67 @@
+// Wait for the actual board render. A virtual clock can finish while the
+// browser is still fetching the agent list. Keep Chromium's control channel
+// on the pipes of this disposable browser process, without a listening port.
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+async function* replies(stream) {
+  let rest = '';
+  for await (const chunk of stream.setEncoding('utf8')) {
+    const records = (rest + chunk).split('\0');
+    rest = records.pop();
+    for (const record of records) if (record) yield JSON.parse(record);
+  }
+}
+
+export async function boardDom(browser, flags, url) {
+  const child = spawn(browser, [...flags, '--remote-debugging-pipe', 'about:blank'], {
+    windowsHide: true, stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe']
+  });
+  let errors = '', sequence = 0, stage = 'launch';
+  child.stderr.setEncoding('utf8').on('data', chunk => { errors = (errors + chunk).slice(-1200); });
+  await once(child, 'spawn');
+  const exit = once(child, 'exit');
+  const [, , , input, output] = child.stdio;
+  const messages = replies(output);
+  const timer = setTimeout(() => {
+    output.destroy(new Error('Chromium timeout during ' + stage + '\n' + errors));
+  }, 22_000);
+  async function send(method, params = {}, sessionId) {
+    stage = method;
+    const id = ++sequence;
+    await new Promise((resolve, reject) => input.write(JSON.stringify({ id, method, params, sessionId }) + '\0',
+      error => error ? reject(error) : resolve()));
+    while (true) {
+      const { value, done } = await messages.next();
+      if (done) throw new Error('Chromium exited during ' + method + '\n' + errors);
+      if (value.id !== id) continue;
+      if (value.error) throw new Error(method + ': ' + value.error.message);
+      return value.result;
+    }
+  }
+  try {
+    const { targetId } = await send('Target.createTarget', { url:'about:blank' });
+    const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
+    const page = (method, params) => send(method, params, sessionId);
+    const { errorText } = await page('Page.navigate', { url });
+    if (errorText) throw new Error('Board navigation failed: ' + errorText);
+    // The board applies names and discovery labels together. Check readiness
+    // and take the snapshot in one read so no node ID crosses a navigation.
+    while (true) {
+      const { result, exceptionDetails } = await page('Runtime.evaluate', {
+        expression: 'document.querySelector("span.name") && document.documentElement.outerHTML',
+        returnByValue: true,
+      });
+      if (exceptionDetails) throw new Error('Could not read board DOM: ' + exceptionDetails.text);
+      if (result.type === 'string') return result.value;
+      stage = 'first board render';
+      await sleep(40);
+    }
+  } finally {
+    clearTimeout(timer);
+    if (input.writable) input.end(JSON.stringify({ id: ++sequence, method: 'Browser.close' }) + '\0');
+    const shutdown = setTimeout(() => child.kill('SIGKILL'), 2000);
+    try { await exit; } finally { clearTimeout(shutdown); }
+  }
+}

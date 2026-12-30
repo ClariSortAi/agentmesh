@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { randomBytes, createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
-import { execFile, spawn, spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { Server } from 'node:net';
@@ -13,7 +13,8 @@ import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { isDeepStrictEqual, promisify } from 'node:util';
+import { isDeepStrictEqual } from 'node:util';
+import { boardDom } from './helpers/board-dom.mjs';
 import { issueToken, loadTokens, parseConfig } from '../src/core/config.mjs';
 import { openDb } from '../src/core/db.mjs';
 import { post, register } from '../src/core/forum.mjs';
@@ -935,11 +936,11 @@ check('Board XSS | Chromium filters invalid names and escapes display labels', a
   assert.ok(browser, 'Set AGENTMESH_QA_BROWSER to a Chromium browser executable for real DOM verification');
   // Ubuntu 23.10 and later do not let Chromium build its sandbox. The runners of CI are thrown away, and the page is our own, so it goes without one there.
   const sandbox = process.platform === 'linux' && process.env.CI ? ['--no-sandbox'] : [];
-  const { stdout: dom } = await promisify(execFile)(browser, [
+  const dom = await boardDom(browser, [
     ...sandbox, '--headless', '--disable-gpu', '--disable-extensions', '--disable-background-networking', '--disable-background-mode',
     '--disable-sync', '--no-first-run', '--no-default-browser-check', '--no-proxy-server',
-    `--user-data-dir=${join(c.home, 'browser')}`, '--virtual-time-budget=3000', '--dump-dom', c.page + '/board',
-  ], { windowsHide: true, timeout: 22_000, maxBuffer: 4_000_000 });
+    `--user-data-dir=${join(c.home, 'browser')}`,
+  ], c.page + '/board');
   const rendered = [...dom.matchAll(/<span class="name">([^<]*)<\/span>/g)].map(m => m[1]);
   assert.deepEqual(rendered.sort(), [agent, 'planner'], 'only the valid agent names may appear');
   for (const name of markupNames) {
