@@ -39,6 +39,33 @@ test('the display only sees allowlisted facts from open rooms, including direct 
   assert.ok(conversations(db, { includeOwner: true }).actors.includes('owner'));
 });
 
+test('a direct answer needs its own receipt even if an unrelated agent replied or the reporting window elapsed', t => {
+  const db = fixture(t), home = mkdtempSync(join(tmpdir(), 'display-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const now = Date.now(), id = 'a'.repeat(32);
+  const rows = [
+    { event: 'request', from: 'next', to: 'first', at: now - 500, until: now + 500, kind: 'call' },
+    { event: 'accepted', at: now - 200 },
+    { event: 'replied', at: now - 100 },
+    { id: 'b'.repeat(32), event: 'received', at: now - 50 }
+  ];
+  const save = () => writeFileSync(join(home, 'direct.jsonl'), rows.map(row => JSON.stringify({ v: 1, id, ...row })).join('\n') + '\n');
+  save();
+  const call = (at, includeOwner = false) => conversations(db, { home, now: at, includeOwner }).items.find(g => g.type === 'call');
+  assert.equal(call(now), undefined, 'an unused private name cannot appear on a display');
+  assert.equal(call(now, true).state, 'ready', 'on this computer a first call needs no prior post');
+  const other = post(db, 'first', { to: 'next', body: 'different request' });
+  post(db, 'next', { re: other.id, body: 'different answer' });
+  assert.equal(call(now).state, 'ready');
+  assert.equal(call(now + 500).state, 'unconfirmed');
+  assert.deepEqual(call(now + 500).events.map(e => e.kind), ['request', 'accepted', 'reply', 'unconfirmed']);
+  rows.push({ event: 'received', at: now + 600 });
+  save();
+  assert.equal(call(now + 599).state, 'unconfirmed');
+  assert.equal(call(now + 600).state, 'delivered');
+  assert.deepEqual(call(now + 600).events.map(e => e.kind), ['request', 'accepted', 'reply', 'received']);
+});
+
 test('many agents and several directions can share a poll without making a false return', t => {
   const db = fixture(t);
   const ask = post(db, 'first', { to: 'next', body: 'A' });

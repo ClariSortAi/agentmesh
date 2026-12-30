@@ -51,14 +51,16 @@ function graph(animate) {
   defs.append(halo);chart.append(defs);
   for(const [cx,cy] of positions)chart.append(svg('circle',{cx,cy,r:77,fill:'url(#halo)'}));
   const paths=[];
+  const ready=story.connector && earlier.some(e=>e.kind==='reply') && !earlier.some(e=>e.kind==='received');
+  const returnedNow=story.connector && m.kind==='received';
   let hotPath,queued=false;
   for(const e of routes.values()) {
     const f=agents.indexOf(e.from), t=agents.indexOf(e.to);
     if(f<0||t<0)continue;
-    const lit=e.id===m.id && !e.later;
+    const lit=(e.id===m.id || returnedNow && e.kind==='reply') && !e.later;
     const kind=e.later?'later':e.kind==='queue'?'queue':isReply(e)?'reply':'request';
     if(kind==='queue')queued=true;
-    const arc=svg('g',{class:'arc '+kind+(lit?' hot':''),'data-route':e.from+'-'+e.to,'data-from':e.from,'data-to':e.to});
+    const arc=svg('g',{class:'arc '+kind+(lit?' hot':'')+(ready&&kind==='reply'?' pending':''),'data-route':e.from+'-'+e.to,'data-from':e.from,'data-to':e.to});
     const path=svg('path',{class:'cord',d:svgRoute(f,t,agents.length)});
     arc.append(path);chart.append(arc);
     if(!e.later && kind!=='queue')paths.push(path);
@@ -75,8 +77,8 @@ function graph(animate) {
   $('graph').replaceChildren(chart,...nodes);
   for (const path of paths)drawArrow(path);
   if(focused)nodes.find(b=>b.dataset.station===focused)?.focus({preventScroll:true});
-  if(animate&&m.to&&m.kind!=='queue')animateAlong(hotPath);
-  const legend=[span('',el('i'),'Request'),span('',el('i'),'Reply')];
+  if(animate&&!ready&&(m.to||returnedNow)&&m.kind!=='queue')animateAlong(hotPath);
+  const legend=[span('',el('i'),'Request'),ready?span('qlegend',el('i'),isEnd()&&m.kind==='unconfirmed'?'Unconfirmed':'Return pending'):span('',el('i'),'Reply')];
   if(queued)legend.push(span('qlegend',el('i'),isEnd()?'Expired':'Queued'));
   if(story.actors.length>3)legend.push(span('smallLegend','3 of '+story.actors.length+' agents'));
   $('legend').replaceChildren(...legend);

@@ -1,3 +1,8 @@
+// When directions are filtered, open the precise handoff that matched. A later
+// acknowledgement in the same thread must not point the arrow the other way.
+function matchingEvent(g,from,to,since) {
+  return g.events.findLast(x=>x.at>=since && ((!from && !to) || x.to) && (!from || x.from===from) && (!to || x.to===to));
+}
 function filteredEntries() {
   const q = $('query').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const from = $('source').value, to = $('target').value, age = Number($('age').value);
@@ -9,7 +14,7 @@ function filteredEntries() {
     if (tab === 'history') {
       if (!g || (selectedState && !selectedState.has(g.state))) return false;
       const since = age ? frame.checked - age * 86400000 : 0;
-      if (!g.events.some(x=>x.at >= since && (!from || x.from === from) && (!to || x.to === to))) return false;
+      if (!matchingEvent(g,from,to,since)) return false;
     }
     const index = [e.title,e.tag,e.label,...e.people,...e.people.map(nameOf),g?.state,g?.type,g && outcomes[g.state],
       ...(g?.events || []).flatMap(m=>[m.post && '#'+m.post,m.kind,m.summary])].join(' ').toLowerCase();
@@ -39,7 +44,7 @@ function threadButton(e) {
   const b = btn('threadItem',line,el('strong','',e.title),bottom);
   if(e.g) {
     const state = e.g.state;
-    const status = span('threadState'+(needs.has(state)?' attention':ongoing(e.g)?' ongoing':returned.has(state)?' returned':''),outcomes[state]);
+    const status = span('threadState'+(needs.has(state)||state==='ready'?' attention':ongoing(e.g)?' ongoing':returned.has(state)?' returned':''),outcomes[state]);
     if(e.g.events.length > 1)status.append(span('steps',e.g.events.length+' events'));
     b.append(status);
   }
@@ -205,13 +210,15 @@ function additional() {
   const g=story.record, first=g.events[0];
   const same=frame.items.filter(other=>{
     const start=other.events[0];
-    return start.from===first.from && start.to===first.to && start.kind!=='reply';
+    return other.type===g.type && start.from===first.from && start.to===first.to && start.kind!=='reply';
   });
   const durations=[];
   for(const other of same) {
     const start=other.events[0];
-    const answer=other.events.find(e=>e.from===start.to && e.to===start.from &&
-      (e.kind==='reply' && e.parent===start.k || e.kind==='completed' && e.reply));
+    const answer=direct(other)
+      ? other.events.find(e=>e.kind==='received')
+      : other.events.find(e=>e.from===start.to && e.to===start.from &&
+        (e.kind==='reply' && e.parent===start.k || e.kind==='completed' && e.reply));
     if(answer && answer.at>=start.at)durations.push(answer.at-start.at);
   }
   durations.sort((a,b)=>a-b);
@@ -219,7 +226,8 @@ function additional() {
   const median=n ? Math.round((durations[(n-1)>>1]+durations[n>>1])/2) : 0;
   const info=div('realInfo',el('h3','','Route history'),
     el('p','',nameOf(first.from)+' → '+nameOf(first.to)),
-    el('p','',same.length ? (same.length===1?(n?'One request answered':'One request with no linked reply'):n+' of '+same.length+' requests have a linked reply')+(n?(n===1?' · Reply in ':' · Median ')+spanTime(median):'')+'.':
+    el('p','',same.length ? (direct(g)?'Confirmed returns':g.type==='task'?'Completed tasks':'Linked replies')+' · '+n+' of '+same.length+
+      (n?(n===1?' · ':' · Median ')+spanTime(median):'')+'.':
       'No requests started in this direction in the available history.'));
   if(frame.truncated)info.append(el('p','asideCopy','Recent history only.'));
   const b=btn('readRoute',ic('list-filter'),'View this route in history');b.dataset.route='1';info.append(b);

@@ -23,7 +23,17 @@ $('list').onclick=e=>{
   const b=e.target.closest('button');if(!b)return;
   if(b.dataset.clear){filter('all');return;}
   if(compact.matches)closeNav();
-  if(!selectTopic(b.dataset.pick))return;
+  let step;
+  if(tab==='history' && ($('source').value || $('target').value)) {
+    const entry=list.find(x=>x.id===b.dataset.pick);
+    if(entry) {
+      const age=Number($('age').value);
+      const match=matchingEvent(entry.g,$('source').value,$('target').value,age?frame.checked-age*86400000:0);
+      if(match)step=toStory(entry).events.findIndex(m=>m.id===match.k);
+    }
+  }
+  if(!selectTopic(b.dataset.pick,{step}))return;
+  if(step!==undefined)go(step,{animate:false,focus:true});
   drawList();
 };
 let toastTimer=0;
@@ -173,9 +183,12 @@ function activitySheet() {
   const metrics=el('ul','metrics');
   for(const [number,description] of [
     [recent.length,'Conversations updated in the last 24 hours.'],
-    [recent.filter(g=>returned.has(g.state)).length,'With a linked reply, completed task or confirmed return.'],
+    [recent.filter(g=>g.state==='answered').length,'Board exchanges with a linked reply.'],
+    [recent.filter(g=>g.state==='completed').length,'Completed tasks.'],
+    [recent.filter(g=>g.state==='delivered').length,'Direct calls with a confirmed return.'],
+    [recent.filter(g=>g.state==='ready').length,'Answers ready at the connector, awaiting a return receipt.'],
     [recent.filter(g=>waiting.has(g.state)).length,'Awaiting an answer or a task result.'],
-    [recent.filter(g=>needs.has(g.state)).length,'Paused, interrupted or missing a final receipt.']
+    [recent.filter(g=>needs.has(g.state)).length,'Paused, interrupted or past the reporting window.']
   ])metrics.append(el('li','',el('b','',String(number)),span('',description)));
   const inspect=btn('solid','Browse history',ic('arrow-right'));
   inspect.onclick=()=>{unfollow();$('sheet').close();filter('history');navState(true);$('age').focus();};

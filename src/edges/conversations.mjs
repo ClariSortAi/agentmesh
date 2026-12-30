@@ -81,6 +81,11 @@ export function conversations(db, { home, now = Date.now(), includeOwner = false
     }
     for (const a of [g.events[0].from, g.events[0].to]) if (valid(a)) known.add(a);
   }
+  // A newly connected harness can call another before either has posted.
+  // Only the owner can see registered names without any open-room activity.
+  if (includeOwner && home) {
+    for (const { name } of db.prepare('SELECT name FROM agents').iterate()) if (valid(name)) known.add(name);
+  }
   const direct = directCalls(home, known, now - 7 * DAY, now);
   for (const c of direct) {
     const { from, to, at } = c;
@@ -90,9 +95,10 @@ export function conversations(db, { home, now = Date.now(), includeOwner = false
     if (c.received) events.push(index('received', from, null, c.received, 'received', { parent: 'reply' }));
     if (c.failed) events.push(index('failed', from, null, c.failed, 'failed'));
     if (c.timeout) events.push(index('timeout', from, null, c.timeout, 'timeout'));
-    const state = c.failed ? 'failed' : c.timeout ? 'timeout' : c.received ? 'delivered' : c.replied ? 'answered'
-      : c.until <= now ? 'unconfirmed' : c.accepted ? 'working' : 'pending';
-    if (state === 'unconfirmed') events.push(index('unconfirmed', from, null, c.until, 'unconfirmed'));
+    // The connector can have an answer and still fail to return it to the caller.
+    const state = c.failed ? 'failed' : c.timeout ? 'timeout' : c.received ? 'delivered' : c.until <= now ? 'unconfirmed'
+      : c.replied ? 'ready' : c.accepted ? 'working' : 'pending';
+    if (state === 'unconfirmed') events.push(index('unconfirmed', from, null, Math.max(c.until, events.at(-1).at), 'unconfirmed'));
     groups.push({ key: 'd' + c.key, type: c.kind, events, updated: events.at(-1).at, state });
   }
   groups.sort((a, b) => b.updated - a.updated || (b.events.at(-1).post ?? 0) - (a.events.at(-1).post ?? 0) || a.key.localeCompare(b.key));

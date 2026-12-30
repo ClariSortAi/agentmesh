@@ -72,12 +72,12 @@ const real = () => !!story?.record;
 const waiting = new Set(['pending','working','sent','picked','submitted','forwarded']);
 const needs = new Set(['failed','timeout','unconfirmed','input_required','canceled']);
 const returned = new Set(['answered','delivered','completed']);
-const categories = { waiting, stopped:needs, returned };
-const ongoing = g => ['pending','working'].includes(g.state) && frame.checked - g.updated < 3600000;
+const categories = { waiting, ready:new Set(['ready']), stopped:needs, returned, delivered:new Set(['delivered']) };
+const ongoing = g => ['pending','working','ready'].includes(g.state) && frame.checked - g.updated < 3600000;
 const direct = g => ['call','second-opinion'].includes(g.type);
 const outcomes = {
   submitted:'Queued',working:'In progress',input_required:'Needs input',completed:'Completed',failed:'Failed',canceled:'Canceled',
-  pending:'Request sent',delivered:'Return confirmed',answered:'Reply recorded',unconfirmed:'Return unconfirmed',
+  pending:'Request sent',ready:'Return pending',delivered:'Return confirmed',answered:'Reply recorded',unconfirmed:'Return unconfirmed',
   timeout:'Timed out',forwarded:'Handed off',sent:'Sent',picked:'Picked up'
 };
 function asEntry(g) {
@@ -102,7 +102,7 @@ function explain(g, step) {
     task: ['Task submitted',a+' assigned a task to '+b+'.','The hub queued the request. A worker must pick it up.'],
     handoff: ['Request handed off',a+' asked '+b+' to help'+(ref?' with #'+ref:'')+'.','This is a new destination. The original request still needs its own answer.'],
     reply: [call?'Answer ready':'Reply recorded',call?a+' returned an answer to the connector.':a+' replied to '+b+(ref?' on #'+ref:'')+'.',
-      call ? 'The answer was ready after '+duration+'. Delivery is a separate event.' : 'The reply is linked'+(ref?' to #'+ref:'')+'. The hub cannot tell whether the recipient used it.','ok'],
+      call ? 'The answer was ready after '+duration+'. A return receipt confirms delivery.' : 'The reply is linked'+(ref?' to #'+ref:'')+'. The hub cannot tell whether the recipient used it.',call?'hold':'ok'],
     picked: ['Worker picked up',a+'’s worker picked up the request.','A worker reserved the message. Its reply is still unconfirmed.'],
     claimed: ['Task claimed',a+'’s worker claimed the task.','The worker holds a lease on this task.'],
     accepted: ['Request accepted',a+' acknowledged the request.','The connector acknowledged the handoff. The answer is still pending.'],
@@ -116,7 +116,7 @@ function explain(g, step) {
     canceled: ['Canceled','The task was canceled.','Any later result cannot replace this state.','hold'],
     failed: ['Failed',call?'The direct call failed.':'The task ended with a failure.','No successful result was recorded for this attempt.','fail'],
     timeout: ['Timed out','The connector reported a timeout.','No successful return was recorded before the deadline.','fail'],
-    unconfirmed: ['Return unconfirmed','The reporting window ended without a reply.','The record contains no final receipt. The work may have continued elsewhere.','hold'],
+    unconfirmed: ['Return unconfirmed','The reporting window ended without a confirmed return.','The record contains no final receipt. The work may have continued elsewhere.','hold'],
     received: ['Return confirmed',author+' received the answer from '+worker+'.','The connector confirmed delivery after '+duration+'. How the answer was used is unknown.','ok']
   }[step.kind];
   return { headline:detail[0], body:step.summary || detail[1], meaning:detail[2], tone:detail[3] || 'open' };
