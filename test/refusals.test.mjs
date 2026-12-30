@@ -181,7 +181,7 @@ test('a header that speaks for the owner refuses the whole request, on every way
   const key = softKey({ page }).enroll(db);
   const { prove } = JSON.parse((await onBoard('/api/owner/options', { for: 'sign-in' })).text), session = { 'x-agentmesh-session': JSON.parse((await onBoard('/api/owner/sign-in', { proof: key.get(prove) })).text).session };
   const fresh = JSON.parse((await onBoard('/api/owner/options', { for: 'sign-in' }, session)).text), proof = key.get(fresh.prove), id = { id: 'x' };
-  const valid = { '/api/posts': letter, '/api/pin': { id: task.thread_id, pinned: true }, '/api/kickoff': { ...letter, agents: ['beta'] }, '/api/tasks/respond': { id: task.task_id, revision: task.revision, decision: 'decline' }, '/api/tasks/cancel': { id: task.task_id }, '/api/spots/ack': id, '/api/spots/back': id,
+  const valid = { '/api/work': { operation:'follow', data:{id:1, follow:true} }, '/api/posts': letter, '/api/pin': { id: task.thread_id, pinned: true }, '/api/kickoff': { ...letter, agents: ['beta'] }, '/api/tasks/respond': { id: task.task_id, revision: task.revision, decision: 'decline' }, '/api/tasks/cancel': { id: task.task_id }, '/api/spots/ack': id, '/api/spots/back': id,
     '/api/discover': {}, '/api/discover/add': id, '/api/discover/ignore': id, '/api/discover/connect': id, '/api/owner/options': { for: 'sign-in' }, '/api/owner/sign-in': { proof }, '/api/owner/passkeys': { forget: true, proof } };
   assert.deepEqual(Object.keys(valid).sort(), Object.keys(inputs).sort(), 'a new route is tried here too');
   for (const [path, body] of Object.entries(valid)) { await refuses(onBoard, path, body, session, [403]); await refuses(onBoard, path, body, {}, [path.startsWith('/api/owner/') ? 403 : 401]); }
@@ -268,7 +268,7 @@ test('every command refuses an option that it does not know, before it reads or 
   const { db, dir } = await mesh(t), run = (args, env = {}) => spawnSync(process.execPath, ['--no-warnings', CLI, ...args], { encoding: 'utf8', timeout: 30_000, env: { ...process.env, AGENTMESH_HOME: dir, AGENTMESH_AGENT: 'beta', AGENTMESH_SELF: '', ...env } });
   touch(db, 'beta'); post(db, 'alpha', { title: 'Unread', body: 'x', to: 'beta' });
   const rows = () => JSON.stringify([peek(db, 'beta'), db.prepare('SELECT * FROM agents').all(), db.prepare('SELECT * FROM messages').all()]), before = rows();
-  const known = { up: [], start: [], discover: [], passkey: [], init: [], worker: [], doctor: [], ui: [], connect: ['x'], checkin: ['x'], peer: ['add', 'x'], token: ['x'], join: ['http://localhost:1/mcp'], send: ['hello'], brief: [], inbox: [], read: [], ack: ['x'], mcp: [], remote: [], version: [], help: [] };
+  const known = { up: [], start: [], discover: [], passkey: [], init: [], worker: [], doctor: [], ui: [], connect: ['x'], checkin: ['x'], peer: ['add', 'x'], token: ['x'], join: ['http://localhost:1/mcp'], work: ['status'], send: ['hello'], brief: [], inbox: [], read: [], ack: ['x'], mcp: [], remote: [], version: [], help: [] };
   const usage = run(['help']).stdout;
   assert.deepEqual([...new Set([...usage.matchAll(/^  ([a-z]+)\b/gm)].map(m => m[1]))].filter(name => !Object.hasOwn(known, name)), [], 'no command is left out here');
   await Promise.all(Object.entries(known).map(async ([command, words], i) => {

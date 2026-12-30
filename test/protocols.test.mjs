@@ -59,7 +59,7 @@ const say = (text, extra = {}) => ({ message: { kind: 'message', role: 'user', m
 test('MCP offers the documented tools and answers a brief in one call', async t => {
   const db = mesh(t);
   const alpha = await local(t, db, 'alpha'), beta = await local(t, db, 'beta');
-  assert.deepEqual((await alpha.client.listTools()).tools.map(x => x.name).sort(), ['agent_brief', 'agent_list', 'blind_spot_ack', 'forum_history', 'forum_inbox', 'forum_send', 'forum_status', 'task_cancel', 'task_delegate', 'task_respond', 'task_status']);
+  assert.deepEqual((await alpha.client.listTools()).tools.map(x => x.name).sort(), ['agent_brief', 'agent_list', 'blind_spot_ack', 'forum_history', 'forum_inbox', 'forum_send', 'forum_status', 'task_cancel', 'task_delegate', 'task_respond', 'task_status', 'work_checks', 'work_follow', 'work_inbox', 'work_join', 'work_open', 'work_routes', 'work_status', 'work_update']);
   assert.match(alpha.client.getInstructions(), /You are "alpha"/);
   assert.throws(() => meshServer({ db }, OWNER), /reserved/, 'no agent can connect as the owner');
 
@@ -221,12 +221,81 @@ test('the remote bridge keeps the token\'s identity and refuses unsafe addresses
   await client.connect(y);
   t.after(async () => { await client.close(); await bridge.close(); });
   assert.match(client.getInstructions(), /You are "guest"/);
-  assert.equal((await client.listTools()).tools.length, 11);
+  assert.equal((await client.listTools()).tools.length, 19);
   await caller(client)('forum_send', { body: 'hello from afar' });
   assert.equal(history(db, OWNER).at(-1).from, 'guest');
   for (const url of ['http://192.0.2.1:9100/mcp', 'https://hub.example/other', 'https://user:pw@hub.example/mcp', 'ftp://localhost/mcp']) assert.throws(() => checkHubUrl(url), /https/, url);
   assert.ok(checkHubUrl('https://hub.example/mcp') && checkHubUrl('http://localhost:9100/mcp'));
   await assert.rejects(connectRemote({ url: `${base}/mcp`, token: 'y'.repeat(40) }, InMemoryTransport.createLinkedPair()[0]));
+});
+
+const nativeTool = async (client,threadId,name,args) => {
+  const reply = await client.callTool({ name, arguments:args, _meta:{threadId} });
+  return JSON.parse(reply.content[0].text);
+};
+
+test('an address is bound to the live stdio thread, including across reconnects. HTTP metadata cannot take it', async t=>{
+  const db=mesh(t), base=await hub(t,db);
+  const a=await local(t,db,'alpha'), b=await local(t,db,'beta'), http=await overHttp(t,base,TOKENS.beta);
+  const threadId=crypto.randomUUID(), project='Tap', label='Code review';
+  const join=await nativeTool(b.client,threadId,'work_join',{project,label,skills:['review']});
+  assert.equal(join.kind,'codex');
+  assert.equal((await a('work_routes',{project,skill:'review'})).routes[0].route,join.route);
+  const {work}=await a('work_open',{project,target:'beta',mode:'session',route:join.route,title:'Exact',question:'Match?',
+    version:'R1',criterion:'cite the record',idempotency_key:'request-1'});
+  const args={id:work.id,action:'accept',expected_revision:1};
+  assert.equal((await b('work_update',args)).error,'forbidden');
+  assert.equal((await nativeTool(http.client,threadId,'work_update',args)).error,'forbidden');
+  assert.equal((await nativeTool(http.client,threadId,'work_join',{project,label})).error,'invalid');
+  assert.equal((await http('forum_inbox')).work_pending,undefined);
+  await b.client.close();
+  const second=await local(t,db,'beta');
+  const inbox=await nativeTool(second.client,threadId,'forum_inbox',{});
+  assert.deepEqual(inbox.work_pending,[{id:work.id,next:'accept'}]);
+  assert.equal(inbox.messages.length,0);
+  assert.equal((await nativeTool(second.client,threadId,'work_update',args)).work.state,'accepted');
+  assert.equal((await nativeTool(second.client,crypto.randomUUID(),'work_update',{...args,action:'answer',note:'unrelated',expected_revision:2})).error,'forbidden');
+  assert.equal((await nativeTool(second.client,threadId,'work_update',{...args,action:'answer',note:'checked',evidence:'record 8',expected_revision:2})).work.state,'answered');
+  assert.equal((await a('forum_inbox')).work_pending[0].next,'receive');
+  assert.doesNotMatch(JSON.stringify([join,inbox,await a('work_status',{id:work.id})]),new RegExp(threadId));
+});
+
+test('a joined stdio bridge has its own route. REST callers use the shared mailbox',async t=>{
+  const db=mesh(t), base=await hub(t,db), project='Shipment';
+  const client=new Client({name:'other-host',version:'1'}), [x,y]=InMemoryTransport.createLinkedPair();
+  const bridge=await connectRemote({url:base+'/mcp',token:TOKENS.beta},x);
+  await client.connect(y);
+  t.after(async()=>{await client.close();await bridge.close()});
+  const b=caller(client), join=await b('work_join',{project,label:'Other machine'});
+  assert.equal(join.kind,'connection');
+  const rest=async (path,token,data={})=>{
+    const res=await fetch(base+'/v1/'+path,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(data)});
+    return {status:res.status,...await res.json()};
+  };
+  const spec={project,mode:'session',route:join.route,target:'beta',title:'Units',question:'How many?',version:'V1',criterion:'count',idempotency_key:'s1'};
+  const sent=await rest('work/open',TOKENS.alpha,spec);
+  assert.equal(sent.status,200);
+  const accept={action:'accept',expected_revision:1,id:sent.work.id};
+  assert.equal((await rest('work/update',TOKENS.beta,accept)).status,403);
+  assert.equal((await b('work_update',accept)).work.state,'accepted');
+  assert.equal((await b('work_update',{...accept,action:'answer',expected_revision:2,note:'12',evidence:'shipment record'})).work.state,'answered');
+  const {work_pending}=await rest('inbox',TOKENS.alpha);
+  assert.equal(work_pending[0].next,'receive');
+  const box=await rest('work/open',TOKENS.alpha,{...spec,mode:'mailbox',route:undefined,idempotency_key:'q1'});
+  assert.equal((await rest('work/update',TOKENS.beta,{...accept,id:box.work.id})).work.state,'accepted');
+  assert.equal((await b('work_update',{...accept,id:box.work.id,action:'answer',note:'unrelated',expected_revision:2})).error,'forbidden');
+});
+
+test('stale process addresses disappear. A closed MCP connection stops taking requests', async t=>{
+  const db=mesh(t), a=await local(t,db,'alpha'), b=await local(t,db,'beta');
+  await b('work_join',{project:'P',label:'B'});
+  assert.equal((await a('work_routes')).routes.length,1);
+  db.exec('UPDATE work_routes SET seen=1');
+  assert.equal((await a('work_routes')).routes.length,0);
+  await b('work_inbox');
+  assert.equal((await a('work_routes')).routes.length,1);
+  await b.client.close();
+  assert.equal((await a('work_routes')).routes.length,0);
 });
 
 test('settings are strict, and leaving an agent out takes its tier away', t => {

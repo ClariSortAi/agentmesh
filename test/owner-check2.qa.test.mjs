@@ -246,6 +246,7 @@ function missed(c) {
 
 // Exercise validation without an owner claim. A later sign-in refusal is not a validation result.
 const invalid = {
+  '/api/work': { operation:'invalid' },
   [POSTS]: { body: 7 }, '/api/pin': { id: -1, pinned: true }, '/api/kickoff': { title: 'Q', body: BODY, agents: [] },
   [RESPOND]: { id: 't', revision: 0, decision: 'approve' }, '/api/tasks/cancel': { id: 42 },
   '/api/spots/ack': { id: null }, '/api/spots/back': { id: null }, [DISCOVER]: { extra: true },
@@ -292,6 +293,7 @@ function matrix(label, run, options) {
   }
 }
 const boardInputs = {
+  '/api/work': () => ({ operation:'follow',data:{ id:1, follow:true } }),
   [POSTS]: c => ({ re: c.task.thread_id, body: BODY }),
   '/api/pin': c => ({ id: c.task.thread_id, pinned: true }),
   '/api/kickoff': () => ({ title: 'QA', body: BODY, agents: [AGENT] }),
@@ -333,6 +335,9 @@ for (const purpose of ['approve', 'add']) {
 }
 for (const [path, prepare] of [
   [PULSE, () => ({ summary: BODY })], ['/v1/inbox', () => ({ limit: 1 })],
+  ['/v1/work/open', () => ({ project:'Test', target:AGENT, mode:'mailbox', question:'Status?', title:'Test', version:'1', criterion:'Report', idempotency_key:'test' })],
+  ['/v1/work/update', () => ({ id:1, expected_revision:1, action:'accept' })],
+  ['/v1/work/follow', () => ({ id:1, follow:true })],
   ['/v1/messages', c => ({ body: BODY, re: c.task.thread_id })],
 ]) {
   matrix(`REST ${path}`, (c, extra, field) =>
@@ -349,6 +354,11 @@ function question(c) {
   return pause(c.db, { id: held.id, revision: held.revision, prompt: 'Which notes?' });
 }
 const mcpInputs = {
+  work_join: () => ({ project:'Test', label:'Test session' }),
+  work_open: () => ({ project:'Test', target:AGENT, mode:'mailbox', question:'Status?', title:'Test', version:'1', criterion:'Report', idempotency_key:'test' }),
+  work_update: () => ({ id:1, expected_revision:1, action:'accept' }),
+  work_follow: () => ({ id:1, follow:true }),
+  work_inbox: () => ({ wait_seconds:0 }),
   blind_spot_ack: c => ({ id: missed(c), note: BODY }),
   forum_inbox: () => ({ limit: 1 }),
   forum_send: c => ({ re: c.task.thread_id, body: BODY }),

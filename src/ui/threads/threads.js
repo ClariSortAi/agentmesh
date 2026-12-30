@@ -215,18 +215,19 @@ function additional() {
   const durations=[];
   for(const other of same) {
     const start=other.events[0];
-    const answer=direct(other)
-      ? other.events.find(e=>e.kind==='received')
+    const round=other.events.slice(Math.max(0,other.events.map(e=>e.kind).lastIndexOf('revised')));
+    const answer=direct(other)||other.type==='work'
+      ? round.find(e=>e.kind==='received')
       : other.events.find(e=>e.from===start.to && e.to===start.from &&
         (e.kind==='reply' && e.parent===start.k || e.kind==='completed' && e.reply));
-    if(answer && answer.at>=start.at)durations.push(answer.at-start.at);
+    if(answer && answer.at>=round[0].at)durations.push(answer.at-round[0].at);
   }
   durations.sort((a,b)=>a-b);
   const n=durations.length;
   const median=n ? Math.round((durations[(n-1)>>1]+durations[n>>1])/2) : 0;
   const info=div('realInfo',el('h3','','Route history'),
     el('p','',nameOf(first.from)+' → '+nameOf(first.to)),
-    el('p','',same.length ? (direct(g)?'Confirmed returns':g.type==='task'?'Completed tasks':'Linked replies')+' · '+n+' of '+same.length+
+    el('p','',same.length ? (direct(g)||g.type==='work'?'Confirmed returns':g.type==='task'?'Completed tasks':'Linked replies')+' · '+n+' of '+same.length+
       (n?(n===1?' · ':' · Median ')+spanTime(median):'')+'.':
       'No requests started in this direction in the available history.'));
   if(frame.truncated)info.append(el('p','asideCopy','Recent history only.'));

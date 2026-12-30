@@ -39,14 +39,56 @@ function tasks(db, allowed, groups, omitted, byId) {
   return rows.length > TASKS;
 }
 
+const stages = { open:'pending', accepted:'working', answered:'ready', received:'delivered', verified:'verified', canceled:'canceled', stale:'stale', blocked:'failed' };
+const kinds = { open:'request', accept:'accepted', answer:'reply', receive:'received', verify:'verified', revise:'revised', retry:'revised', cancel:'canceled', stale:'stale', fail:'failed' };
+
+/** Only explicit work transitions count. No session, project, question, version or evidence. */
+function checks(db, allowed, groups) {
+  const work = db.prepare(`SELECT w.id,w.requester,w.target,w.state,w.updated,w.community,m.at
+    FROM work w JOIN communities c ON c.name=w.community AND c.restricted=0
+    JOIN messages m ON m.id=w.id AND m.community=w.community WHERE w.requester!=w.target
+    ORDER BY w.updated DESC,w.id DESC LIMIT ?`).all(TASKS+1);
+  const steps = db.prepare(`SELECT e.kind,e.post,m.sender,m.at FROM work_events e
+    JOIN messages m ON m.id=e.post AND m.thread=e.work
+    WHERE e.work=? AND m.community=? AND e.kind!='open' ORDER BY e.id DESC LIMIT ?`);
+  for (const w of work.slice(0,TASKS)) {
+    const { requester:from, target:to, id:thread } = w;
+    if (!allowed(from) || !allowed(to) || !Object.hasOwn(stages,w.state)) continue;
+    const history = steps.all(thread,w.community,STEPS), key = 'm'+thread;
+    const events = [index(key,from,to,w.at,'request',{ post:thread })];
+    let question = key, answer;
+    for (const step of history.slice(0,STEPS-1).reverse()) {
+      const { post, at, sender } = step, k = 'm'+post;
+      if (!Object.hasOwn(kinds,step.kind) || !number(post) || !number(at)) continue;
+      const kind = kinds[step.kind];
+      if (kind === 'revised') {
+        question = k; answer = undefined;
+        events.push(index(k,from,to,at,kind,{ post }));
+      } else if (kind === 'reply') {
+        answer = k;
+        events.push(index(k,to,from,at,kind,{ post, parent:question }));
+      } else if (kind === 'stale') {
+        events.push(index(k,from,null,at,kind,{ post, parent:question }));
+      } else if (allowed(sender)) {
+        events.push(index(k,sender,null,at,kind,{ post, parent:['received','verified'].includes(kind) ? answer : question }));
+      }
+    }
+    groups.push({ key, type:'work', thread, state:stages[w.state], events, updated:w.updated, partial:history.length>=STEPS });
+  }
+  return work.length>TASKS;
+}
+
 /** An explicit destination takes precedence. Never infer a response from elapsed time,
  * a shared thread, a worker heartbeat or an adjacent message by the same author. */
 export function conversations(db, { home, now = Date.now(), includeOwner = false, limit = THREADS } = {}) {
   const allowed = a => valid(a) || (includeOwner && a === 'owner');
-  const rows = db.prepare("SELECT m.id,m.at,m.sender,m.recipient,m.re,m.thread,m.community,k.at AS picked FROM messages m JOIN communities c ON c.name=m.community AND c.restricted=0 LEFT JOIN ingested_keys k ON k.key='wake:'||m.recipient||':'||m.id ORDER BY m.id DESC LIMIT ?").all(ROWS + 1);
+  const hasWork = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='work_events'").get();
+  const regular = hasWork ? 'WHERE NOT EXISTS (SELECT 1 FROM work_events WHERE post=m.id)' : '';
+  const rows = db.prepare(`SELECT m.id,m.at,m.sender,m.recipient,m.re,m.thread,m.community,k.at AS picked FROM messages m JOIN communities c ON c.name=m.community AND c.restricted=0 LEFT JOIN ingested_keys k ON k.key='wake:'||m.recipient||':'||m.id ${regular} ORDER BY m.id DESC LIMIT ?`).all(ROWS + 1);
   const data = rows.slice(0, ROWS).reverse(), byId = new Map(data.map(m => [m.id, m]));
   const groups = [], omitted = new Set(), routed = new Map(), known = new Set();
   const cutTasks = tasks(db, allowed, groups, omitted, byId);
+  const cutChecks = hasWork && checks(db, allowed, groups);
   for (const m of data) {
     if (valid(m.sender)) known.add(m.sender);
     if (!allowed(m.sender) || omitted.has(m.id) || !number(m.id) || !number(m.at)) continue;
@@ -106,7 +148,7 @@ export function conversations(db, { home, now = Date.now(), includeOwner = false
   const actors = [...new Set(items.flatMap(g => g.events.flatMap(e => [e.from, e.to])).filter(allowed))].sort();
   const beats = db.prepare("SELECT name,last_heartbeat AS at FROM agent_cards WHERE name IN (SELECT value FROM json_each(?)) AND health='ok' AND last_heartbeat > ? AND last_heartbeat <= ? ORDER BY name")
     .all(JSON.stringify(actors), now - 60_000, now + 1000).filter(b => number(b.at)).map(b => ({ name: b.name, at: b.at }));
-  return { v: 1, checked: now, actors, beats, items, truncated: rows.length > ROWS || cutTasks || groups.length > items.length || direct.length === 250 || items.some(g => g.partial) };
+  return { v: 1, checked: now, actors, beats, items, truncated: rows.length > ROWS || cutTasks || cutChecks || groups.length > items.length || direct.length === 250 || items.some(g => g.partial) };
 }
 
 /** Drop whole conversations only. Mark a bounded frame so a partial history never looks complete. */

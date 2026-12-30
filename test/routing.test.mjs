@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { meshServer } from '../src/protocols/mcp.mjs';
 import { openDb } from '../src/core/db.mjs';
 import { MAX_BODY, history, post, register, withReceipts } from '../src/core/forum.mjs';
 import { delegate, getTask } from '../src/core/tasks.mjs';
@@ -43,6 +46,31 @@ test('two live questions to the same harness in one thread keep separate answers
   await until(() => state(first).state === 'completed');
   assert.equal(state(first).summary, 'Blue.');
   assert.equal(state(second).summary, 'Twelve.');
+});
+
+test('a live task addressed to a specific Codex session ignores a sibling session reply', async t=>{
+  const db=openDb(':memory:'), host='test-host', sessionId=crypto.randomUUID();
+  for (const name of ['caller','reviewer']) register(db,name);
+  const seed=delegate(db,'caller',{target:'reviewer',prompt:'Previous run'});
+  db.prepare("UPDATE tasks SET session_id=?,state='completed' WHERE id=?").run(sessionId,seed.task_id);
+  const task=delegate(db,'caller',{target:'reviewer',prompt:'Which version?',targetMode:'live_only',sessionId});
+  const client=new Client({name:'native',version:'1'}),[x,y]=InMemoryTransport.createLinkedPair();
+  await Promise.all([meshServer({db,host},'reviewer').connect(x),client.connect(y)]);
+  const worker=startWorker(db,{reviewer:{settings:{minutes:1,skills:[],wake:false},
+    driver:{harness:'codex',confined:true,health:async()=>({ok:true}),cancel:async()=>({killed:true})}}},{pollMs:10,host});
+  t.after(async()=>{await worker.stop();await client.close();db.close()});
+  const request=()=>history(db,'caller',{thread:task.thread_id}).find(m=>m.from==='agentmesh' && m.to==='reviewer');
+  await until(request);
+  const re=request().id;
+  const reply=async(threadId,body)=>{
+    const res=await client.callTool({name:'forum_send',arguments:{re,body},_meta:{threadId}});
+    assert.ok(!res.isError);
+  };
+  const state=()=>getTask(db,'caller',task.task_id);
+  await reply(crypto.randomUUID(),'Wrong window');
+  await reply(sessionId,'Version 48');
+  await until(()=>state().state==='completed');
+  assert.equal(state().summary,'Version 48');
 });
 
 test('a return to one request cannot answer a sibling or a handoff', t => {

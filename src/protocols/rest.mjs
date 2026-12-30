@@ -1,5 +1,8 @@
 // Plain HTTP for agents without an MCP client: ask for a brief, report what you are doing, read and write messages. Same tokens and access rules as MCP.
 import { z } from 'zod';
+import { workHint } from '../core/work.mjs';
+import { mailbox } from '../core/work-routes.mjs';
+import { workCall, workTools } from './work.mjs';
 import { agentBrief } from '../core/brief.mjs';
 import { MeshError } from '../core/db.mjs';
 import { MAX_BODY, history, inbox, peek, post, touch } from '../core/forum.mjs';
@@ -38,6 +41,13 @@ export async function rest({ db }, me, request) {
 }
 
 async function route(db, me, { method, path, query, body }) {
+  const work = /^\/v1\/work\/([a-z]+)$/.exec(path);
+  if (work && method === 'POST' && Object.hasOwn(workTools, 'work_' + work[1])) {
+    const key = 'work_' + work[1];
+    const input = checkJson(workTools[key].schema, await body() || '{}');
+    touch(db, me);
+    return { status:200, data:await workCall(db, { me, ...mailbox }, key, input) };
+  }
   const brief = /^\/v1\/brief(?:\/([^/]{1,200}))?$/.exec(path);
   if (brief && method === 'GET') {
     const hours = Number(query.get('hours') ?? 24);
@@ -50,7 +60,7 @@ async function route(db, me, { method, path, query, body }) {
     if (decode(target[1]) !== me) throw new MeshError('forbidden', `This token belongs to "${me}", so it can only report for "${me}"`);
     return { status: 200, data: receivePulse(db, me, checkJson(pulse, await body())) };
   }
-  if (path === '/v1/inbox' && method === 'POST') return { status: 200, data: { messages: inbox(db, me, checkJson(mail, await body() || '{}')) } }; // POST, because it marks them as read.
+  if (path === '/v1/inbox' && method === 'POST') return { status: 200, data: { messages: inbox(db, me, checkJson(mail, await body() || '{}')), ...workHint(db,{me,...mailbox}) } }; // POST, because it marks them as read.
   if (path === '/v1/messages' && method === 'GET') {
     const wanted = check(lookup, Object.fromEntries(query));
     touch(db, me);

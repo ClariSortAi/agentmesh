@@ -10,6 +10,9 @@ import { codex } from './codex.mjs';
 import { genericCli } from './generic-cli.mjs';
 import { Blocked, Refused, mailPrompt, readAnswer } from './interface.mjs';
 import { remoteA2a } from './remote-a2a.mjs';
+import { pushWork } from '../core/work-notices.mjs';
+import { nativeKey } from '../core/work-routes.mjs';
+import { claimCheck, runCheck, workerBeat } from './work.mjs';
 
 const MAIL_MINUTES = 15;
 
@@ -88,6 +91,7 @@ export function startWorker(db, agents, { host = hostname(), pollMs = 1000, leas
   /** Multiple open requests can share a thread and a recipient. Only the response to this dispatch counts. */
   function startLive(name, driver, task) {
     const original = taskRequest(db, task);
+    const required = task.session_id ? nativeKey(driver.harness, task.session_id, host) : null;
     if (!original) throw new Refused('The original request could not be identified. Please send it again.');
     const request = task.reply ? `The answer to your question: ${task.reply}` : `You have a task from ${task.requester}, tier ${task.action_tier}. Read message #${original} in this thread with forum_history. Only act on that request within your permissions.`;
     const sent = announce(db, task, { sender: SYSTEM, to: name, body: `${request}\n\nReply to this message with the result. To ask something first, start your reply with NEEDS_INPUT:` });
@@ -97,8 +101,9 @@ export function startWorker(db, agents, { host = hostname(), pollMs = 1000, leas
       timer = setInterval(() => {
         try {
           const reply = db.prepare(`SELECT id, body FROM messages WHERE thread = ? AND community = ? AND sender = ? AND re = ?
-            AND id > ? AND (recipient IS NULL OR recipient = ? OR recipient = ?) AND trust_level != 'untrusted_artifact' ORDER BY id LIMIT 1`)
-            .get(task.thread_id, task.community, name, sent, sent, task.requester, SYSTEM);
+            AND id > ? AND (recipient IS NULL OR recipient = ? OR recipient = ?) AND trust_level != 'untrusted_artifact'
+            AND (? IS NULL OR EXISTS(SELECT 1 FROM message_sessions WHERE post=messages.id AND binding=?)) ORDER BY id LIMIT 1`)
+            .get(task.thread_id, task.community, name, sent, sent, task.requester, SYSTEM, required, required);
           if (!reply) return;
           const answer = readAnswer(reply.body);
           resolve(answer.question ? answer : { ok: true, summary: answer.summary, note: `Done. The result is in #${reply.id}.` });
@@ -157,6 +162,16 @@ export function startWorker(db, agents, { host = hostname(), pollMs = 1000, leas
           continue;
         }
         if (!agent.settings.wake || agent.driver.harness === 'remote-a2a') continue;
+        if (agent.driver.harness === 'codex' && agent.driver.nudge) {
+          const pushed = pushWork(db,{ agent:name, host },(id,text) => agent.driver.nudge({ session_id:id },text));
+          if (pushed) { track(pushed); continue; }
+        }
+        const check = claimCheck(db,name,agent.driver);
+        if (check) {
+          busy.add(name);
+          track(runCheck(db,agent,check,supervise)).finally(() => busy.delete(name));
+          continue;
+        }
         const mail = nextMail(db, name, { trustedOnly: !agent.driver.confined }), wakeId = mail && claimWake(db, name, { hops: mail.hops + 1, runMs: MAIL_MINUTES * 60_000 });
         if (!wakeId) continue; // Nothing waits, or a limit was reached; the message stays and is tried again.
         markMail(db, name, mail.id);
@@ -174,6 +189,7 @@ export function startWorker(db, agents, { host = hostname(), pollMs = 1000, leas
         db.prepare(`INSERT INTO agent_cards (name, host, harness, skills_json, health, last_heartbeat) VALUES (:name, :host, :harness, :skills, :health, :now)
           ON CONFLICT(name) DO UPDATE SET host = excluded.host, harness = excluded.harness, skills_json = excluded.skills_json, health = excluded.health, last_heartbeat = excluded.last_heartbeat`)
           .run({ name, host, harness: driver.harness, skills: JSON.stringify(settings.skills), health: !known[name] ? 'starting' : known[name].ok ? 'ok' : 'error', now: Date.now() });
+        workerBeat(db,name,settings.wake && driver.harness !== 'remote-a2a',driver.confined);
       }
     } catch (error) { console.error('agentmesh: could not record the heartbeat:', error); }
   };

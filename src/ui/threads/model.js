@@ -70,13 +70,13 @@ const curr = () => story.events[idx];
 const isEnd = () => idx === story.events.length-1;
 const real = () => !!story?.record;
 const waiting = new Set(['pending','working','sent','picked','submitted','forwarded']);
-const needs = new Set(['failed','timeout','unconfirmed','input_required','canceled']);
-const returned = new Set(['answered','delivered','completed']);
-const categories = { waiting, ready:new Set(['ready']), stopped:needs, returned, delivered:new Set(['delivered']) };
+const needs = new Set(['failed','timeout','unconfirmed','input_required','canceled','stale']);
+const returned = new Set(['answered','delivered','completed','verified']);
+const categories = { waiting, ready:new Set(['ready']), stopped:needs, returned, delivered:new Set(['delivered','verified']) };
 const ongoing = g => ['pending','working','ready'].includes(g.state) && frame.checked - g.updated < 3600000;
 const direct = g => ['call','second-opinion'].includes(g.type);
 const outcomes = {
-  submitted:'Queued',working:'In progress',input_required:'Needs input',completed:'Completed',failed:'Failed',canceled:'Canceled',
+  verified:'Verified',stale:'Out of date',submitted:'Queued',working:'In progress',input_required:'Needs input',completed:'Completed',failed:'Failed',canceled:'Canceled',
   pending:'Request sent',ready:'Return pending',delivered:'Return confirmed',answered:'Reply recorded',unconfirmed:'Return unconfirmed',
   timeout:'Timed out',forwarded:'Handed off',sent:'Sent',picked:'Picked up'
 };
@@ -84,7 +84,7 @@ function asEntry(g) {
   const start = g.events[0], people = [...new Set(g.events.flatMap(e=>[e.from,e.to]).filter(Boolean))];
   const who = nameOf(start.from) + ' → ' + nameOf(start.to);
   const title = g.label || (direct(g) ? (g.type === 'call' ? 'Direct call' : 'Second opinion') :
-    g.type === 'task' ? 'Task for ' + nameOf(start.to) : start.kind === 'reply' ? 'Reply #' + start.post :
+    g.type === 'work' ? 'Check #'+start.post+' · '+nameOf(start.to) : g.type === 'task' ? 'Task for ' + nameOf(start.to) : start.kind === 'reply' ? 'Reply #' + start.post :
     (start.picked ? 'Worker request #' : 'Message #') + start.post);
   const tag = direct(g) ? 'Direct connector' : 'Thread #' + g.thread;
   return { id:g.key, title, tag, people, g, who, label:ago(g.updated) };
@@ -95,7 +95,18 @@ function explain(g, step) {
   const duration = spanTime(Math.max(0,step.at-first.at));
   const call = direct(g);
   const ref = step.inReplyTo || g.events.find(e=>e.k === step.parent)?.post;
-  const detail = {
+  const check = g.type === 'work' && {
+    request:['Check requested',author+' asked '+worker+' for evidence.','Waiting for the selected recipient to accept.'],
+    accepted:['Check accepted',worker+' accepted the check.','The question has reached its designated recipient.'],
+    reply:['Answer ready',worker+' answered '+author+'.','The answer is waiting for its caller to confirm receipt.','hold'],
+    received:['Return confirmed',author+' acknowledged the answer from '+worker+'.','The caller received the answer. Verification is a separate step.','ok'],
+    verified:['Result verified',author+' checked the evidence.','The caller recorded a verification. This grants no permission to act.','ok'],
+    revised:['Check reopened',author+' requested a new check from '+worker+'.','The earlier result is historical. A new answer is needed.','hold'],
+    stale:['Out of date','The parent request changed.','The prior result is historical. It cannot settle the current question.','hold'],
+    canceled:['Canceled','The request was withdrawn.','A late answer cannot settle this question.','hold'],
+    failed:['Check blocked',worker+' could not finish the check.','Review the question before retrying.','fail']
+  }[step.kind];
+  const detail = check || {
     request: [call ? 'Request sent' : 'Message sent',
       call ? a+' requested '+(g.type==='second-opinion'?'a second opinion':'a direct response')+' from '+b+'.' : a+' sent a message to '+b+'.',
       call ? 'The connector recorded the outgoing request.' : 'The hub saved this message. A reply to this exact request will appear here.'],
@@ -138,7 +149,7 @@ function toStory(entry) {
   if (g.type === 'post') events.sort((a,b)=>a.at-b.at || (a.post || Infinity)-(b.post || Infinity));
   const topic = g.label || (g.type === 'second-opinion' ? 'A second opinion from '+nameOf(first.to) :
     g.type === 'call' ? 'Direct call to '+nameOf(first.to) : g.type === 'task' ? entry.title : entry.who);
-  return { record:g, connector:direct(g), actors:entry.people, events, topic, date:stamp(first.at) };
+  return { record:g, connector:direct(g)||g.type==='work', actors:entry.people, events, topic, date:stamp(first.at) };
 }
 function dataFor(id) {
   const entry = list.find(t=>t.id===id) || demos.find(t=>t.id===id);

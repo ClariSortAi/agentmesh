@@ -51,7 +51,8 @@ function graph(animate) {
   defs.append(halo);chart.append(defs);
   for(const [cx,cy] of positions)chart.append(svg('circle',{cx,cy,r:77,fill:'url(#halo)'}));
   const paths=[];
-  const ready=story.connector && earlier.some(e=>e.kind==='reply') && !earlier.some(e=>e.kind==='received');
+  const round=earlier.slice(Math.max(0,earlier.map(e=>e.kind).lastIndexOf('revised')));
+  const ready=story.connector && round.some(e=>e.kind==='reply') && !round.some(e=>['received','stale','canceled'].includes(e.kind));
   const returnedNow=story.connector && m.kind==='received';
   let hotPath,queued=false;
   for(const e of routes.values()) {

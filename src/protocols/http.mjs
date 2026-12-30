@@ -11,6 +11,7 @@ import { checkHeaders, checkJson, checkQuery, headerClaims, ownerClaims, refused
 import { agentCard, cancelTask, handleRpc, hubCard, readTask } from './a2a.mjs';
 import { meshServer } from './mcp.mjs';
 import { rest } from './rest.mjs';
+import { connection, mailbox } from '../core/work-routes.mjs';
 
 const MAX_REQUEST = 1_048_576;
 const digest = value => createHash('sha256').update(value).digest();
@@ -78,7 +79,10 @@ export function serveHub(ctx, { tokens = {}, host = '127.0.0.1', port = 9100, pu
   const route = async (req, res, path, query, me) => {
     if (path === '/mcp') {
       if (req.method !== 'POST') return res.writeHead(405, { Allow: 'POST', 'x-agentmesh-agent': me }).end(); // Stateless: every request stands alone. "agentmesh join" reads whose token it has from this. Every MCP client tries it once, so it is not in the log.
-      const server = meshServer(ctx, me), transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+      // A joined stdio bridge has a per-process handle. No HTTP metadata can select a local native binding.
+      const handle = req.headers['x-agentmesh-connection'];
+      const remoteCaller = typeof handle === 'string' && /^[a-f0-9-]{36}$/.test(handle) ? connection(handle) : mailbox;
+      const server = meshServer({ ...ctx, remoteCaller, channel:false }, me), transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
       res.on('close', () => { void transport.close(); void server.close(); });
       await server.connect(transport);
       return transport.handleRequest(req, res);

@@ -21,13 +21,17 @@ import { OWNER } from '../core/scopes.mjs';
 import { listSessions } from '../core/sessions.mjs';
 import { cancel, listTasks, respond } from '../core/tasks.mjs';
 import { checkNoBody, listenHere, readBody, sendJson } from '../protocols/http.mjs';
+import { workCall, workTools } from '../protocols/work.mjs';
 import { proof, signIn, signInInputs } from './sign-in.mjs';
 
 const name = z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/, 'use 1-32 lowercase letters, digits or hyphens');
 const id = z.number().int().positive(), body = z.string().trim().min(1).max(MAX_BODY), title = z.string().trim().min(1).max(200);
 const hours = z.coerce.number().int().min(1).max(168);
 /** Every change that the board accepts, with what it takes. */
+const boardWork = { me: OWNER, kind:'owner', binding:null };
 export const inputs = {
+  '/api/work': z.discriminatedUnion('operation', ['open','update','follow'].map(op =>
+    z.strictObject({ operation:z.literal(op), data:workTools['work_'+op].schema }))),
   '/api/posts': z.strictObject({ body, title: title.optional(), community: name.optional(), re: id.optional(), to: name.optional() }),
   '/api/pin': z.strictObject({ id, pinned: z.boolean() }),
   '/api/kickoff': z.strictObject({ title, body: z.string().trim().min(1).max(6000), agents: z.array(name).min(1).max(20) }),
@@ -93,6 +97,11 @@ export function serveBoard({ db, home, host = hostname(), starts = [], discovery
   const read = (path, query, session) => {
     if (path === '/api/owner') return owner.view(session);
     if (path === '/api/conversations') return conversations(db, { home, includeOwner: true });
+    if (['/api/work','/api/work/routes','/api/work/checks'].includes(path)) {
+      const args = Object.fromEntries(query);
+      for (const key of ['id','limit','before']) if (Object.hasOwn(args,key)) args[key]=Number(args[key]);
+      return workCall(db,boardWork,path === '/api/work' ? 'work_status' : 'work_'+path.split('/').at(-1),args);
+    }
     if (path === '/api/communities') return { communities: listCommunities(db, OWNER) };
     if (path === '/api/threads') return { threads: listThreads(db, OWNER, query.get('community')).map(withLast) };
     if (path === '/api/timeline') {
@@ -107,13 +116,15 @@ export function serveBoard({ db, home, host = hostname(), starts = [], discovery
     const thread = /^\/api\/threads\/(\d{1,15})$/.exec(path)?.[1];
     if (thread) {
       const { thread: about, messages } = readThread(db, OWNER, Number(thread));
-      return { thread: about, messages: withReceipts(db, messages), tasks: listTasks(db, OWNER, { threadId: Number(thread), limit: 100 }) };
+      const link = db.prepare('SELECT id FROM work WHERE id=?').get(Number(thread));
+      return { ...(link && workCall(db,boardWork,'work_status',link)), thread: about, messages: withReceipts(db, messages), tasks: listTasks(db, OWNER, { threadId: Number(thread), limit: 100 }) };
     }
     throw new MeshError('not_found', 'Not found');
   };
   /** proven: the owner signed in with a passkey. */
   const write = async (path, input, proven) => {
     if (Object.hasOwn(signInInputs, path)) return owner.act(path, input, proven);
+    if (path === '/api/work') return workCall(db,{ ...boardWork, proven },'work_'+input.operation,input.data);
     if (path === '/api/posts') {
       if (input.re == null && !input.title) throw new MeshError('invalid', 'A new thread needs a title');
       return post(db, OWNER, { ...input, proven, to: input.to ?? /^@([a-z0-9][a-z0-9-]{0,31})(?![a-z0-9-])/.exec(input.body)?.[1] }); // Starting with "@name" addresses that agent.

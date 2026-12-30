@@ -9,7 +9,8 @@ const HOUR = 3_600_000;
 
 // A new agent's inbox starts at the first message addressed to it (or now), not at the first post ever made.
 const start = 'COALESCE((SELECT min(id) - 1 FROM messages WHERE recipient = :me), (SELECT max(id) FROM messages), 0)';
-const unread = `id > COALESCE((SELECT seen FROM agents WHERE name = :me), ${start}) AND sender != :me AND (recipient IS NULL OR recipient = :me) AND ${visible()}`;
+// Work has per-session delivery. A shared inbox cursor must never claim it or start a second worker.
+const unread = `NOT EXISTS (SELECT 1 FROM work_events WHERE post = messages.id) AND id > COALESCE((SELECT seen FROM agents WHERE name = :me), ${start}) AND sender != :me AND (recipient IS NULL OR recipient = :me) AND ${visible()}`;
 // A wake counts while its hand-off is fresh, then until the agent first reads its mail (at most a day, since a queued run may start late),
 // then for its span after the agent's last read or post.
 const counting = 'agent = :me AND ended IS NULL AND (until > :now OR (seen_at IS NULL AND started > :now - 86400000) OR max(COALESCE(seen_at, 0), COALESCE(last_post, 0)) > :now - span)';
@@ -26,12 +27,18 @@ export const touch = (db, me) => {
 export const register = (db, name) => db.prepare(`INSERT OR IGNORE INTO agents (name, at, seen) VALUES (:name, 0, ${start})`).run({ name });
 const assertCaller = me => me === OWNER ? me : assertAgent(me);
 
+/** Preserve consultation limits even when a relay omits parent. A transport
+ * without a session binding is scoped conservatively to the whole agent. */
+export const consultationDepth = (db, me, binding) => db.prepare(`SELECT max(m.hops)+1 AS depth FROM work w JOIN messages m ON w.id=m.id
+  WHERE w.target=:me AND w.state='accepted' AND (:binding IS NULL OR w.assignee=:binding OR w.assignee IS NULL)`)
+  .get({ me, binding:binding ?? null }).depth ?? 0;
+
 /** How deep in a chain of automatic runs this agent is right now. 0 when a person is driving it. */
-export function runDepth(db, me, now = Date.now()) {
+export function runDepth(db, me, now = Date.now(), binding) {
   if (me === OWNER) return 0;
   const task = db.prepare("SELECT max(chain_hops) + 1 AS depth FROM tasks WHERE target = ? AND state = 'working'").get(me).depth ?? 0;
   const wake = db.prepare(`SELECT max(hops) AS depth FROM wakes WHERE ${counting}`).get({ me, now }).depth ?? 0;
-  return Math.max(task, wake);
+  return Math.max(task, wake, consultationDepth(db, me, binding));
 }
 
 /** Writes a message without access checks. Only for core code that has already done them. */
@@ -47,7 +54,7 @@ export function insertMessage(db, { sender, recipient = null, re = null, communi
 }
 
 /** proven: the owner used a passkey. Only the board passes it. */
-export function post(db, me, { body, to, re, title, community, artifact = false, proven = false }) {
+export function post(db, me, { body, to, re, title, community, artifact = false, proven = false }, binding) {
   assertCaller(me);
   assertOwner(db, me, proven);
   if (to != null) assertName(to);
@@ -61,8 +68,9 @@ export function post(db, me, { body, to, re, title, community, artifact = false,
     if (to != null && !canSee(db, to, room)) throw new MeshError('forbidden', `"${to}" cannot read "${room}", so the message would never arrive`);
     const now = Date.now();
     // Replying to another agent goes one hop deeper even if the run that caused it is no longer tracked. A person's post starts again at 0.
-    const hops = me === OWNER ? 0 : Math.max(runDepth(db, me, now), parent ? parent.hops + (parent.sender === me ? 0 : 1) : 0);
+    const hops = me === OWNER ? 0 : Math.max(runDepth(db, me, now, binding), parent ? parent.hops + (parent.sender === me ? 0 : 1) : 0);
     const id = insertMessage(db, { sender: me, recipient: to, re, community: room, title: parent ? null : title, body, hops, trust: artifact ? 'untrusted_artifact' : trustOf(me, proven) });
+    if (parent && binding) db.prepare('INSERT INTO message_sessions(post,binding) VALUES(?,?)').run(id, binding);
     db.prepare(`UPDATE wakes SET last_post = :now WHERE ${counting}`).run({ me, now });
     const known = to == null || to === OWNER || db.prepare('SELECT 1 FROM agents WHERE name = :to UNION SELECT 1 FROM agent_cards WHERE name = :to').get({ to });
     const left = known && to != null && db.prepare('SELECT 1 FROM retired WHERE agent = ?').get(to);
@@ -155,13 +163,14 @@ export function readThread(db, me, id) {
 export function withReceipts(db, messages) {
   const cursor = db.prepare('SELECT seen FROM agents WHERE name = ?'), handled = db.prepare('SELECT 1 FROM ingested_keys WHERE key = ?');
   const byId = new Map(messages.map(m => [m.id, m])), answered = new Set();
+  const workEvent = db.prepare('SELECT 1 FROM work_events WHERE post = ?');
   for (const reply of messages) {
     const request = byId.get(reply.re);
     if (request && reply.id > request.id && reply.thread === request.thread && reply.community === request.community
       && reply.from === request.to && (!reply.to || reply.to === request.from)) answered.add(request.id);
   }
   return messages.map(m => {
-    if (!m.to || m.to === OWNER || m.to === SYSTEM) return m;
+    if (!m.to || m.to === OWNER || m.to === SYSTEM || workEvent.get(m.id)) return m;
     if (answered.has(m.id)) return { ...m, receipt: 'answered' };
     return { ...m, receipt: (cursor.get(m.to)?.seen ?? 0) >= m.id || handled.get(`wake:${m.to}:${m.id}`) ? 'read' : 'waiting' };
   });

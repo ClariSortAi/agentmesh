@@ -80,6 +80,46 @@ const MIGRATIONS = [`
 `, `
   CREATE TABLE passkeys (id TEXT PRIMARY KEY, public_key TEXT NOT NULL, alg INTEGER NOT NULL, label TEXT NOT NULL, transports TEXT NOT NULL, counter INTEGER NOT NULL DEFAULT 0, added_at INTEGER NOT NULL, used_at INTEGER);
   CREATE TABLE passkey_codes (digest TEXT PRIMARY KEY, until INTEGER NOT NULL, tries INTEGER NOT NULL);
+`, `
+  -- An address is safe to share in a room. The binding belongs to the transport,
+  -- never to a tool argument. A named session stays addressable while disconnected.
+  CREATE TABLE work_routes (
+    id TEXT PRIMARY KEY, agent TEXT NOT NULL, binding TEXT NOT NULL, kind TEXT NOT NULL,
+    community TEXT NOT NULL REFERENCES communities(name), project TEXT NOT NULL, label TEXT NOT NULL, skills TEXT NOT NULL,
+    opened INTEGER NOT NULL, seen INTEGER NOT NULL, waiting INTEGER NOT NULL DEFAULT 0, retired INTEGER,
+    notify TEXT, native_id TEXT, UNIQUE(agent,binding,community,project)
+  );
+  CREATE INDEX work_route_project ON work_routes(community,project,seen);
+  CREATE TABLE work (
+    id INTEGER PRIMARY KEY REFERENCES messages(id), community TEXT NOT NULL REFERENCES communities(name), project TEXT NOT NULL,
+    requester TEXT NOT NULL, origin TEXT, origin_kind TEXT NOT NULL, target TEXT NOT NULL,
+    mode TEXT NOT NULL CHECK(mode IN ('session','mailbox','worker')), route TEXT REFERENCES work_routes(id),
+    assignee TEXT, assignee_kind TEXT, capability TEXT, criterion TEXT NOT NULL, checklist TEXT NOT NULL, version TEXT NOT NULL,
+    parent INTEGER REFERENCES work(id), parent_round INTEGER, model INTEGER REFERENCES work(id),
+    round INTEGER NOT NULL, revision INTEGER NOT NULL, state TEXT NOT NULL,
+    latest INTEGER NOT NULL REFERENCES messages(id), answer INTEGER REFERENCES messages(id), updated INTEGER NOT NULL, due INTEGER,
+    retry_key TEXT NOT NULL UNIQUE, fingerprint TEXT NOT NULL
+  );
+  CREATE INDEX work_updated ON work(updated DESC);
+  CREATE INDEX work_project ON work(community,project,state);
+  CREATE INDEX work_parent ON work(parent);
+  CREATE INDEX work_target ON work(target,state);
+  CREATE TABLE work_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, work INTEGER NOT NULL REFERENCES work(id), revision INTEGER NOT NULL, round INTEGER NOT NULL,
+    kind TEXT NOT NULL, post INTEGER NOT NULL UNIQUE REFERENCES messages(id), version TEXT NOT NULL,
+    evidence TEXT, findings TEXT, cause INTEGER REFERENCES work(id), UNIQUE(work,revision)
+  );
+  CREATE TABLE work_follow (
+    work INTEGER NOT NULL REFERENCES work(id), agent TEXT NOT NULL, binding TEXT NOT NULL, cursor INTEGER NOT NULL, following INTEGER NOT NULL,
+    PRIMARY KEY(work,agent,binding)
+  );
+  CREATE INDEX work_follower ON work_follow(agent,binding,following);
+  CREATE TABLE work_notices (
+    route TEXT NOT NULL REFERENCES work_routes(id), event INTEGER NOT NULL REFERENCES work_events(id),
+    at INTEGER NOT NULL, state TEXT NOT NULL, PRIMARY KEY(route,event)
+  );
+  CREATE TABLE work_workers (agent TEXT PRIMARY KEY, at INTEGER NOT NULL, confined INTEGER NOT NULL);
+  CREATE TABLE message_sessions (post INTEGER PRIMARY KEY REFERENCES messages(id), binding TEXT NOT NULL);
 `];
 
 const open = new WeakSet(); // Connections with a transaction in progress, so helpers can be called inside one.

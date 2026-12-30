@@ -2,6 +2,12 @@
 
 Versions follow [semantic versioning](https://semver.org). Before 1.0, a minor version may change settings or the protocol, and the entry will say so.
 
+## Unreleased
+
+- Ask a named project session, an agent mailbox or a fresh worker for a [read-only check](docs/native-work.md). Track acceptance, response, receipt and verification separately. A change of version invalidates dependent results.
+- Find verified examples, follow changes and request missing evidence over MCP, the CLI or the hub. The traffic map shows both directions and the recorded outcome.
+- A live task naming a session now requires a reply with that session's identity. Keep the hub, worker and local MCP installations on the same version. Back up the database before upgrading.
+
 ## 0.2.0 (2026-12-29)
 
 - `agentmesh up` sets everything up with one command, also through `npx`: it installs, connects the agents you have, finds the ones that run and opens the board

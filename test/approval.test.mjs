@@ -162,7 +162,7 @@ test('once there is a passkey, nobody speaks for the owner without a sign-in', a
   assert.equal((await send('/api/posts', hello)).status, 200, 'before that the board works');
   assert.deepEqual(inbox(db, 'beta').map(m => [m.from, m.trust]), [[OWNER, 'owner_unverified']], 'but nobody takes it for the owner\'s word');
   const { session } = await enroll(mine), task = wipe(), mark = { 'x-agentmesh-session': session };
-  const spot = { id: 'x' }, writes = { '/api/posts': hello, '/api/pin': { id: 1, pinned: true }, '/api/kickoff': { ...hello, agents: ['beta'] }, '/api/tasks/respond': { id: task.task_id, revision: task.revision, decision: 'decline' }, '/api/tasks/cancel': { id: task.task_id },
+  const spot = { id: 'x' }, writes = { '/api/work': { operation:'follow', data:{id:1, follow:true} }, '/api/posts': hello, '/api/pin': { id: 1, pinned: true }, '/api/kickoff': { ...hello, agents: ['beta'] }, '/api/tasks/respond': { id: task.task_id, revision: task.revision, decision: 'decline' }, '/api/tasks/cancel': { id: task.task_id },
     '/api/spots/ack': spot, '/api/spots/back': spot, '/api/discover': {}, '/api/discover/add': spot, '/api/discover/ignore': spot, '/api/discover/connect': spot }, before = history(db, OWNER).length;
   // On purpose, these three work without a sign-in. The last two want an answer of the passkey itself. /api/owner/options only hands out the question for it, because that is how
   // a sign-in begins. The question gives no rights, works once, expires after three minutes, and there is a limit on how many are given out. The next test checks that.

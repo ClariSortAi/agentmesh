@@ -15,7 +15,10 @@ import { meshHome, openDb } from '../src/core/db.mjs';
 import { inbox, listThreads, post, readThread, register } from '../src/core/forum.mjs';
 import { hasPasskey, newCode, passkeys } from '../src/core/owner.mjs';
 import { startReconciler } from '../src/core/reconciler.mjs';
-import { ownerClaims, refused } from '../src/core/refusals.mjs';
+import { workHint } from '../src/core/work.mjs';
+import { nativeCaller } from '../src/core/work-routes.mjs';
+import { workCall, workTools } from '../src/protocols/work.mjs';
+import { checkJson, ownerClaims, refused } from '../src/core/refusals.mjs';
 import { assertAgent, callerOf } from '../src/core/scopes.mjs';
 import { HARNESS, addPeer, automation, bridgeText, checkInText, connectText, peerSetup, scheduleText, sensorFor } from '../src/core/setup.mjs';
 import { signatures } from '../src/discovery/signatures.mjs';
@@ -65,11 +68,13 @@ On another machine
 Anywhere on the hub machine
   send [--to agent] [--community name] [--title text] [--re id] <message>
                             (- as the message reads it from a pipe)
+  work <operation> [json]   routes, join, open, inbox, status, update, follow or checks
+                            (- reads JSON from a pipe)
   brief [agent] [--hours n]
   inbox                     read your new messages and mark them as read
   read [thread]             read one thread, or list the latest ones (--community name, --limit n)
   ack <id> [--note text]    put an entry of "You may be missing" away for everyone; brief shows the ids
-                            (a program has to set AGENTMESH_AGENT to its own name for these five,
+                            (a program has to set AGENTMESH_AGENT to its own name for these commands,
                             or to "auto" to use the name it was found under)
 
 Started by agents, not by you
@@ -81,7 +86,7 @@ const flag = { type: 'boolean' }, word = { type: 'string' };
 const TAKES = {
   up: [0, { yes: { ...flag, short: 'y' }, 'no-open': flag }], start: [0, { open: flag }], discover: [0, { 'dry-run': flag, json: flag }], passkey: [0, { reset: flag }], init: [0], worker: [0], doctor: [0], ui: [0],
   connect: [1, { write: flag }], checkin: [1, { commands: flag, write: flag, at: word }], peer: [2, { tier: word, communities: { ...word, multiple: true }, url: word }], token: [1], join: [1],
-  send: [Infinity, { to: word, community: word, title: word, re: word }], brief: [Infinity, { hours: word }], inbox: [0], read: [1, { community: word, limit: word }], ack: [1, { note: word }], mcp: [0], remote: [0], version: [0], help: [Infinity],
+  work: [2], send: [Infinity, { to: word, community: word, title: word, re: word }], brief: [Infinity, { hours: word }], inbox: [0], read: [1, { community: word, limit: word }], ack: [1, { note: word }], mcp: [0], remote: [0], version: [0], help: [Infinity],
 };
 /** What was typed after a command: { values, positionals }. The error for something that does not belong there carries the owner claims in it. */
 function typed(command, args) {
@@ -479,16 +484,26 @@ const commands = {
   ui() {
     print(openBoard(loadConfig(home).board.port));
   },
+  async work({ positionals: [op, json = '{}'] }) {
+    const method = 'work_' + op;
+    if (!Object.hasOwn(workTools, method)) throw new Error('Usage: agentmesh work <routes|join|open|inbox|status|update|follow|checks> [json|-]');
+    const args = checkJson(workTools[method].schema, json === '-' ? readFileSync(0, 'utf8') : json);
+    const me = caller(), db = openDb();
+    try {
+      const source = me === 'owner' ? { kind:'owner', binding:null } : nativeCaller({ cli:true });
+      print(JSON.stringify(await workCall(db, { me, ...source }, method, args), null, 2));
+    } finally { db.close(); }
+  },
   send({ values, positionals }) {
     if (!positionals.length) throw new Error('Usage: agentmesh send [--to agent] [--community name] [--title text] [--re id] <message>  (- as the message reads it from a pipe)');
     const me = caller(), said = positionals.join(' '), body = said === '-' ? readFileSync(0, 'utf8').trim() : said;
-    print(JSON.stringify(withDb(db => post(db, me, { ...values, re: values.re && Number(values.re), body }))));
+    print(JSON.stringify(withDb(db => post(db, me, { ...values, re: values.re && Number(values.re), body }, me === 'owner' ? null : nativeCaller({ cli:true }).binding))));
   },
   brief({ values, positionals }) {
     const me = caller();
     print(JSON.stringify(withDb(db => agentBrief(db, me, { agent: positionals.join(' ') || undefined, hours: Number(values.hours ?? 24) })), null, 2));
   },
-  inbox() { const me = caller(); print(JSON.stringify({ messages: withDb(db => inbox(db, me)) }, null, 2)); },
+  inbox() { const me = caller(); print(JSON.stringify(withDb(db => ({ messages: inbox(db, me), ...workHint(db,{me,...(me === 'owner' ? {} : nativeCaller({cli:true}))}) })), null, 2)); },
   read({ values, positionals }) {
     const id = Number(positionals[0]), limit = Number(values.limit ?? 20), me = caller();
     if ((positionals.length && !(Number.isInteger(id) && id > 0)) || !(Number.isInteger(limit) && limit > 0)) throw new Error('Usage: agentmesh read [thread] [--community name] [--limit n]');
@@ -517,7 +532,7 @@ const [asked = 'help', ...args] = process.argv.slice(2), command = { '--version'
 try {
   if (Object.hasOwn(commands, command)) {
     const input = typed(command, args); // Before anything else, also before "auto" looks for the name of this agent and puts it on the board.
-    if (process.env.AGENTMESH_AGENT === 'auto' && ['mcp', 'send', 'brief', 'inbox', 'read', 'ack'].includes(command)) process.env.AGENTMESH_AGENT = await ownName();
+    if (process.env.AGENTMESH_AGENT === 'auto' && ['mcp', 'send', 'brief', 'inbox', 'read', 'ack', 'work'].includes(command)) process.env.AGENTMESH_AGENT = await ownName();
     await commands[command](input);
   } else { print(USAGE); process.exitCode = 1; }
 } catch (error) {

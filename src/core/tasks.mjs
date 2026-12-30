@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { MeshError, tx } from './db.mjs';
-import { MAX_BODY, MAX_HOPS, insertMessage, runDepth } from './forum.mjs';
+import { MAX_BODY, MAX_HOPS, consultationDepth, insertMessage, runDepth } from './forum.mjs';
 import { approvalText, assertOwner, challengeOf, checkProof, hasPasskey, markUsed } from './owner.mjs';
 import { contains, evaluate, workspaceKey } from './policy.mjs';
 import { OWNER, SYSTEM, assertAgent, canSee, maxTier, requireCommunity, shownTrust, trustOf, visible } from './scopes.mjs';
@@ -98,7 +98,7 @@ export async function waitForTask(db, me, id, seconds) {
  * Queues work for another agent and returns at once. The result, or a question, is posted to the task's thread.
  * threadId puts the task in an existing thread. SYSTEM may only be passed by the hub's own code; every protocol refuses that name.
  */
-export function delegate(db, me, { target, prompt, skill = null, contextId, threadId, community, targetMode = 'fresh', sessionId = null, workspace = null, tier = 0, idempotencyKey, repos = [], surface = null }) {
+export function delegate(db, me, { target, prompt, skill = null, contextId, threadId, community, targetMode = 'fresh', sessionId = null, workspace = null, tier = 0, idempotencyKey, repos = [], surface = null, binding }) {
   if (![OWNER, SYSTEM].includes(me)) assertAgent(me);
   assertOwner(db, me, false); // The board has no way to give out work yet.
   assertAgent(target);
@@ -122,7 +122,8 @@ export function delegate(db, me, { target, prompt, skill = null, contextId, thre
 
     if (!db.prepare('SELECT 1 FROM agents WHERE name = :target UNION SELECT 1 FROM agent_cards WHERE name = :target').get({ target })) throw new MeshError('not_found', `No agent named "${target}" has connected`);
     if (!canSee(db, target, room)) throw new MeshError('forbidden', `"${target}" cannot read "${room}", so it cannot be given work there`);
-    const hops = runDepth(db, me, now);
+    if (tier > 0 && consultationDepth(db, me, binding)) throw new MeshError('forbidden', 'A consultation grants no authority to change things. Finish the check before requesting separate work.');
+    const hops = runDepth(db, me, now, binding);
     if (hops > MAX_HOPS) throw new MeshError('loop_limit', `This chain of agents has reached its limit of ${MAX_HOPS} hand-offs. A person has to continue it.`);
     // Resuming a session exposes what was said in it, so the caller must already know it from a task they can see.
     if (sessionId && me !== OWNER && !db.prepare(`SELECT 1 FROM tasks WHERE session_id = :sessionId AND target = :target AND ${visible()}`).get({ me, sessionId, target })) {
