@@ -15,24 +15,35 @@ const index = (k, from, to, at, kind, more = {}) => ({ k, from, ...(to && { to }
 /** Exact task events. The only field selected from a payload is a numeric post ID. */
 function tasks(db, allowed, groups, omitted, byId) {
   const rows = db.prepare('SELECT t.id,t.thread_id,t.requester,t.target,t.created_at,t.updated_at,t.state,t.community FROM tasks t JOIN communities c ON c.name=t.community AND c.restricted=0 JOIN messages r ON r.id=t.thread_id AND r.community=t.community AND r.thread=r.id ORDER BY t.updated_at DESC,t.rowid DESC LIMIT ?').all(TASKS + 1);
-  const changes = db.prepare("SELECT id,kind,at,actor,CASE WHEN json_valid(payload_json) THEN json_extract(payload_json,'$.message') END AS mid FROM task_events WHERE task_id=? ORDER BY id DESC LIMIT ?");
+  const fields = "id,kind,at,actor,CASE WHEN json_valid(payload_json) THEN json_extract(payload_json,'$.message') END AS mid";
+  const created = db.prepare("SELECT "+fields+" FROM task_events WHERE task_id=? AND kind='created' ORDER BY id LIMIT 1");
+  const changes = db.prepare("SELECT "+fields+" FROM task_events WHERE task_id=? AND kind!='created' ORDER BY id DESC LIMIT ?");
   for (const t of rows.slice(0, TASKS)) {
     const { requester: from, target: to, thread_id: thread } = t;
     if (!allowed(from) || !allowed(to) || from === to || !states.has(t.state)) continue;
     const key = 't' + short(t.id), history = changes.all(t.id, STEPS + 1);
-    const events = [index('request', from, to, t.created_at, 'task')];
+    const request = created.get(t.id), first = byId.get(request?.mid);
+    const linked = (m, actor) => m && m.thread === thread && m.community === t.community && m.sender === actor;
+    const post = request?.actor === from && linked(first, from) ? first.id : null;
+    if (post) omitted.add(post);
+    const events = [index('request', from, to, t.created_at, 'task', post ? { post } : {})];
     for (const e of history.slice(0, STEPS).reverse()) {
+      if (!phases.has(e.kind)) continue;
       const m = number(e.mid) && byId.get(e.mid);
-      const linked = m && m.thread === thread && m.community === t.community && m.sender === e.actor;
-      if (e.kind === 'created') {
-        if (linked && m.sender === from) { events[0].post = m.id; omitted.add(m.id); }
+      const message = linked(m,e.actor) && (post ? m.re === post : m.re === thread);
+      if (message) omitted.add(m.id);
+      // An owner decision or a hub timeout is a lifecycle update. Neither
+      // agent made that decision. Keep private operator identities off the map.
+      if (e.actor !== from && e.actor !== to) {
+        events.push(index('e'+e.id,from,null,e.at,e.kind,{system:true}));
         continue;
       }
-      if (!phases.has(e.kind)) continue;
-      const returned = linked && m.sender === to && m.recipient === from && ['completed', 'failed', 'input_required'].includes(e.kind);
-      if (returned) omitted.add(m.id);
-      const sender = e.actor === from ? from : to;
-      events.push(index('e' + e.id, sender, returned ? from : null, e.at, e.kind, returned ? { post: m.id, reply: true } : {}));
+      const returned = message && e.actor === to && m.recipient === from &&
+        ['completed','failed','input_required','canceled'].includes(e.kind);
+      const destination = returned ? from : e.kind === 'replied' && e.actor === from ? to : null;
+      events.push(index('e'+e.id,e.actor,destination,e.at,e.kind,{
+        ...(message && { post:m.id }), ...(returned && { reply:true })
+      }));
     }
     groups.push({ key, type: 'task', state: t.state, thread, events, updated: t.updated_at, partial: history.length > STEPS });
   }

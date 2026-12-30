@@ -307,10 +307,10 @@ export function respond(db, me, { id, expectedRevision, reply = '', decision, su
       markUsed(db, checkProof(db, proof, { challenge: challengeOf(approvalText(task, { ...approvalOf(db, task), reply, nonce: proof.nonce })), origin }));
     } else assertOwner(db, me, proven);
 
-    if (signed) addEvent(db, id, 'approved', me, { ...(reply && { reply }), proof: { ...proof, revision: task.revision } }, surface);
-    else if (approval) addEvent(db, id, 'declined', me, reply ? { reply } : null, surface);
-    if (reply.trim()) addEvent(db, id, 'replied', me, { reply, ...(me === OWNER && verified && { proven: true }) }, surface);
-    announce(db, task, { sender: me, trust: trustOf(me, verified), to: decision === 'decline' ? task.requester : null, body: [decision && `${decision === 'approve' ? 'Approved' : 'Declined'}.`, reply.trim()].filter(Boolean).join(' ') });
+    const message = announce(db, task, { sender: me, trust: trustOf(me, verified), to: decision === 'decline' ? task.requester : null, body: [decision && `${decision === 'approve' ? 'Approved' : 'Declined'}.`, reply.trim()].filter(Boolean).join(' ') });
+    if (signed) addEvent(db, id, 'approved', me, { message, ...(reply && { reply }), proof: { ...proof, revision: task.revision } }, surface);
+    else if (approval) addEvent(db, id, 'declined', me, { message, ...(reply && { reply }) }, surface);
+    if (reply.trim()) addEvent(db, id, 'replied', me, { message, reply, ...(me === OWNER && verified && { proven: true }) }, surface);
     transition(db, task, decision === 'decline' ? 'canceled' : 'submitted', { ttl_until: Date.now() + QUEUE_TTL_MS }); // The wait for a person does not use up the queue time.
     return getTask(db, me, id);
   });
@@ -326,8 +326,8 @@ export function cancel(db, me, { id, reason = '', surface = null, proven = false
     const task = requireTask(db, me, id);
     if (![OWNER, task.requester, task.target].includes(me)) throw new MeshError('forbidden', 'Only the owner, the requester or the assigned agent can cancel this task');
     transition(db, task, 'canceled');
-    addEvent(db, id, 'canceled', me, { reason }, surface);
-    announce(db, task, { sender: me, trust: trustOf(me, proven), to: me === task.requester ? null : task.requester, body: `Canceled. ${reason}`.trim() });
+    const message = announce(db, task, { sender: me, trust: trustOf(me, proven), to: me === task.requester ? null : task.requester, body: `Canceled. ${reason}`.trim() });
+    addEvent(db, id, 'canceled', me, { reason, message }, surface);
     return { task: getTask(db, me, id), kill: task.worker_pid ? { host: task.worker_host, pid: task.worker_pid, stamp: latest(db, id, 'started')?.stamp ?? null } : null };
   });
 }

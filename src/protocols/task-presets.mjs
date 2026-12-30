@@ -97,7 +97,11 @@ export async function runPreset(ctx, args) {
     if (JSON.stringify(presets()[preset]) !== JSON.stringify(route) || !permitted(ctx, route, current))
       throw new MeshError('forbidden', 'Task preset permission changed.');
     const now = Date.now();
-    const old = db.prepare('SELECT task_id FROM ingested_keys WHERE key=? AND at>?').get(receipt, now - (key ? KEY_TTL_MS : retryMs));
+    // A delayed mobile retry must not relaunch a task that is still running
+    // or waiting on the owner, even after the ordinary deduplication window.
+    const old = db.prepare(`SELECT k.task_id FROM ingested_keys k JOIN tasks t ON t.id=k.task_id
+      WHERE k.key=? AND (k.at>? OR t.state IN ('submitted','working','input_required')
+        OR t.updated_at>?)`).get(receipt, now - (key ? KEY_TTL_MS : retryMs), now - retryMs);
     if (old) {
       const task = getTask(db, me, old.task_id);
       if (task.requester !== me || task.target !== target || task.community !== community || task.action_tier !== tier ||

@@ -189,7 +189,7 @@ function toStory(entry) {
   const g = entry.g, first = g.events[0], events = [];
   const ids = new Set(g.events.map(x => x.k));
   for (const step of g.events) {
-    const e = { id:step.k, from:step.from, to:step.to, at:step.at, time:moment(step.at), kind:step.kind, post:step.post,
+    const e = { id:step.k, from:step.from, to:step.to, at:step.at, time:moment(step.at), kind:step.kind, post:step.post, system:step.system===true,
       parent:ids.has(step.parent) ? step.parent : null, isReply:step.kind === 'reply' || step.reply === true, ...explain(g,step) };
     events.push(e);
     if (step.picked) {

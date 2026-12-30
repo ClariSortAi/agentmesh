@@ -29,7 +29,7 @@ $request | agentmesh run $preset - --key $requestId
 
 A native MCP client can use `task_delegate` with `preset` and `prompt`. Both modes return an ordinary task ID for status, replies and cancellation. The only optional MCP fields on this path are `idempotency_key` and `wait_seconds`.
 
-Use a stable request ID with `--key` to recover the same task for seven days. Without one, the same caller, preset and request reuse one task for five minutes. Keep the same retry strategy on every attempt. A new key deliberately starts new work. Review the diff before publishing anything.
+Use a stable request ID with `--key` to recover the same task for seven days. Without one, the same caller, preset and request reuse the active task and its result for five minutes after it finishes. A pending task keeps its key even when waiting for input. Keep the same retry strategy on every attempt. A new key deliberately starts new work. Review the diff before publishing anything.
 
 ## Send a real review
 
