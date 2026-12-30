@@ -11,7 +11,8 @@ export const digest = data => createHash('sha256').update(JSON.stringify(data)).
 // Hide it from discovery after missed heartbeats. Persistent native routes are different.
 export const CONNECTION_TTL = 120000;
 export function keepConnection(db, me, binding, leave=false) {
-  if (!db.isOpen) return;
+  // DatabaseSync.isOpen is absent on the oldest supported Node 22 releases.
+  if (db.isOpen === false) return;
   const at = Date.now();
   if (leave) db.prepare("UPDATE work_routes SET retired=?,waiting=0,notify=NULL WHERE kind='connection' AND agent=? AND binding=? AND retired IS NULL").run(at,me,binding);
   else db.prepare("UPDATE work_routes SET seen=? WHERE kind='connection' AND agent=? AND binding=? AND retired IS NULL").run(at,me,binding);
