@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { listAgents, timeline } from '../core/brief.mjs';
 import { directCalls } from './direct.mjs';
 import { conversations } from './conversations.mjs';
-import { threadPage } from '../ui/threads/page.mjs';
+import { threadPage, ownerPage } from '../ui/threads/page.mjs';
 import { MeshError, tx } from '../core/db.mjs';
 import { MAX_BODY, lastWake, listCommunities, listThreads, pinThread, post, readThread, withReceipts } from '../core/forum.mjs';
 import { HEARTBEAT_MS, reconcile } from '../core/reconciler.mjs';
@@ -60,7 +60,7 @@ export const kickoff = (db, { title, body, agents }, proven = false) => tx(db, (
 
 /** starts: the agents that the worker may start for a message. They answer by themselves only while that worker is running. discovery: looks for agents on this computer. */
 export function serveBoard({ db, home, host = hostname(), starts = [], discovery = null }, { port = 8787, page = fileURLToPath(new URL('../ui/board.html', import.meta.url)) } = {}) {
-  const board = loadPage(readFileSync(page, 'utf8')), threads = loadPage(threadPage());
+  const board = loadPage(ownerPage(readFileSync(page, 'utf8'))), threads = loadPage(threadPage());
   // A tunnel or a hostile website can also reach a loopback port, but it arrives with a different Host header.
   const isLocal = req => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress)
     && ['localhost', '127.0.0.1', '[::1]'].some(name => `${name}:${server.address().port}` === (req.headers.host ?? '').toLowerCase());

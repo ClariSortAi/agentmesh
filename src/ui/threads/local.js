@@ -253,6 +253,18 @@ const currentHost={
   start(){
     $('new').onclick=()=>compose();$('connections').onclick=()=>roster();
     document.addEventListener('visibilitychange',()=>{if(document.hidden)clearTimeout(pollTimer);else poll();});
-    window.addEventListener('online',poll);window.addEventListener('offline',lost);poll();
+    window.addEventListener('online',poll);window.addEventListener('offline',lost);
+    function openFromLink(entry) {
+      if(entry.startsWith('#/')){location.replace('/board'+entry);return;}
+      if(entry==='#connect'||entry==='#history'){
+        history.replaceState(null,'','#live');
+        if(entry==='#connect')roster();
+        else {unfollow();filter('history');navState(true);}
+      }
+    }
+    window.addEventListener('hashchange',()=>openFromLink(location.hash));
+    const entry=location.hash;
+    if(entry==='#connect'||entry==='#history')history.replaceState(null,'','#live');
+    poll().then(()=>openFromLink(entry));
   }
 };

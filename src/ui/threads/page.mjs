@@ -27,6 +27,27 @@ export function threadAssets({ display = null } = {}) {
   const head = '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">\n<meta name="color-scheme" content="light">\n<meta name="referrer" content="no-referrer">\n<link rel="icon" href="data:,">\n<title>AgentMesh</title>\n';
   return { head, html, css, js };
 }
+// The room board runs on loopback only. Assemble its navigation, traffic inspector
+// and discussion view from the same assets as the read-only conversations page.
+export function ownerPage(source) {
+  if (!source.includes('<!--shared-sprites-->')) return source;
+  const { font, icons, marks } = JSON.parse(read('assets.json'));
+  const tpl = read('template.html');
+  const section = (from, until) => {
+    const i = tpl.indexOf(from), j = tpl.indexOf(until, i);
+    if (i < 0 || j < i) throw Error('Missing dashboard component');
+    return tpl.slice(i,j);
+  };
+  const js = ['const isCar=false, marks='+safeLiteral(marks)+';',read('model.js'),read('traffic.js'),read('owner-traffic.js')].join('\n');
+  const styles = [font,read('style.css'),read('dashboard.css'),read('owner.css')].join('\n');
+  if (/<\/script/i.test(js) || /<\/style/i.test(styles)) throw Error('Invalid board resources');
+  return source.replace('/*shared-styles*/', () => styles)
+    .replace('<!--shared-sprites-->', () => section('<svg aria-hidden=', '<div class="shell"').replace('<!--icons-->', () => icons))
+    .replace('<!--shared-traffic-->', () => section('<section class="traffic"', '<div class="jump"'))
+    .replace('<!--shared-dialog-->', () => section('<dialog id="big"', '<div role="status"'))
+    .replace('<!--credits-->', () => read('CREDITS.txt').replaceAll('&','&amp;').replaceAll('<','&lt;'))
+    .replace('/*traffic-controller*/', () => js);
+}
 export function threadPage() {
   const { head, html, css, js } = threadAssets();
   return head + '<style>' + css + '</style>\n</head>\n<body>\n' + html + '<script>' + js + '</script>\n</body>\n</html>\n';

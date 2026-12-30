@@ -13,7 +13,7 @@ function svgRoute(i,j,n){
 function animateAlong(path){
  if(reduce.matches||!path||document.hidden)return;
  const group=path.parentElement,n=path.getTotalLength();
- const bead=document.createElementNS('http://www.w3.org/2000/svg','g');
+ const bead=svg('g');
  bead.setAttribute('class','pulseDot');
  for (const [r,opacity] of [[13,.08],[8,.19],[4.3,1],[2.5,1]]) bead.append(svg('circle',{r,opacity,fill:r===2.5?'#fff':'currentColor'}));
  group.append(bead);
@@ -119,7 +119,12 @@ function go(pos,{play=false,animate=true,focus=false,automatic=false}={}) {
   if(refresh)drawReplies();
   updateStage(animate);
   if(focus&&!$('big').open&&!phone.matches) {
-    const card=idx===0?$('root'):$('messages').querySelector('[data-post="'+idx+'"]');
+    // The full board indexes actual posts. The read-only projection indexes hops,
+    // including lifecycle events that have no corresponding post on the board.
+    const post=curr().post;
+    const card=$('thread-view')
+      ? (post && !$('thread-view').hidden ? (String(post)===$('root').dataset.post?$('root'):$('m'+post)) : null)
+      : (idx===0?$('root'):$('messages').querySelector('[data-post="'+idx+'"]'));
     const {top,bottom}=$('main').getBoundingClientRect(),rect=card?.getBoundingClientRect();
     if(rect&&(rect.top<top+2||rect.bottom>bottom-8)) $('main').scrollBy({top:rect.top-(top+bottom-rect.height)/2,behavior:reduce.matches?'instant':'smooth'});
   }

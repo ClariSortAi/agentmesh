@@ -68,7 +68,13 @@ test('the page runs only its own script, and text can never become markup', asyn
   assert.match(csp, /style-src 'sha256-[\w+/=]+';/);
   assert.match(csp, /require-trusted-types-for 'script'; trusted-types 'none'/);
   assert.ok(!csp.includes('unsafe-inline'));
-  assert.ok(!/ on\w+="| style="|innerHTML|https?:\/\/(?!www\.w3\.org)[a-z]/.test(html.replace(/'https?:'|https\?:/g, '')), 'no inline handlers, inline styles, markup sinks or outside resources');
+  assert.doesNotMatch(html, / on\w+="| style="|innerHTML|(?:src|href|action)=["'](?:https?:)?\/\/|url\(["']?(?:https?:)?\/\/|@import/i);
+  // License attribution contains plain text URLs. No other remote references are allowed.
+  const resources = html.replace(/<pre id="boardCredits">[^<]*<\/pre>/, '').replace(/'https?:'|https\?:/g, '');
+  assert.doesNotMatch(resources, /https?:\/\/(?!www\.w3\.org)[a-z]/);
+  assert.match(html, /id="routeBox"/);
+  assert.match(html, /id="agentList"/);
+  assert.doesNotMatch(html, /id="ring"|id="wires"|#0b2fd6/);
   const ids = new Set([...html.matchAll(/ id="([^"]+)"/g)].map(m => m[1])), used = [...html.matchAll(/\$\('([^']+)'\)/g)].map(m => m[1]);
   assert.ok(used.length > 50);
   assert.deepEqual(used.filter(name => !ids.has(name) && name !== 'wires'), [], 'the script only looks up elements that the page has, or makes itself');
@@ -93,7 +99,9 @@ test('markup in a name, a message, a task or the reason for a possible agent sta
   const { text: html } = await call('/board'), script = /<script>([\s\S]*)<\/script>/.exec(html)[1];
   assert.ok(!html.includes('onerror'), 'nothing from an agent is in the page itself');
   assert.doesNotMatch(script, /(?:inner|outer)HTML|insertAdjacentHTML|setHTML|document\.write|DOMParser|createContextualFragment|srcdoc|\beval\(|new Function|javascript:/);
-  assert.deepEqual([...script.matchAll(/createElement(?:NS)?\(([^)]*)\)/g)].map(m => m[1]), ['tag', "'http://www.w3.org/2000/svg', tag"], 'every element is made in one of two places');
+  const factories = [...script.matchAll(/createElement(?:NS)?\(([^)]*)\)/g)].map(m => m[1]);
+  const safe = ['tag', "'http://www.w3.org/2000/svg', tag"];
+  assert.deepEqual(factories,[...safe,...safe], 'only the element and SVG factories in the shared route inspector and owner view can create nodes');
   for (const [, tag] of script.matchAll(/(?<![\w$.])h\(([^,)]+)/g)) assert.match(tag, /^(?:'[a-z][a-z0-9]*'|tag|[^']*\? '[a-z0-9]+' : '[a-z0-9]+')$/, 'the kind of an element never comes from a text');
   // The part of the page that turns words into elements, with a document that only notes what it is asked to make.
   const made = [], node = tag => { const el = { tag, kids: [], attrs: {}, append: (...kids) => el.kids.push(...kids), setAttribute: (key, value) => { el.attrs[key] = value; }, addEventListener() {}, classList: { add() {} } }; made.push(el); return el; };
