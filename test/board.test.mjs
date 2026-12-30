@@ -18,7 +18,7 @@ import { OWNER, SYSTEM, defineCommunity, grantTier } from '../src/core/scopes.mj
 import { claim, delegate, finish, pause } from '../src/core/tasks.mjs';
 import { discovery } from '../src/discovery/index.mjs';
 import { parseConfig } from '../src/core/config.mjs';
-import { kickoff, serveBoard } from '../src/edges/web-board.mjs';
+import { boardStatus, kickoff, serveBoard } from '../src/edges/web-board.mjs';
 import { threadAssets } from '../src/ui/threads/page.mjs';
 import { addressOf } from './helpers/localhost.mjs';
 import { softKey } from './helpers/passkey.mjs';
@@ -60,6 +60,24 @@ test('conversations is the default board with a strict policy and a self-contain
   assert.match(remote.html, /id="lock"/);
   assert.doesNotMatch(remote.js + remote.html, /agentmesh-session|navigator\.credentials|\/api\/|\/board|id="new"|id="connections"/);
   new Script(remote.js);
+});
+
+test('an updated dashboard cannot mask an outdated full board, including builds with the same version', async t => {
+  const { db, dir, port } = await board(t);
+  assert.equal(await boardStatus(port), 'current');
+  assert.equal(await boardStatus(port, '<title>AgentMesh</title>Earlier home'), 'different');
+  assert.equal(await boardStatus(port, '<title>A different program</title>'), 'other');
+  const page = join(dir, 'old.html');
+  writeFileSync(page, '<title>AgentMesh</title><p>Previous full board</p>');
+  const stale = serveBoard({ db }, { port: 0, page });
+  try {
+    await addressOf(stale);
+    assert.equal(await boardStatus(stale.address().port), 'different');
+    assert.equal((await fetch(`http://127.0.0.1:${stale.address().port}/board`)).status, 200, 'the running service stays up');
+  } finally {
+    stale.closeAllConnections();
+    await new Promise(done => stale.close(done));
+  }
 });
 
 test('the page runs only its own script, and text can never become markup', async t => {

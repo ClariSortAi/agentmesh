@@ -24,7 +24,7 @@ npx -y "github:ClariSortAi/agentmesh#main" up
 3. Watch [Live](http://localhost:8787/) for the request. If the other agent has no automatic worker, ask it to check its AgentMesh inbox and reply using the request ID as `re`. [History](http://localhost:8787/#history) shows the route in either direction.
 4. For approvals, open [Passkeys](http://localhost:8787/board#/passkey). Use the code from your own terminal and add Windows Hello, Touch ID or a security key. Agents can already exchange messages without a passkey.
 
-If an older hub is running, wait for active work to finish, stop that hub and start the updated copy, then reload the board. The install keeps the existing AgentMesh home. Back it up before upgrading.
+Upgrading an existing hub? Back up its AgentMesh home first. Both `agentmesh up` and `agentmesh doctor` compare the live dashboard and full board with the installed pages. If they differ, wait for work to finish, stop the existing hub, run `agentmesh up` from the updated installation and reload the browser.
 
 <details>
 <summary>Tagged release and earlier demo</summary>

@@ -23,7 +23,7 @@ import { installForGood, installedPrograms, isTemporary, packageOf } from '../sr
 import { discovery } from '../src/discovery/index.mjs';
 import { loadDrivers, startWorker } from '../src/drivers/worker.mjs';
 import { startFolderDrop } from '../src/edges/folder-drop.mjs';
-import { serveBoard } from '../src/edges/web-board.mjs';
+import { boardStatus, serveBoard } from '../src/edges/web-board.mjs';
 import { HERE, listening, serveHub } from '../src/protocols/http.mjs';
 import { StdioTransport, VERSION, meshServer } from '../src/protocols/mcp.mjs';
 import { checkHubUrl, connectRemote } from '../src/protocols/remote.mjs';
@@ -99,7 +99,9 @@ function typed(command, args) {
 
 const home = meshHome(), self = fileURLToPath(import.meta.url), print = text => console.log(text);
 const remoteFile = join(home, 'remote.json');
-const INSTALL = `npm install -g https://github.com/ClariSortAi/agentmesh/archive/refs/tags/v${VERSION}.tar.gz`; // Not "github:...", because npm on Windows then links the command to its own cache.
+// The quickstart follows main. The previous release can serve a different dashboard.
+const INSTALL = 'npm install -g https://github.com/ClariSortAi/agentmesh/archive/refs/heads/main.tar.gz';
+const OTHER_BOARD = 'The running dashboard or full board differs from this install. When work is idle, stop the existing hub, run "agentmesh up" from this install and reload the browser.';
 
 /** Creates what is missing in the settings folder and leaves the rest alone. True when there were no settings yet. */
 function prepare() {
@@ -165,7 +167,11 @@ async function up({ values }) {
 /** Whether an AgentMesh board answers on this port. */
 async function isOurs(port) {
   if (!port) return false;
-  try { return (await (await fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(3000) })).text()).includes('<title>AgentMesh</title>'); } catch (error) {
+  try {
+    const status = await boardStatus(port);
+    if (status === 'different') console.error(OTHER_BOARD);
+    return status !== 'other';
+  } catch (error) {
     if (error.cause?.code !== 'ECONNREFUSED') console.error(`agentmesh: port ${port} did not answer (${error.cause?.code ?? error.message})`);
     return false;
   }
@@ -442,8 +448,9 @@ async function doctor() {
   if (config) for (const [label, port, path, expected] of [['Hub', config.hub.port, '/.well-known/agent-card.json', 'AgentMesh hub'], ['Board', config.board.port, '/', '<title>AgentMesh</title>']]) {
     await check(label, async () => {
       let answer;
-      try { answer = await (await fetch(`http://127.0.0.1:${port}${path}`, { signal: AbortSignal.timeout(3000) })).text(); } catch (error) { throw new Error(`nothing answers on port ${port} (${error.cause?.code ?? error.message}); run "agentmesh start"`); }
+      try { answer = await (await fetch(`http://127.0.0.1:${port}${path}`, { signal: AbortSignal.timeout(3000), redirect: 'error' })).text(); } catch (error) { throw new Error(`nothing answers on port ${port} (${error.cause?.code ?? error.message}); run "agentmesh start"`); }
       if (!answer.includes(expected)) throw new Error(`another program is using port ${port}`);
+      if (label === 'Board' && await boardStatus(port, answer) !== 'current') throw new Error(OTHER_BOARD);
       return `running on port ${port}`;
     });
   }

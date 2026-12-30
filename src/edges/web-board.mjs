@@ -51,6 +51,26 @@ function loadPage(source) {
   return { html, csp: `default-src 'none'; script-src ${hashes('script')}; style-src ${hashes('style')}; connect-src 'self'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types 'none'` };
 }
 
+function pages(page = fileURLToPath(new URL('../ui/board.html', import.meta.url))) {
+  return { board: loadPage(ownerPage(readFileSync(page, 'utf8'))), threads: loadPage(threadPage()) };
+}
+
+/** A package update does not replace the pages held in memory by an existing hub.
+ * Check both self-contained pages. The version printed by the CLI can be the same. */
+export async function boardStatus(port, homepage) {
+  const read = async path => {
+    const response = await fetch(`http://127.0.0.1:${port}${path}`, { signal: AbortSignal.timeout(3000), redirect: 'error' });
+    return (await response.text()).replaceAll('\r\n', '\n');
+  };
+  const home = homepage ?? await read('/');
+  if (!home.includes('<title>AgentMesh</title>')) return 'other';
+  const { threads, board } = pages();
+  if (home !== threads.html) return 'different';
+  // A missing full board must not make "up" start a second hub.
+  const full = await read('/board').catch(() => null);
+  return full === board.html ? 'current' : 'different';
+}
+
 /** Starts one thread and addresses every chosen agent in it, all or nothing. */
 export const kickoff = (db, { title, body, agents }, proven = false) => tx(db, () => {
   const team = [...new Set(agents)], root = post(db, OWNER, { proven, title, body: `${team.map(a => `@${a}`).join(' ')}\n\n${body}` });
@@ -59,8 +79,8 @@ export const kickoff = (db, { title, body, agents }, proven = false) => tx(db, (
 });
 
 /** starts: the agents that the worker may start for a message. They answer by themselves only while that worker is running. discovery: looks for agents on this computer. */
-export function serveBoard({ db, home, host = hostname(), starts = [], discovery = null }, { port = 8787, page = fileURLToPath(new URL('../ui/board.html', import.meta.url)) } = {}) {
-  const board = loadPage(ownerPage(readFileSync(page, 'utf8'))), threads = loadPage(threadPage());
+export function serveBoard({ db, home, host = hostname(), starts = [], discovery = null }, { port = 8787, page } = {}) {
+  const { board, threads } = pages(page);
   // A tunnel or a hostile website can also reach a loopback port, but it arrives with a different Host header.
   const isLocal = req => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress)
     && ['localhost', '127.0.0.1', '[::1]'].some(name => `${name}:${server.address().port}` === (req.headers.host ?? '').toLowerCase());
