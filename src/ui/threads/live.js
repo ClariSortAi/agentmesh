@@ -1,0 +1,167 @@
+// Disconnected and historical screens never claim to be live. A full snapshot
+// repairs missed polls. Only new event IDs may animate when following the mesh.
+let backlog=[], lastActors='', currentSignature='', lastListDraw=0;
+function stopLiveSteps(){clearTimeout(liveTimer);liveTimer=0;backlog=[];}
+function showStatus() {
+  const healthy=online && !!frame && Date.now()-lastGood < 18000;
+  $('light').className=healthy?'light':'light off';
+  pressed($('live'),following && healthy);
+  $('status').textContent=healthy?(following?'Live':'Go live'):frame?'Reconnecting':'Connecting';
+  label($('live'), (healthy?'Follow live messages':'Reconnect to AgentMesh')+(frame?' · Last check '+moment(frame.checked):''));
+  $('catchup').hidden=healthy ? !incoming || following : !frame;
+  $('catchup').textContent=healthy ? incoming+' new '+(incoming===1?'event':'events')+' · Go live' : 'Updates paused · Last check '+(frame?moment(frame.checked):'')+' · Retry';
+}
+function unfollow() {
+  following=false;stopLiveSteps();showStatus();
+}
+function selectTopic(id,{keepLive=false,remember=true,step,animate=false,scroll=true}={}) {
+  const next=dataFor(id);
+  if(!next)return false;
+  if(!keepLive)unfollow();
+  if(remember&&!isCar)history.replaceState(null,'','#'+(keepLive?'live':id));
+  const changed=id!==active;
+  if(changed)fold.clear();
+  halt();active=id;story=next.data;selected=next.entry;
+  idx=step===undefined ? story.events.length-1 : Math.max(0,Math.min(story.events.length-1,step));
+  currentSignature=JSON.stringify(story.record||null);
+  $('start').hidden=true;$('article').hidden=false;$('right').hidden=false;
+  $('main').classList.remove('starting');
+  updateHead();renderTopic();drawReplies();
+  $('jump').replaceChildren(additional());
+  updateStage(animate);
+  for (const b of $('list').querySelectorAll('[data-pick]'))pressed(b,b.dataset.pick===active);
+  if(scroll){$('main').scrollTo(0,0);$('right').scrollTo(0,0);}
+  return true;
+}
+function showStart(missing=false) {
+  halt();active='';selected=null;story=null;currentSignature='';
+  $('start').hidden=false;$('article').hidden=true;$('right').hidden=true;
+  $('main').classList.add('starting');
+  const h=el('h1','',missing?'This thread is outside the available history':'Connect your first two agents');
+  h.id='startTitle';
+  const p=el('p','',missing?'Search the available history or return to incoming conversations.':
+    'When one agent asks another for help, its question and the answer will appear here.');
+  const example=btn('plain',ic('play'),'Try the three-agent replay');
+  example.onclick=()=>{selectTopic('release');drawList();};
+  const actions=div('welcomeActions',example);
+  if(missing){const live=btn('solid','Go live');live.onclick=follow;actions.prepend(live);}
+  else if(currentHost.welcome)currentHost.welcome(actions,h,p);
+  else h.textContent='Waiting for the first exchange';
+  $('start').replaceChildren(svgLogo(),h,p,actions);
+  updateHead();
+}
+function svgLogo(){
+  const n=svg('svg',{class:'logo','aria-hidden':'true'});n.append(svg('use',{href:'#brand'}));return n;
+}
+function clearFilters() {
+  $('source').value='';$('target').value='';$('age').value='0';$('outcome').value='';$('query').value='';
+}
+function follow() {
+  if(!isCar)history.replaceState(null,'','#live');
+  tab='all';clearFilters();stopLiveSteps();following=true;incoming=0;
+  if(compact.matches)navState(false);
+  if(list.length)selectTopic(list[0].id,{keepLive:true,remember:false});
+  else if(frame)showStart();
+  drawList();$('list').parentElement.scrollTop=0;showStatus();
+  if(currentHost.refresh)currentHost.refresh();
+}
+function nextLiveStep() {
+  clearTimeout(liveTimer);liveTimer=0;
+  if(!following)return;
+  if(document.hidden||!online||$('sheet').open){stopLiveSteps();return;}
+  while(backlog.length) {
+    const {key,k}=backlog.shift(), entry=list.find(x=>x.id===key);
+    if(!entry)continue;
+    const at=toStory(entry).events.findIndex(m=>m.id===k);
+    if(at<0)continue;
+    if(active!==key||currentSignature!==JSON.stringify(entry.g))selectTopic(key,{keepLive:true,remember:false,step:at,scroll:active!==key});
+    go(at,{automatic:true,animate:true,focus:true});
+    if(backlog.length)liveTimer=setTimeout(nextLiveStep,reduce.matches?180:Math.max(550,Math.min(1500,4800/backlog.length)));
+    return;
+  }
+}
+function receive(view) {
+  if(!view || view.v!==1 || !Number.isSafeInteger(view.checked)||!Array.isArray(view.items)||!Array.isArray(view.actors)||!Array.isArray(view.beats))throw Error('Unexpected feed version');
+  if(frame && view.checked<frame.checked)return;
+  const previous=frame, first=!previous, before=previous?.items||[];
+  const changed=first || previous.truncated!==view.truncated || JSON.stringify(before)!==JSON.stringify(view.items);
+  frame=view;online=true;lastGood=Date.now();
+  const actorsKey=JSON.stringify(view.actors);
+  if(actorsKey!==lastActors){fillFilters();lastActors=actorsKey;}
+  if(changed||lastGood-lastListDraw>15000){
+    list=frame.items.map(asEntry);lastListDraw=lastGood;drawList();
+  }
+  if(first) {
+    const requested=location.hash.slice(1);
+    if(requested && requested!=='live') {
+      if(!selectTopic(requested,{remember:false}) && !isCar){unfollow();showStart(true);}
+    }
+    if(following){
+      if(list.length)selectTopic(list[0].id,{keepLive:true,remember:false});
+      else showStart();
+    }
+    drawList();
+  } else if(changed) {
+    const seen=new Map(before.map(g=>[g.key,new Set(g.events.flatMap(e=>e.picked?[e.k,'p'+e.post]:[e.k]))]));
+    const added=[];
+    for(const g of view.items)for(const e of g.events) {
+      if(e.picked && !seen.get(g.key)?.has('p'+e.post) && e.picked>=previous.checked-3000)added.push({key:g.key,k:'p'+e.post,at:e.picked,post:e.post});
+      if(seen.get(g.key)?.has(e.k))continue;
+      if(!seen.has(g.key)&&e.at<previous.checked-3000)continue;
+      added.push({key:g.key,k:e.k,at:e.at,post:e.post||0});
+    }
+    added.sort((a,b)=>a.at-b.at||a.post-b.post||Number(a.k.startsWith('p'))-Number(b.k.startsWith('p')));
+    if(following && added.length && !$('sheet').open) {
+      // Retain every event in the thread even in a burst. Keep animation close to real time.
+      backlog.push(...added);
+      if(backlog.length>10)backlog=backlog.slice(-10);
+      if(!liveTimer)nextLiveStep();
+    } else {
+      if(!following)incoming+=added.length;
+      const record=list.find(t=>t.id===active);
+      if(real() && !record) {
+        if(following&&list.length)selectTopic(list[0].id,{keepLive:true,remember:false});
+        else showStart(!following);
+      } else if(record && JSON.stringify(record.g)!==currentSignature) {
+        const prior=curr().id,wasEnd=isEnd(),playing=running;
+        const dest=toStory(record).events.findIndex(e=>e.id===prior);
+        selectTopic(active,{keepLive:following,remember:false,step:wasEnd?undefined:Math.max(0,dest),scroll:false});
+        if(playing && !isEnd())go(idx,{play:true,animate:false});
+      } else if(!story&&following&&list.length)selectTopic(list[0].id,{keepLive:true,remember:false});
+    }
+  }
+  if(changed && real())$('jump').replaceChildren(additional());
+  showStatus();
+}
+function lost() {
+  online=false;stopLiveSteps();showStatus();
+  if(!frame&&!isCar) {
+    const h=el('h1','','Waiting for the hub');h.id='startTitle';
+    const retry=btn('solid','Try again');retry.onclick=follow;
+    $('start').hidden=false;$('article').hidden=true;$('right').hidden=true;$('main').classList.add('starting');
+    $('start').replaceChildren(svgLogo(),h,el('p','','Keep AgentMesh running on this computer. The page reconnects automatically.'),retry);
+  }
+}
+function clearDisplay() {
+  // No old data, active replay, open dialog or saved session survives a lock.
+  pauseAll();stopLiveSteps();clearTimeout(toastTimer);
+  if($('big').open)$('big').close();
+  if($('sheet').open)$('sheet').close();
+  for(const id of ['graph','ticks','line','root','messages','ending','context','jump','list','sheetContent','largeText','sr','dialogTitle','start','target','source','toast','crumbName','clock','catchup','status','legend','remaining'])$(id)?.replaceChildren();
+  $('toast').hidden=true;$('catchup').hidden=true;$('scrub').removeAttribute('aria-valuetext');
+  $('scrub').value=0;$('scrub').max=0;$('fill').style.width='0%';
+  saved.clear();fold.clear();tab='all';active='';story=null;selected=null;frame=null;online=false;
+  list=[];lastGood=0;incoming=0;lastActors='';currentSignature='';following=true;idx=0;lastListDraw=0;
+  $('scrub').disabled=false;$('article').hidden=true;$('right').hidden=true;
+  clearFilters();updateFilters();navState(!compact.matches);setTraffic(true);
+  $('live').title='Follow live messages';$('live').setAttribute('aria-label','Follow live messages');
+  document.title='AgentMesh';
+}
+$('live').onclick=follow;$('catchup').onclick=follow;
+window.addEventListener('hashchange',()=>{
+  if(!frame)return;
+  const id=location.hash.slice(1);
+  if(!id||id==='live')follow();
+  else if(selectTopic(id,{remember:false}))drawList();
+});
+setInterval(()=>{if(frame)showStatus();},3000);

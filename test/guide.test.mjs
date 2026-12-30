@@ -63,7 +63,7 @@ test('the version is the same everywhere, and the package has every file that ru
   assert.equal(run(['--version']).stdout.trim(), about.version);
   const packed = about.files.flatMap(pattern => globSync(pattern, { cwd: root })).map(file => file.replaceAll('\\', '/')), source = globSync('{bin,src}/**/*.*', { cwd: root }).map(file => file.replaceAll('\\', '/'));
   assert.deepEqual(source.filter(file => !packed.includes(file)), [], 'a new kind of file has to be added to "files"');
-  assert.deepEqual(packed.filter(file => !/^(?:bin|src)\/.+\.(?:mjs|yaml|html)$|^docs\/[\w-]+\.md$/.test(file)), [], 'the video and the pictures of the README stay out of the package');
+  assert.deepEqual(packed.filter(file => !/^(?:bin|src)\/.+\.(?:mjs|yaml|html)$|^src\/ui\/threads\/(?:[\w-]+\.(?:js|css)|assets\.json|CREDITS\.txt)$|^docs\/[\w-]+\.md$/.test(file)), [], 'the video and the pictures of the README stay out of the package');
   assert.match(readme, /\]\(https:\/\/github\.com\/ClariSortAi\/agentmesh\/blob\/main\/docs\/demo\.mp4\)/, 'so the README links to the video on GitHub');
 });
 

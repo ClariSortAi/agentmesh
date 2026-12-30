@@ -1,0 +1,33 @@
+// Build a self-contained page without external assets or a client framework.
+// The caller chooses exactly one controller. Only localhost has an owner controller.
+import { readFileSync } from 'node:fs';
+const read = name => readFileSync(new URL(name, import.meta.url), 'utf8').replaceAll('\r\n','\n');
+const icon = name => '<svg class="ic" aria-hidden="true"><use href="#i-' + name + '"/></svg>';
+const safeLiteral = x => JSON.stringify(x).replaceAll('<','\\u003c');
+const local = '<button id="new" type="button">' + icon('plus') + 'New message</button>' +
+  '<button id="connections" type="button">' + icon('network') + 'Connect agents</button>' +
+  '<a href="/board">' + icon('panel-left') + 'Full board</a>';
+export function threadAssets({ display = null } = {}) {
+  const { font, marks, icons } = JSON.parse(read('assets.json'));
+  const mode = display?.mode ?? 'local';
+  if (!['local','car','private'].includes(mode)) throw new Error('Unknown dashboard');
+  const car = mode === 'car';
+  const html = read('template.html').replace('<!--icons-->', () => icons)
+    .replace('<!--hostNav-->', () => mode === 'local' ? local : (display.navigation || ''))
+    .replace('<!--screenTools-->', () => !car ? '' : '<span id="remaining" aria-label="Time remaining"></span><button class="plain" id="lock" type="button" aria-label="Lock screen">' + icon('lock') + '<span>Lock</span></button>');
+  const css = [font,read('style.css'),read('dashboard.css')].join('\n');
+  const js = [
+    "(()=>{\n'use strict';", 'const isCar = ' + car + ';',
+    'const marks = ' + safeLiteral(marks) + ', licenses = ' + safeLiteral(read('CREDITS.txt')) + ';',
+    ...['model','examples','threads','traffic','live','controls'].map(x=>read(x+'.js')),
+    mode === 'local' ? read('local.js') : display.controller,
+    'navState(!compact.matches);currentHost.start();\n})();'
+  ].join('\n');
+  if (/<\/script/i.test(js) || /<\/style/i.test(css)) throw new Error('Invalid dashboard resources');
+  const head = '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">\n<meta name="color-scheme" content="light">\n<meta name="referrer" content="no-referrer">\n<link rel="icon" href="data:,">\n<title>AgentMesh</title>\n';
+  return { head, html, css, js };
+}
+export function threadPage() {
+  const { head, html, css, js } = threadAssets();
+  return head + '<style>' + css + '</style>\n</head>\n<body>\n' + html + '<script>' + js + '</script>\n</body>\n</html>\n';
+}

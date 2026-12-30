@@ -1,0 +1,149 @@
+// Only strings and already-constructed nodes go into the DOM. A handle isn't HTML,
+// an event isn't a command, and navigation never follows a link supplied by an agent.
+const $ = id => document.getElementById(id);
+function el(tag, cls, ...children) {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  n.append(...children.filter(x => x != null));
+  return n;
+}
+const span = (cls, ...nodes) => el('span', cls, ...nodes);
+const div = (cls, ...nodes) => el('div', cls, ...nodes);
+const btn = (cls, ...nodes) => { const b = el('button', cls, ...nodes); b.type = 'button'; return b; };
+function svg(tag, attrs = {}) {
+  const n = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [k,v] of Object.entries(attrs)) n.setAttribute(k,v);
+  return n;
+}
+function ic(name) {
+  const n = svg('svg', { class:'ic','aria-hidden':'true' });
+  n.append(svg('use', { href:'#i-' + name }));
+  return n;
+}
+const label = (node, title) => { node.title = title; node.setAttribute('aria-label',title); return node; };
+const pressed = (node, on) => node.setAttribute('aria-pressed', String(on));
+const option = (text, value) => new Option(text, value);
+const compact = matchMedia('(max-width:1159px)'), phone = matchMedia('(max-width:970px)');
+const reduce = matchMedia('(prefers-reduced-motion:reduce)');
+const names = { grok:'Grok',claude:'Claude Code',codex:'Codex',bot:'Grok Bot',agy:'Antigravity',A:'Agent A',B:'Agent B',owner:'You' };
+const brands = new Map([['claude-code','claude'],['grok-bot','bot'],['antigravity','agy']]);
+const brand = k => brands.get(k) || k;
+const nameOf = a => Object.hasOwn(names,brand(a)) ? names[brand(a)] : String(a);
+function avatar(a, size='') {
+  const key = brand(a);
+  const face = span('avatar ' + (Object.hasOwn(names,key) ? key : 'unknown') + ' ' + size);
+  face.setAttribute('aria-hidden', 'true');
+  if (Object.hasOwn(marks,key)) {
+    const img = el('img'); img.src = marks[key]; img.alt = ''; face.append(img);
+  } else {
+    const parts = String(a).split('-').filter(Boolean);
+    face.textContent = (parts.length > 1 ? parts[0][0] + parts.at(-1)[0] : String(a).slice(0,2)).toUpperCase();
+  }
+  return face;
+}
+const calendars = new Map();
+function formatDate(at,opts) {
+  const key=JSON.stringify(opts);
+  if (!calendars.has(key)) calendars.set(key,new Intl.DateTimeFormat('en-US',opts));
+  return calendars.get(key).format(at);
+}
+const dayLabel = at => formatDate(at,{month:'short',day:'numeric',...(new Date(at).getFullYear()!==new Date().getFullYear() && {year:'numeric'})});
+const moment = at => formatDate(at,{hour:'numeric',minute:'2-digit',second:'2-digit'});
+const stamp = at => formatDate(at,{month:'short',day:'numeric',year:'numeric'});
+const ago = at => {
+  const sec = Math.max(0, Math.floor((Date.now() - at)/1000));
+  return sec < 10 ? 'Just now' : sec < 60 ? sec+'s ago' : sec < 3600 ? Math.floor(sec/60)+'m ago' : sec < 86400 ? Math.floor(sec/3600)+'h ago' : dayLabel(at);
+};
+const spanTime = ms => ms < 1000 ? ms+' ms' : ms < 60000 ? Math.round(ms/1000)+'s' :
+  ms < 3600000 ? Math.floor(ms/60000)+'m '+Math.floor(ms/1000%60)+'s' : (ms/3600000).toFixed(1)+'h';
+const readStorage = () => {
+  if (isCar) return [];
+  try {
+    const ids = JSON.parse(localStorage.getItem('mesh-thread-saves-v1') || '[]');
+    return Array.isArray(ids) ? ids.filter(x => typeof x === 'string') : [];
+  } catch (err) { console.warn('AgentMesh could not read saved threads', err.name); return []; }
+};
+let active = '', story = null, idx = 0, running = false, speed = 1, tab = 'all', following = true;
+let frame = null, list = [], selected = null, lastGood = 0, online = false, incoming = 0;
+const fold = new Set(), saved = new Set(readStorage());
+const curr = () => story.events[idx];
+const isEnd = () => idx === story.events.length-1;
+const real = () => !!story?.record;
+const waiting = new Set(['pending','working','sent','picked','submitted','forwarded']);
+const needs = new Set(['failed','timeout','unconfirmed','input_required','canceled']);
+const returned = new Set(['answered','delivered','completed']);
+const categories = { waiting, stopped:needs, returned };
+const ongoing = g => ['pending','working'].includes(g.state) && frame.checked - g.updated < 3600000;
+const direct = g => ['call','second-opinion'].includes(g.type);
+const outcomes = {
+  submitted:'Queued',working:'In progress',input_required:'Needs input',completed:'Completed',failed:'Failed',canceled:'Canceled',
+  pending:'Request sent',delivered:'Return confirmed',answered:'Reply recorded',unconfirmed:'Return unconfirmed',
+  timeout:'Timed out',forwarded:'Handed off',sent:'Sent',picked:'Picked up'
+};
+function asEntry(g) {
+  const start = g.events[0], people = [...new Set(g.events.flatMap(e=>[e.from,e.to]).filter(Boolean))];
+  const who = nameOf(start.from) + ' → ' + nameOf(start.to);
+  const title = g.label || (direct(g) ? (g.type === 'call' ? 'Direct call' : 'Second opinion') :
+    g.type === 'task' ? 'Task for ' + nameOf(start.to) : start.kind === 'reply' ? 'Reply #' + start.post :
+    (start.picked ? 'Worker request #' : 'Message #') + start.post);
+  const tag = direct(g) ? 'Direct connector' : 'Thread #' + g.thread;
+  return { id:g.key, title, tag, people, g, who, label:ago(g.updated) };
+}
+function explain(g, step) {
+  const a = nameOf(step.from), b = step.to ? nameOf(step.to) : '';
+  const first = g.events[0], author = nameOf(first.from), worker = nameOf(first.to);
+  const duration = spanTime(Math.max(0,step.at-first.at));
+  const call = direct(g);
+  const ref = step.inReplyTo || g.events.find(e=>e.k === step.parent)?.post;
+  const detail = {
+    request: [call ? 'Request sent' : 'Message sent',
+      call ? a+' requested '+(g.type==='second-opinion'?'a second opinion':'a direct response')+' from '+b+'.' : a+' sent a message to '+b+'.',
+      call ? 'The connector recorded the outgoing request.' : 'The hub saved this message. A reply to this exact request will appear here.'],
+    task: ['Task submitted',a+' assigned a task to '+b+'.','The hub queued the request. A worker must pick it up.'],
+    handoff: ['Request handed off',a+' asked '+b+' to help'+(ref?' with #'+ref:'')+'.','This is a new destination. The original request still needs its own answer.'],
+    reply: [call?'Answer ready':'Reply recorded',call?a+' returned an answer to the connector.':a+' replied to '+b+(ref?' on #'+ref:'')+'.',
+      call ? 'The answer was ready after '+duration+'. Delivery is a separate event.' : 'The reply is linked'+(ref?' to #'+ref:'')+'. The hub cannot tell whether the recipient used it.','ok'],
+    picked: ['Worker picked up',a+'’s worker picked up the request.','A worker reserved the message. Its reply is still unconfirmed.'],
+    claimed: ['Task claimed',a+'’s worker claimed the task.','The worker holds a lease on this task.'],
+    accepted: ['Request accepted',a+' acknowledged the request.','The connector acknowledged the handoff. The answer is still pending.'],
+    started: ['Worker started',a+'’s worker started this task.','A worker started or began waiting for the selected session.'],
+    input_required: ['Needs input',worker+' needs an answer or permission to continue.','The task is paused. Check the owner board on the computer.','hold'],
+    approved: ['Approved','The owner approved this step.','The approval applies to this task revision.','ok'],
+    replied: ['Input supplied','A response was added to this task.','The task can proceed with the additional input.'],
+    retried: ['Queued again','The earlier worker stopped. The task was queued again.','Only the current attempt can settle the task.','hold'],
+    declined: ['Declined','The request was declined.','This action was not approved.','hold'],
+    completed: ['Task completed',worker+' completed the task.','Completion was recorded after '+duration+'. The original session has not confirmed receipt.','ok'],
+    canceled: ['Canceled','The task was canceled.','Any later result cannot replace this state.','hold'],
+    failed: ['Failed',call?'The direct call failed.':'The task ended with a failure.','No successful result was recorded for this attempt.','fail'],
+    timeout: ['Timed out','The connector reported a timeout.','No successful return was recorded before the deadline.','fail'],
+    unconfirmed: ['Return unconfirmed','The reporting window ended without a reply.','The record contains no final receipt. The work may have continued elsewhere.','hold'],
+    received: ['Return confirmed',author+' received the answer from '+worker+'.','The connector confirmed delivery after '+duration+'. How the answer was used is unknown.','ok']
+  }[step.kind];
+  return { headline:detail[0], body:step.summary || detail[1], meaning:detail[2], tone:detail[3] || 'open' };
+}
+function toStory(entry) {
+  if (!entry.g) return entry.id === 'release' ? release() : lab();
+  const g = entry.g, first = g.events[0], events = [];
+  const ids = new Set(g.events.map(x => x.k));
+  for (const step of g.events) {
+    const e = { id:step.k, from:step.from, to:step.to, at:step.at, time:moment(step.at), kind:step.kind, post:step.post,
+      parent:ids.has(step.parent) ? step.parent : null, isReply:step.kind === 'reply' || step.reply === true, ...explain(g,step) };
+    events.push(e);
+    if (step.picked) {
+      const picked = { kind:'picked',from:step.to,at:step.picked };
+      events.push({ ...picked, id:'p'+step.post, parent:step.k, time:moment(step.picked), ...explain(g,picked) });
+    }
+  }
+  // The order of forum posts comes from their monotonic IDs. Equal times never reverse replies.
+  if (g.type === 'post') events.sort((a,b)=>a.at-b.at || (a.post || Infinity)-(b.post || Infinity));
+  const topic = g.label || (g.type === 'second-opinion' ? 'A second opinion from '+nameOf(first.to) :
+    g.type === 'call' ? 'Direct call to '+nameOf(first.to) : g.type === 'task' ? entry.title : entry.who);
+  return { record:g, connector:direct(g), actors:entry.people, events, topic, date:stamp(first.at) };
+}
+function dataFor(id) {
+  const entry = list.find(t=>t.id===id) || demos.find(t=>t.id===id);
+  return entry ? { entry, data:toStory(entry) } : null;
+}
+const members = e => e.people || (e.id==='release'?actors:['A','B']);
+const childrenOf = id => story.events.slice(1).filter(m=>m.parent===id);
+const isReply = e => e.isReply || e.kind==='reply';

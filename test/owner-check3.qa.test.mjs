@@ -915,7 +915,7 @@ check('Board XSS | Chromium filters invalid names and escapes display labels', a
     c.programs.push(program({ pid: 9101 + i, spot: 'label-' + i, sure: false, label: name }));
   }
   await c.finder.look({ all: true });
-  const before = snapshot(c), api = await c.web('/api/agents'), page = await c.web('/');
+  const before = snapshot(c), api = await c.web('/api/agents'), page = await c.web('/board');
   assert.deepEqual([api.status, api.headers['x-content-type-options'], page.status], [200, 'nosniff', 200]);
   assert.match(api.headers['content-type'], /^application\/json/);
   for (const name of markupNames) {
@@ -938,7 +938,7 @@ check('Board XSS | Chromium filters invalid names and escapes display labels', a
   const { stdout: dom } = await promisify(execFile)(browser, [
     ...sandbox, '--headless', '--disable-gpu', '--disable-extensions', '--disable-background-networking', '--disable-background-mode',
     '--disable-sync', '--no-first-run', '--no-default-browser-check', '--no-proxy-server',
-    `--user-data-dir=${join(c.home, 'browser')}`, '--virtual-time-budget=3000', '--dump-dom', c.page + '/',
+    `--user-data-dir=${join(c.home, 'browser')}`, '--virtual-time-budget=3000', '--dump-dom', c.page + '/board',
   ], { windowsHide: true, timeout: 22_000, maxBuffer: 4_000_000 });
   const rendered = [...dom.matchAll(/<span class="name">([^<]*)<\/span>/g)].map(m => m[1]);
   assert.deepEqual(rendered.sort(), [agent, 'planner'], 'only the valid agent names may appear');

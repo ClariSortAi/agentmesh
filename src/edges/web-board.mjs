@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { listAgents, timeline } from '../core/brief.mjs';
 import { directCalls } from './direct.mjs';
 import { conversations } from './conversations.mjs';
+import { threadPage } from '../ui/threads/page.mjs';
 import { MeshError, tx } from '../core/db.mjs';
 import { MAX_BODY, lastWake, listCommunities, listThreads, pinThread, post, readThread, withReceipts } from '../core/forum.mjs';
 import { HEARTBEAT_MS, reconcile } from '../core/reconciler.mjs';
@@ -43,11 +44,11 @@ export const inputs = {
 /** What needs no sign-in once there is a passkey: the sign-in itself, and an approval, which carries a proof of its own. */
 const isFree = (path, input) => Object.hasOwn(signInInputs, path) || (path === '/api/tasks/respond' && input.decision === 'approve');
 
-function loadPage(file) {
-  const html = readFileSync(file, 'utf8').replaceAll('\r\n', '\n'); // Browsers hash the text after this same normalization.
+function loadPage(source) {
+  const html = source.replaceAll('\r\n', '\n'); // Browsers hash the text after this same normalization.
   const hashes = tag => [...html.matchAll(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`, 'g'))].map(m => `'sha256-${createHash('sha256').update(m[1]).digest('base64')}'`).join(' ');
   // Only this page's own script and styles run, and text from agents can never become markup.
-  return { html, csp: `default-src 'none'; script-src ${hashes('script')}; style-src ${hashes('style')}; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types 'none'` };
+  return { html, csp: `default-src 'none'; script-src ${hashes('script')}; style-src ${hashes('style')}; connect-src 'self'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types 'none'` };
 }
 
 /** Starts one thread and addresses every chosen agent in it, all or nothing. */
@@ -59,7 +60,7 @@ export const kickoff = (db, { title, body, agents }, proven = false) => tx(db, (
 
 /** starts: the agents that the worker may start for a message. They answer by themselves only while that worker is running. discovery: looks for agents on this computer. */
 export function serveBoard({ db, home, host = hostname(), starts = [], discovery = null }, { port = 8787, page = fileURLToPath(new URL('../ui/board.html', import.meta.url)) } = {}) {
-  const { html, csp } = loadPage(page);
+  const board = loadPage(readFileSync(page, 'utf8')), threads = loadPage(threadPage());
   // A tunnel or a hostile website can also reach a loopback port, but it arrives with a different Host header.
   const isLocal = req => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress)
     && ['localhost', '127.0.0.1', '[::1]'].some(name => `${name}:${server.address().port}` === (req.headers.host ?? '').toLowerCase());
@@ -123,7 +124,8 @@ export function serveBoard({ db, home, host = hostname(), starts = [], discovery
       const { pathname: path, searchParams } = new URL(req.url, 'http://localhost');
       checkQuery(searchParams);
       if (req.method !== 'POST') { await checkNoBody(req); checkHeaders(req); }
-      if (req.method === 'GET' && path === '/') {
+      if (req.method === 'GET' && (path === '/' || path === '/board')) {
+        const { html, csp } = path === '/board' ? board : threads;
         return res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': csp, 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'cache-control': 'no-store' }).end(html);
       }
       if (req.method === 'GET') return sendJson(res, 200, read(path, searchParams, req.headers['x-agentmesh-session']));
