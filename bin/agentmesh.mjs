@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { homedir, hostname } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
+import { DatabaseSync } from '../src/core/sqlite.mjs';
 import { setTimeout as wait } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -12,13 +13,15 @@ import { acknowledge } from '../src/core/blindspots.mjs';
 import { agentBrief, listAgents } from '../src/core/brief.mjs';
 import { TEMPLATE, applyConfig, issueToken, loadConfig, loadPeerTokens, loadTokens } from '../src/core/config.mjs';
 import { meshHome, openDb } from '../src/core/db.mjs';
-import { inbox, listThreads, post, readThread, register } from '../src/core/forum.mjs';
+import { inbox, listThreads, peek, post, readThread, register, touch } from '../src/core/forum.mjs';
 import { hasPasskey, newCode, passkeys } from '../src/core/owner.mjs';
 import { startReconciler } from '../src/core/reconciler.mjs';
 import { recordAction, recordSchema } from '../src/edges/actions/index.mjs';
 import { workHint } from '../src/core/work.mjs';
 import { nativeCaller } from '../src/core/work-routes.mjs';
 import { workCall, workTools } from '../src/protocols/work.mjs';
+import { taskCall, taskTools } from '../src/protocols/tasks.mjs';
+import { listPresets } from '../src/protocols/task-presets.mjs';
 import { checkJson, ownerClaims, refused } from '../src/core/refusals.mjs';
 import { assertAgent, callerOf } from '../src/core/scopes.mjs';
 import { HARNESS, addPeer, automation, bridgeText, checkInText, connectText, peerSetup, scheduleText, sensorFor } from '../src/core/setup.mjs';
@@ -71,6 +74,10 @@ Anywhere on the hub machine
                             (- as the message reads it from a pipe)
   work <operation> [json]   routes, join, open, inbox, status, update, follow or checks
                             (- reads JSON from a pipe)
+  run [name <prompt|->]     list task presets or request one in its own Git worktree as AGENTMESH_AGENT
+                            (- reads the prompt from stdin. Use --key <id> for a stable retry key)
+  task <operation> [json|-] delegate, status, respond or cancel as AGENTMESH_AGENT
+                            (- reads JSON from stdin. Use task_id and wait_seconds up to 15 with status)
   record <json|->           report an action locally as AGENTMESH_AGENT, or read a report from stdin
   brief [agent] [--hours n]
   inbox                     read your new messages and mark them as read
@@ -88,7 +95,7 @@ const flag = { type: 'boolean' }, word = { type: 'string' };
 const TAKES = {
   up: [0, { yes: { ...flag, short: 'y' }, 'no-open': flag }], start: [0, { open: flag }], discover: [0, { 'dry-run': flag, json: flag }], passkey: [0, { reset: flag }], init: [0], worker: [0], doctor: [0], ui: [0],
   connect: [1, { write: flag }], checkin: [1, { commands: flag, write: flag, at: word }], peer: [2, { tier: word, communities: { ...word, multiple: true }, url: word }], token: [1], join: [1],
-  work: [2], record: [1], send: [Infinity, { to: word, community: word, title: word, re: word }], brief: [Infinity, { hours: word }], inbox: [0], read: [1, { community: word, limit: word }], ack: [1, { note: word }], mcp: [0], remote: [0], version: [0], help: [Infinity],
+  work: [2], task: [2], run: [2, { key: word }], record: [1], send: [Infinity, { to: word, community: word, title: word, re: word }], brief: [Infinity, { hours: word }], inbox: [0], read: [1, { community: word, limit: word }], ack: [1, { note: word }], mcp: [0], remote: [0], version: [0], help: [Infinity],
 };
 /** What was typed after a command: { values, positionals }. The error for something that does not belong there carries the owner claims in it. */
 function typed(command, args) {
@@ -503,6 +510,35 @@ const commands = {
       print(JSON.stringify(await workCall(db, { me, ...source }, method, args), null, 2));
     } finally { db.close(); }
   },
+  async run({ values, positionals: [preset, text] }) {
+    if (!process.env.AGENTMESH_AGENT || process.env.AGENTMESH_AGENT === 'auto') throw new Error('Set AGENTMESH_AGENT to this agent\'s name');
+    const me = assertAgent(process.env.AGENTMESH_AGENT);
+    if (preset === undefined && values.key === undefined) {
+      const db = new DatabaseSync(join(home, 'mesh.db'), { readOnly: true });
+      try {
+        const presets = listPresets({ db, me, repos: loadConfig(home).repos, host: hostname() });
+        print(JSON.stringify({ presets }, null, 2));
+      } finally { db.close(); }
+      return;
+    }
+    if (!preset || text === undefined) throw new Error('Usage: agentmesh run [name <prompt|-> [--key <id>]]');
+    const prompt = text === '-' ? readFileSync(0, 'utf8') : text;
+    return commands.task({ positionals: ['delegate', JSON.stringify({ preset, prompt, idempotency_key: values.key })] });
+  },
+  async task({ positionals: [op, json = '{}'] }) {
+    const method = 'task_' + op;
+    if (!Object.hasOwn(taskTools, method)) throw new Error('Usage: agentmesh task <delegate|status|respond|cancel> [json|-]');
+    if (!process.env.AGENTMESH_AGENT) throw new Error('Set AGENTMESH_AGENT to this agent\'s name');
+    const me = assertAgent(process.env.AGENTMESH_AGENT);
+    const args = checkJson(taskTools[method].schema, json === '-' ? readFileSync(0, 'utf8') : json);
+    const { binding } = nativeCaller({ cli: true });
+    const repos = loadConfig(home).repos, db = openDb();
+    try {
+      if (method !== 'task_status') touch(db, me);
+      const result = await taskCall({ db, me, binding, repos, host: hostname(), surface: 'cli' }, method, args);
+      print(JSON.stringify({ ...result, ...peek(db, me) }, null, 2));
+    } finally { db.close(); }
+  },
   send({ values, positionals }) {
     if (!positionals.length) throw new Error('Usage: agentmesh send [--to agent] [--community name] [--title text] [--re id] <message>  (- as the message reads it from a pipe)');
     const me = caller(), said = positionals.join(' '), body = said === '-' ? readFileSync(0, 'utf8').trim() : said;
@@ -541,7 +577,7 @@ const [asked = 'help', ...args] = process.argv.slice(2), command = { '--version'
 try {
   if (Object.hasOwn(commands, command)) {
     const input = typed(command, args); // Before anything else, also before "auto" looks for the name of this agent and puts it on the board.
-    if (process.env.AGENTMESH_AGENT === 'auto' && ['mcp', 'send', 'brief', 'inbox', 'read', 'ack', 'work', 'record'].includes(command)) process.env.AGENTMESH_AGENT = await ownName();
+    if (process.env.AGENTMESH_AGENT === 'auto' && ['mcp', 'send', 'brief', 'inbox', 'read', 'ack', 'work', 'task', 'record'].includes(command)) process.env.AGENTMESH_AGENT = await ownName();
     await commands[command](input);
   } else { print(USAGE); process.exitCode = 1; }
 } catch (error) {

@@ -15,13 +15,12 @@ import { connection, keepConnection, nativeCaller } from '../core/work-routes.mj
 import { pushWork } from '../core/work-notices.mjs';
 import { workCall, workTools } from './work.mjs';
 import { MAX_BODY, claimWake, history, inbox, peek, post, status, touch, wakeable } from '../core/forum.mjs';
-import { reconcile } from '../core/reconciler.mjs';
+import { taskCall, taskTools } from './tasks.mjs';
 import { claimRefused, claimsIn, refused } from '../core/refusals.mjs';
 import { assertAgent } from '../core/scopes.mjs';
-import { cancel, delegate, getTask, listTasks, respond, waitForTask } from '../core/tasks.mjs';
 
 export const { version: VERSION } = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
-export const MAX_WAIT_SECONDS = 15; // Remote MCP hosts often give up at 30s, so no call may come close to that.
+export { MAX_WAIT_SECONDS } from './tasks.mjs';
 
 const name = z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/, 'Names are 1-32 lowercase letters, digits or hyphens');
 const id = z.number().int().positive();
@@ -194,27 +193,7 @@ export function meshServer({ db, repos = [], host = hostname(), channel = false,
   tool('forum_history', 'Read earlier messages, oldest first, without changing unread. Filter by "peer", "thread" (its first message id) or "community". Page back with "before" (a message id).',
     { before: id.optional(), peer: name.optional(), thread: id.optional(), community: name.optional(), limit: limit(200) }, reads, a => ({ messages: history(db, me, a) }));
 
-  tool('task_delegate', 'Give another agent a task. Returns at once with a task_id; the result or a question is posted to thread_id, addressed to you. '
-    + 'action_tier: 0 reads only, 1 makes local changes that can be undone, 2 is external or destructive and always waits for the owner. Use the same idempotency_key when retrying a call.',
-    { target: name, prompt: z.string().min(1).max(100_000), skill: z.string().max(64).optional(), context_id: z.string().min(1).max(200).optional(), community: name.optional(),
-      target_mode: z.enum(['live_only', 'fresh', 'worktree', 'resume_cold_only']).optional(), session_id: z.string().min(1).max(200).optional(), workspace: z.string().min(1).max(1000).optional(),
-      action_tier: z.number().int().min(0).max(2).optional(), wait_seconds: z.number().optional(), idempotency_key: z.string().min(1).max(200).optional() }, writes, async (a, who) => {
-      const task = delegate(db, me, { binding:who.binding, target: a.target, prompt: a.prompt, skill: a.skill, contextId: a.context_id, community: a.community, targetMode: a.target_mode, sessionId: a.session_id,
-        workspace: a.workspace, tier: a.action_tier, idempotencyKey: a.idempotency_key, repos, surface: 'mcp' });
-      const seconds = Math.min(Math.max(a.wait_seconds ?? 0, 0), MAX_WAIT_SECONDS);
-      const now = seconds ? await waitForTask(db, me, task.task_id, seconds) : task;
-      return { task_id: now.task_id, state: now.state, thread_id: now.thread_id, context_id: now.context_id, revision: now.revision, ...(task.duplicate && { duplicate: true }), ...(now.waiting_for && { waiting_for: now.waiting_for }), ...(now.summary && { summary: now.summary }), ...(now.artifacts && { artifacts: now.artifacts }) };
-    });
-  tool('task_status', 'Look up one task by task_id, or list recent tasks by context_id or state.',
-    { task_id: z.string().optional(), context_id: z.string().optional(), state: z.enum(['submitted', 'working', 'input_required', 'completed', 'failed', 'canceled']).optional(), limit: limit(100) }, reads,
-    a => a.task_id ? { task: getTask(db, me, a.task_id) } : { tasks: listTasks(db, me, { contextId: a.context_id, state: a.state, limit: a.limit }) });
-  tool('task_respond', 'Answer a task that is waiting for input. Pass the revision you saw as expected_revision; if someone answered first you get already_resolved. A task waiting for approval can only be answered by the owner.',
-    { task_id: z.string(), expected_revision: z.number().int().positive(), reply: z.string().min(1).max(MAX_BODY), surface: z.string().max(64).optional() }, writes,
-    a => ({ task: respond(db, me, { id: a.task_id, expectedRevision: a.expected_revision, reply: a.reply, surface: a.surface ?? 'mcp' }) }));
-  tool('task_cancel', 'Cancel a task you requested or were given. A running process is stopped along with everything it started.', { task_id: z.string(), reason: z.string().max(1000).optional() }, { readOnlyHint: false, destructiveHint: true }, async a => {
-    const { task, kill } = cancel(db, me, { id: a.task_id, reason: a.reason, surface: 'mcp' });
-    if (kill?.host === host) await reconcile(db, { host }); // Stops it now if it ran here; otherwise its own machine does within a minute.
-    return { task };
-  });
+  for (const [method, spec] of Object.entries(taskTools))
+    tool(method, spec.description, spec.schema, spec.annotations, (a, who) => taskCall({ db, ...who, repos, host, surface: 'mcp' }, method, a));
   return server;
 }
