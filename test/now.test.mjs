@@ -93,7 +93,8 @@ test('blind spots are found from evidence, once each, and only in what the reade
   const { db, session, open, spots } = mesh(t), texts = me => spots(me).map(s => s.text), later = (id, ms) => db.prepare('UPDATE messages SET at = ? WHERE id = ?').run(Date.now() - ms, id);
   assert.deepEqual(spots(), []);
   const on = (branch, id, project, ...rest) => ({ ...session(id, project, ...rest), branch, checkout: project });
-  open('alpha', [on('main', 'a', 'shop', 'working'), on('main', 'b', 'acme', 'working', 0, 'work-private'), on('main', 'c', 'acme', 'working', 0, 'work-private'), session('d', 'docs', 'open', 2 * DAY), on('main', 'e', 'api', 'open', HOUR), session('f', 'folder of projects', 'working'), on('main', 'j', 'site', 'working')]);
+  // Make the recency order explicit even when a millisecond ticks between session reads.
+  open('alpha', [on('main', 'a', 'shop', 'working'), on('main', 'b', 'acme', 'working', MIN, 'work-private'), on('main', 'c', 'acme', 'working', MIN, 'work-private'), session('d', 'docs', 'open', 2 * DAY), on('main', 'e', 'api', 'open', HOUR), session('f', 'folder of projects', 'working'), on('main', 'j', 'site', 'working')]);
   open('bot', [on('main', 'g', 'shop', 'working'), on('main', 'h', 'api', 'open'), session('i', 'folder of projects', 'working'), on('fix', 'k', 'site', 'working'), { ...on('main', 'l', 'lib', 'working'), checkout: 'here' }, { ...on('main', 'm', 'lib', 'working'), checkout: 'elsewhere' }]);
   assert.deepEqual(texts(), ['2 sessions are working in shop at the same time', '2 sessions are working in acme at the same time', '1 open session of alpha has been quiet for over a day']);
   assert.deepEqual(texts('guest').filter(text => /acme/.test(text)), []);
