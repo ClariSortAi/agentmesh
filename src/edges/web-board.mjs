@@ -6,6 +6,7 @@ import { hostname } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { listAgents, timeline } from '../core/brief.mjs';
+import { localActions } from './actions/index.mjs';
 import { directCalls } from './direct.mjs';
 import { conversations } from './conversations.mjs';
 import { threadPage, ownerPage } from '../ui/threads/page.mjs';
@@ -31,6 +32,7 @@ const hours = z.coerce.number().int().min(1).max(168);
 /** Every change that the board accepts, with what it takes. */
 const boardWork = { me: OWNER, kind:'owner', binding:null };
 export const inputs = {
+  '/api/actions/refresh': z.strictObject({}),
   '/api/work': z.discriminatedUnion('operation', ['open','update','follow'].map(op =>
     z.strictObject({ operation:z.literal(op), data:workTools['work_'+op].schema }))),
   '/api/posts': z.strictObject({ body, title: title.optional(), community: name.optional(), re: id.optional(), to: name.optional() }),
@@ -86,6 +88,7 @@ export const kickoff = (db, { title, body, agents }, proven = false) => tx(db, (
 /** starts: the agents that the worker may start for a message. They answer by themselves only while that worker is running. discovery: looks for agents on this computer. */
 export function serveBoard({ db, home, host = hostname(), starts = [], discovery = null }, { port = 8787, page } = {}) {
   const { board, threads } = pages(page);
+  const actions = localActions(home);
   // A tunnel or a hostile website can also reach a loopback port, but it arrives with a different Host header.
   const isLocal = req => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress)
     && ['localhost', '127.0.0.1', '[::1]'].some(name => `${name}:${server.address().port}` === (req.headers.host ?? '').toLowerCase());
@@ -97,6 +100,10 @@ export function serveBoard({ db, home, host = hostname(), starts = [], discovery
 
   const read = (path, query, session) => {
     if (path === '/api/owner') return owner.view(session);
+    if (path === '/api/actions') {
+      if (hasPasskey(db) && !owner.has(session)) throw new MeshError('sign_in','Sign in to open action history.');
+      return actions();
+    }
     if (path === '/api/conversations') return conversations(db, { home, includeOwner: true });
     if (['/api/work','/api/work/routes','/api/work/checks'].includes(path)) {
       const args = Object.fromEntries(query);
@@ -125,6 +132,7 @@ export function serveBoard({ db, home, host = hostname(), starts = [], discovery
   /** proven: the owner signed in with a passkey. */
   const write = async (path, input, proven) => {
     if (Object.hasOwn(signInInputs, path)) return owner.act(path, input, proven);
+    if (path === '/api/actions/refresh') return actions(true);
     if (path === '/api/work') return workCall(db,{ ...boardWork, proven },'work_'+input.operation,input.data);
     if (path === '/api/posts') {
       if (input.re == null && !input.title) throw new MeshError('invalid', 'A new thread needs a title');
@@ -160,7 +168,7 @@ export function serveBoard({ db, home, host = hostname(), starts = [], discovery
         const { html, csp } = path === '/board' ? board : threads;
         return res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': csp, 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'cache-control': 'no-store' }).end(html);
       }
-      if (req.method === 'GET') return sendJson(res, 200, read(path, searchParams, req.headers['x-agentmesh-session']));
+      if (req.method === 'GET') return sendJson(res, 200, await read(path, searchParams, req.headers['x-agentmesh-session']));
       if (req.method !== 'POST' || !Object.hasOwn(inputs, path)) throw new MeshError('not_found', 'Not found');
       // Another website cannot send JSON here without a permission check that this server never grants. Browsers always name the page a post comes
       // from, so a program that posts here by mistake, and would speak as the owner, is refused as well.

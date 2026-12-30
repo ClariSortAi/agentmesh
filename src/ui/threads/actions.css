@@ -1,0 +1,37 @@
+.owner :is(#actions-view,#actionAside){min-width:0;overflow-wrap:anywhere}
+.owner #actions-h{font-size:clamp(24px,2.3vw,35px);line-height:1.2;letter-spacing:-.04em}
+.owner #actionsBack{margin-bottom:17px}
+.owner #actionSearch{margin:18px 0 14px;width:100%;font-size:15px;padding:11px 14px;border:1px solid var(--line);border-radius:10px;color:var(--ink);background:white}
+.owner #actionTabs{display:flex;flex-wrap:wrap;gap:9px 21px;border-bottom:1px solid var(--line)}
+.owner #actionTabs button{background:none;border:0;border-bottom:2px solid transparent;font-size:14px;padding:6px 0 10px;color:var(--less);font-weight:540}
+.owner #actionTabs button[aria-pressed=true]{color:var(--blue);border-color:currentColor}
+.owner :is(.actionLine,.actionBy,.actionLinks,.actionAgent){display:flex;align-items:center;gap:9px 13px;flex-wrap:wrap;color:var(--less);font-size:13px;line-height:1.5}
+.owner .actionAgent{gap:7px;font-size:15px;color:var(--ink);font-weight:620}
+.owner .actionAgent .av{width:24px;height:24px}
+.owner .actionLine time{margin-left:auto;font-size:12px}
+.owner .actionBy{padding:22px 0;border-bottom:1px solid var(--line)}
+.owner .actionBy .actionAgent{font-size:20px;letter-spacing:-.025em}
+.owner .actionBy .av{width:34px;height:34px}
+.owner .actionMatch{padding:2px 8px;color:#555f73;background:#f1f3f8;font-weight:530;border-radius:7px;font-size:12.5px}
+.owner .actionMatch.matched{color:#116047;background:#e2f6ec}
+.owner .actionMatch.multiple,.owner .actionWarning{color:#955100}
+.owner .actionState::first-letter{text-transform:uppercase}
+.owner .actionState.succeeded{color:#057452}
+.owner .actionState.failed{color:#aa3c34}
+.owner #actionBody h2,.owner #actionAside h2{margin:24px 0 10px;font-size:19px;letter-spacing:-.03em}
+.owner #actionAside h2:first-child{margin-top:0}
+.owner .actionProof,.owner .actionFacts{padding:0;margin:0}
+.owner .actionProof li{list-style:none;position:relative;padding:2px 0 18px 24px;line-height:1.55}
+.owner .actionProof li::before{content:"";position:absolute;left:2px;top:9px;width:9px;height:9px;border-radius:50%;background:var(--blue)}
+.owner .actionProof li:not(:last-child)::after{content:"";position:absolute;left:6px;top:21px;width:1px;height:calc(100% - 15px);background:var(--line)}
+.owner .actionProof time{display:block;color:var(--less);font-size:12px;margin-top:3px}
+.owner .actionProof .viewIntro{margin-top:4px}
+.owner .actionFacts>div{display:grid;grid-template-columns:minmax(82px,22%) minmax(0,1fr);gap:10px;border-bottom:1px solid var(--line);padding:10px 0;line-height:1.5;font-size:14px}
+.owner .actionFacts dt{color:var(--less)}
+.owner .actionFacts dd{margin:0}
+.owner .actionFacts code{font-size:13px;white-space:normal}
+.owner #actionAside ul{padding:0;list-style:none}
+.owner #actionAside li{display:flex;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line);font-size:14px}
+.owner #actionAside li svg{width:16px;height:16px;color:#068264}
+.owner .actionLinks,.owner .actionMore{margin:20px 0}
+@media(max-width:640px){.owner .actionLine time{margin-left:0}.owner .actionLine{gap:6px 10px}.owner #actionTabs{gap:5px 14px}.owner .actionFacts>div{grid-template-columns:1fr;gap:2px}}

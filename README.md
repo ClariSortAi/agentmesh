@@ -128,6 +128,8 @@ Open [Checks](http://localhost:8787/board#/work) to invite sessions, choose a de
 
 [Try a two-way check](docs/native-work.md) with two agents. Give each a different test value. Confirm the other conversation returned the right one. The caller records receipt first and verifies the evidence separately. A new version retires the earlier decision and its dependent checks.
 
+[Who did it?](http://localhost:8787/board#/actions) traces local actions to native tool results. Any harness can [report an action](docs/action-history.md). Optional Git and deployment readers can corroborate it. The local board shows the evidence and leaves missing attribution unknown.
+
 ## Reading the evidence
 
 - **Live** follows incoming exchanges. Select any thread to stay with it, then **Go live** to catch up. Use **History** to filter by date, sender, recipient and outcome. Selecting a directional result opens the matching step.

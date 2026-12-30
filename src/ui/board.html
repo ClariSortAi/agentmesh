@@ -24,6 +24,7 @@
    <a id="checksLink" href="#/work"><svg class="ic" aria-hidden="true"><use href="#i-circle-check"/></svg>Checks<span id="checksCount"></span></a>
    <a id="requests" href="#/attention"><svg class="ic" aria-hidden="true"><use href="#i-inbox"/></svg>Needs you<span id="openCount"></span></a>
    <a id="people" href="#/agents"><svg class="ic" aria-hidden="true"><use href="#i-bot"/></svg>Agents<span id="peopleCount"></span></a>
+   <a id="actionLink" href="#/actions"><svg class="ic" aria-hidden="true"><use href="#i-search"/></svg>Who did it?</a>
    <a id="boardActivity" href="#/activity"><svg class="ic" aria-hidden="true"><use href="#i-activity"/></svg>Activity</a>
   </nav>
   <nav aria-labelledby="roomsLabel" class="roomNav"><h2 id="roomsLabel">Rooms</h2><ul id="rooms"></ul></nav>
@@ -97,9 +98,21 @@
      <details id="gone" hidden><summary id="gone-h"></summary><ul class="missed" id="gone-list"></ul></details>
      <section id="sessions" aria-labelledby="sess-h" hidden><div class="list-head"><h2 id="sess-h">Open sessions</h2><button type="button" class="link" id="sess-all" aria-controls="sess-list" hidden></button></div><ul class="sess" id="sess-list"></ul></section>
     </section>
+    <section class="view" id="actions-view" aria-labelledby="actions-h" hidden>
+     <a id="actionsBack" class="link" href="#/actions" hidden><svg class="ic" aria-hidden="true"><use href="#i-arrow-left"/></svg>Action history</a>
+     <div class="ownerTitle"><h1 id="actions-h" tabindex="-1">Action history</h1><button id="actionRefresh" class="btn" type="button">Refresh</button></div>
+     <p class="viewIntro" id="actionInfo" role="status"></p>
+     <div id="actionFinder">
+      <label class="sr-only" for="actionSearch">Search by agent, project, commit, branch or run ID</label>
+      <input id="actionSearch" type="search" placeholder="Search by agent, project, commit or run ID">
+      <div class="checkTabs" id="actionTabs" role="group" aria-label="Filter actions"></div>
+     </div>
+     <div id="actionBody"></div>
+    </section>
     <section class="view" id="activity-view" hidden>
      <h1 id="activity-h" tabindex="-1">Activity</h1>
      <p class="viewIntro" id="periodHint"></p>
+     <a class="link" href="#/actions">Trace an action to its source <svg class="ic" aria-hidden="true"><use href="#i-arrow-right"/></svg></a>
      <div class="logTools">
       <select id="range" aria-label="Activity period"></select>
       <button class="plain" type="button" id="agentOnly" aria-pressed="false"><svg class="ic" aria-hidden="true"><use href="#i-arrow-left-right"/></svg>Between agents</button>
@@ -166,6 +179,7 @@
    <div class="routeFoot"><a id="routeLink" class="link" href="/#live"><svg class="ic" aria-hidden="true"><use href="#i-route"/></svg>Open route history</a><button class="link" type="button" id="resumeRoute" hidden>Resume live</button></div>
   </div>
    <div id="checkAside" hidden></div>
+   <section id="actionAside" aria-label="Action sources" hidden></section>
    <section class="peopleBlock" id="peopleBox" aria-labelledby="peopleTitle">
    <div class="list-head"><h2 id="peopleTitle">On this mesh</h2><a href="#/agents" class="link" id="showAgents">All agents <svg class="ic" aria-hidden="true"><use href="#i-chevron-right"/></svg></a></div>
    <ul id="recentAgents" class="roster"></ul><p class="quiet" id="rosterHint" hidden></p>
@@ -181,6 +195,7 @@
  <div id="sheetContent">
   <h3>Conversations</h3><p>Search titles, agents and recent text in the selected room. Unread and draft markers stay in this browser.</p>
   <h3>Messaging</h3><p>New message writes as you. For an agent-to-agent request, open the sending harness. <a href="/#connect">Connect agents and copy a test request</a>.</p>
+   <h3>Who did it?</h3><p><a href="#/actions">Action history</a> compares source records with successful tool results on this computer. A report alone cannot establish who acted.</p>
    <h3>Checks</h3><p>A check stays with the destination you chose. Confirm receipt, inspect the evidence, then record what you verified. <a href="#/work">See checks</a>.</p>
    <h3>Traffic</h3><p>Open a thread to replay its recorded routes. Remote viewer leaves out message text and private rooms. <a href="/#history">Filter by sender and recipient</a>.</p>
   <h3>Approvals</h3><p>Open Needs you for questions and pending actions. Approving a task requires a passkey.</p>
@@ -424,6 +439,7 @@ async function newPasskey(code) {
 async function api(path, body, retry = true) {
   // GETs time out so one hung request can't stall polling; POSTs don't, since aborting a saved post would invite a duplicate.
   const init = body === undefined ? { cache: 'no-store', signal: AbortSignal.timeout(15000) } : { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json', ...(session() && { 'X-AgentMesh-Session': session() }) }, body: JSON.stringify(body) };
+  if (path === '/api/actions' && session()) init.headers = { 'X-AgentMesh-Session':session() };
   const offline = () => Object.assign(new Error("Can't reach the hub."), { offline: true });
   let res;
   try { res = await fetch(path, init); } catch (error) {
@@ -888,9 +904,9 @@ function drawStage() {
   setText($('attentionJump'),plural(waiting,'open request')+' · Review now');
   setText($('attentionSummary'),count?plural(count,'item')+' to review.':'No pending questions or approvals.');
   const thread=S.thread.data;
-  const crumb=({work:'Checks',thread:thread?titleOf(thread):'Conversation',agents:'Agents',attention:'Needs you',activity:'Activity',agent:nameOf(S.route.name),passkey:'Passkeys',new:'New message'})[here]||S.room||'Conversations';
+  const crumb=({actions:'Action history',work:'Checks',thread:thread?titleOf(thread):'Conversation',agents:'Agents',attention:'Needs you',activity:'Activity',agent:nameOf(S.route.name),passkey:'Passkeys',new:'New message'})[here]||S.room||'Conversations';
   setText($('boardLocation'),crumb);
-  for(const [key,views] of Object.entries({roomHome:['home','thread'],checksLink:['work'],requests:['attention'],people:['agents','agent'],boardActivity:['activity'],keys:['passkey']})){
+  for(const [key,views] of Object.entries({roomHome:['home','thread'],checksLink:['work'],requests:['attention'],people:['agents','agent'],boardActivity:['activity'],actionLink:['actions'],keys:['passkey']})){
     if(views.includes(here)&&(key!=='roomHome'||!S.room))$(key).setAttribute('aria-current','page');else $(key).removeAttribute('aria-current');
   }
   $('headerPost').hidden=here==='new'||here==='work'&&S.route.compose;
@@ -903,7 +919,7 @@ function drawStage() {
     agents:['Test the connection','Start a new session after connecting a harness. Ask the first agent to send a message, then have the second reply to its exact ID.']
   };
   const hasRoute=desk.update(S.view,S.route);
-  if (here==='work' && !S.route.id) $('peopleBox').hidden=true;
+  if (here==='actions' || here==='work' && !S.route.id) $('peopleBox').hidden=true;
   const tip=notes[here];
   $('boardTip').hidden=!!hasRoute||!tip;
   if(tip){setText($('tipTitle'),tip[0]);setText($('tipText'),tip[1]);}
@@ -1501,6 +1517,8 @@ function parseRoute() {
   if (m) return { view: 'agent', name: m[1] };
   m = /^\/work(?:\/(new|[1-9]\d{0,14}))?\/?$/.exec(hash);
   if (m) return {view:'work',compose:m[1]==='new',id:Number(m[1])||null};
+  m = /^\/actions(?:\/([a-f0-9]{24}))?\/?$/.exec(hash);
+  if (m) return { view:'actions', key:m[1] };
   if (/^\/(agents|attention|activity)\/?$/.test(hash)) return {view:hash.split('/')[1]};
   if (/^\/new\/?$/.test(hash)) return { view: 'new' };
   if (/^\/passkey\/?$/.test(hash)) return { view: 'passkey' };
@@ -1527,7 +1545,7 @@ function onRoute() {
   S.route = r; S.token++;
   if (r.view === 'thread' && r.post) S.focusAfter = r.post;
   document.body.dataset.view = r.view;
-  for (const view of ['home', 'agent', 'thread', 'new', 'passkey', 'agents', 'attention', 'activity','work']) $(`${view}-view`).hidden = r.view !== view;
+  for (const view of ['home', 'agent', 'thread', 'new', 'passkey', 'agents', 'attention', 'activity','work','actions']) $(`${view}-view`).hidden = r.view !== view;
   if (r.view === 'home') setRoom(r.room); else if (S.list.room === undefined) setRoom(null);
   for (const a of document.querySelectorAll('.back')) a.setAttribute('href', S.room ? `#/c/${S.room}` : '#/');
   if (r.view === 'thread') {
@@ -1540,10 +1558,11 @@ function onRoute() {
   } else if (S.thread.id != null) resetThread();
   if (r.view !== 'thread') setBaseTitle(r.view === 'agent' ? `${r.name} · AgentMesh` : r.view === 'new' ? 'New post · AgentMesh' : r.view === 'passkey' ? 'Your passkey · AgentMesh' : r.room ? `${r.room} · AgentMesh` : 'AgentMesh');
   checks.enter(r);
+  actions.enter(r);
   agentKey = ''; drawAgent(); drawStage();
   if (prev) {
     pane().scrollTo(0, r.view === 'home' && prev.view !== 'home' ? S.homeScroll : r.view === 'home' ? pane().scrollTop : 0);
-    const row = r.view === 'home' && prev.view === 'thread' && S.list.items.get(prev.id), heading = { work:'work-h', agents: 'agents-h', attention: 'attention-h', activity: 'activity-h', home: 'list-h', agent: 'agent-h', new: 'new-h', passkey: 'passkey-h' }[r.view];
+    const row = r.view === 'home' && prev.view === 'thread' && S.list.items.get(prev.id), heading = { actions:'actions-h', work:'work-h', agents: 'agents-h', attention: 'attention-h', activity: 'activity-h', home: 'list-h', agent: 'agent-h', new: 'new-h', passkey: 'passkey-h' }[r.view];
     if (row) row.a.focus({ preventScroll: true }); else if (r.view === 'new') C.title.focus({ preventScroll: true }); else if (heading && !(prev.view === 'home' && r.view === 'home')) $(heading).focus({ preventScroll: true });
   }
   refresh();

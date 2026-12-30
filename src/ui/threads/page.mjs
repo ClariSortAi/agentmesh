@@ -40,8 +40,8 @@ export function ownerPage(source) {
     return tpl.slice(i,j);
   };
   const js = ['const isRemoteViewer=false, marks='+safeLiteral(marks)+';',read('model.js'),read('traffic.js'),read('owner-traffic.js')].join('\n');
-  const checks = read('work.js');
-  const styles = [font,read('style.css'),read('dashboard.css'),read('owner.css'),read('work.css')].join('\n');
+  const checks = [read('work.js'),read('actions.js')].join('\n');
+  const styles = [font,read('style.css'),read('dashboard.css'),read('owner.css'),read('work.css'),read('actions.css')].join('\n');
   if (/<\/script/i.test(js+checks) || /<\/style/i.test(styles)) throw Error('Invalid board resources');
   return source.replace('/*shared-styles*/', () => styles)
     .replace('<!--shared-sprites-->', () => section('<svg aria-hidden=', '<div class="shell"').replace('<!--icons-->', () => icons))

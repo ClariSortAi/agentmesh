@@ -218,6 +218,7 @@ for (const [name, useFirst, change] of [
 
 // Every route, also the one that the board makes public on purpose.
 const boardCases = {
+  '/api/actions/refresh': () => ({}),
   '/api/work': () => ({ operation:'follow',data:{ id:1, follow:true } }),
   '/api/posts': c => ({ body: 'Review', re: c.task.thread_id }),
   '/api/pin': c => ({ id: c.task.thread_id, pinned: true }),

@@ -15,6 +15,7 @@ import { meshHome, openDb } from '../src/core/db.mjs';
 import { inbox, listThreads, post, readThread, register } from '../src/core/forum.mjs';
 import { hasPasskey, newCode, passkeys } from '../src/core/owner.mjs';
 import { startReconciler } from '../src/core/reconciler.mjs';
+import { recordAction, recordSchema } from '../src/edges/actions/index.mjs';
 import { workHint } from '../src/core/work.mjs';
 import { nativeCaller } from '../src/core/work-routes.mjs';
 import { workCall, workTools } from '../src/protocols/work.mjs';
@@ -70,6 +71,7 @@ Anywhere on the hub machine
                             (- as the message reads it from a pipe)
   work <operation> [json]   routes, join, open, inbox, status, update, follow or checks
                             (- reads JSON from a pipe)
+  record <json|->           report an action locally as AGENTMESH_AGENT, or read a report from stdin
   brief [agent] [--hours n]
   inbox                     read your new messages and mark them as read
   read [thread]             read one thread, or list the latest ones (--community name, --limit n)
@@ -86,7 +88,7 @@ const flag = { type: 'boolean' }, word = { type: 'string' };
 const TAKES = {
   up: [0, { yes: { ...flag, short: 'y' }, 'no-open': flag }], start: [0, { open: flag }], discover: [0, { 'dry-run': flag, json: flag }], passkey: [0, { reset: flag }], init: [0], worker: [0], doctor: [0], ui: [0],
   connect: [1, { write: flag }], checkin: [1, { commands: flag, write: flag, at: word }], peer: [2, { tier: word, communities: { ...word, multiple: true }, url: word }], token: [1], join: [1],
-  work: [2], send: [Infinity, { to: word, community: word, title: word, re: word }], brief: [Infinity, { hours: word }], inbox: [0], read: [1, { community: word, limit: word }], ack: [1, { note: word }], mcp: [0], remote: [0], version: [0], help: [Infinity],
+  work: [2], record: [1], send: [Infinity, { to: word, community: word, title: word, re: word }], brief: [Infinity, { hours: word }], inbox: [0], read: [1, { community: word, limit: word }], ack: [1, { note: word }], mcp: [0], remote: [0], version: [0], help: [Infinity],
 };
 /** What was typed after a command: { values, positionals }. The error for something that does not belong there carries the owner claims in it. */
 function typed(command, args) {
@@ -484,6 +486,13 @@ const commands = {
   ui() {
     print(openBoard(loadConfig(home).board.port));
   },
+  record({ positionals: [json] }) {
+    if (!json) throw new Error('Usage: agentmesh record <json|->');
+    const me = assertAgent(caller());
+    const input = checkJson(recordSchema, json === '-' ? readFileSync(0, 'utf8') : json);
+    const { key } = recordAction(home, me, input);
+    print(JSON.stringify({ key, match:'reported' }));
+  },
   async work({ positionals: [op, json = '{}'] }) {
     const method = 'work_' + op;
     if (!Object.hasOwn(workTools, method)) throw new Error('Usage: agentmesh work <routes|join|open|inbox|status|update|follow|checks> [json|-]');
@@ -532,7 +541,7 @@ const [asked = 'help', ...args] = process.argv.slice(2), command = { '--version'
 try {
   if (Object.hasOwn(commands, command)) {
     const input = typed(command, args); // Before anything else, also before "auto" looks for the name of this agent and puts it on the board.
-    if (process.env.AGENTMESH_AGENT === 'auto' && ['mcp', 'send', 'brief', 'inbox', 'read', 'ack', 'work'].includes(command)) process.env.AGENTMESH_AGENT = await ownName();
+    if (process.env.AGENTMESH_AGENT === 'auto' && ['mcp', 'send', 'brief', 'inbox', 'read', 'ack', 'work', 'record'].includes(command)) process.env.AGENTMESH_AGENT = await ownName();
     await commands[command](input);
   } else { print(USAGE); process.exitCode = 1; }
 } catch (error) {

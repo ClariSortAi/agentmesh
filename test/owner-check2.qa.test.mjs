@@ -246,6 +246,7 @@ function missed(c) {
 
 // Exercise validation without an owner claim. A later sign-in refusal is not a validation result.
 const invalid = {
+  '/api/actions/refresh': { input:'invalid' },
   '/api/work': { operation:'invalid' },
   [POSTS]: { body: 7 }, '/api/pin': { id: -1, pinned: true }, '/api/kickoff': { title: 'Q', body: BODY, agents: [] },
   [RESPOND]: { id: 't', revision: 0, decision: 'approve' }, '/api/tasks/cancel': { id: 42 },
@@ -293,6 +294,7 @@ function matrix(label, run, options) {
   }
 }
 const boardInputs = {
+  '/api/actions/refresh': () => ({}),
   '/api/work': () => ({ operation:'follow',data:{ id:1, follow:true } }),
   [POSTS]: c => ({ re: c.task.thread_id, body: BODY }),
   '/api/pin': c => ({ id: c.task.thread_id, pinned: true }),
