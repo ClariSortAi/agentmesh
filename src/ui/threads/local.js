@@ -229,7 +229,7 @@ function localThread(g) {
       if(!pane.isConnected)return;
       const ids=new Set(g.events.map(m=>m.post).filter(Boolean));
       const messages=thread.messages.filter(m=>ids.has(m.id));
-      pane.replaceChildren(p('Original messages on this computer. The paired display receives only route information and reviewed summaries.'));
+      pane.replaceChildren(p('Original messages stay on this computer. Remote viewer shows routes and reviewed summaries.'));
       for(const m of messages) {
         const r=btn('quiet',ic('reply'),'Reply');
         r.onclick=()=>compose(m.from==='owner'?m.to:m.from,m.id);

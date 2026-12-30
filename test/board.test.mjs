@@ -55,7 +55,8 @@ test('conversations is the default board with a strict policy and a self-contain
   const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
   assert.equal(scripts.length, 1);
   new Script(scripts[0][1]);
-  const remote = threadAssets({ display: { mode: 'car', controller: 'const currentHost={start(){}};' } });
+  const remote = threadAssets({ display: { mode: 'remote', controller: 'const currentHost={start(){}};' } });
+  assert.match(remote.head, /<title>Remote viewer · AgentMesh<\/title>/);
   assert.match(remote.html, /id="lock"/);
   assert.doesNotMatch(remote.js + remote.html, /agentmesh-session|navigator\.credentials|\/api\/|\/board|id="new"|id="connections"/);
   new Script(remote.js);

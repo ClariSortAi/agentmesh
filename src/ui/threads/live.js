@@ -18,7 +18,7 @@ function selectTopic(id,{keepLive=false,remember=true,step,animate=false,scroll=
   const next=dataFor(id);
   if(!next)return false;
   if(!keepLive)unfollow();
-  if(remember&&!isCar)history.replaceState(null,'','#'+(keepLive?'live':id));
+  if(remember&&!isRemoteViewer)history.replaceState(null,'','#'+(keepLive?'live':id));
   const changed=id!==active;
   if(changed)fold.clear();
   halt();active=id;story=next.data;selected=next.entry;
@@ -57,7 +57,7 @@ function clearFilters() {
   $('source').value='';$('target').value='';$('age').value='0';$('outcome').value='';$('query').value='';
 }
 function follow() {
-  if(!isCar)history.replaceState(null,'','#live');
+  if(!isRemoteViewer)history.replaceState(null,'','#live');
   tab='all';clearFilters();stopLiveSteps();following=true;incoming=0;
   if(compact.matches)navState(false);
   if(list.length)selectTopic(list[0].id,{keepLive:true,remember:false});
@@ -94,7 +94,7 @@ function receive(view) {
   if(first) {
     const requested=location.hash.slice(1);
     if(requested && requested!=='live') {
-      if(!selectTopic(requested,{remember:false}) && !isCar){unfollow();showStart(true);}
+      if(!selectTopic(requested,{remember:false}) && !isRemoteViewer){unfollow();showStart(true);}
     }
     if(following){
       if(list.length)selectTopic(list[0].id,{keepLive:true,remember:false});
@@ -135,7 +135,7 @@ function receive(view) {
 }
 function lost() {
   online=false;stopLiveSteps();showStatus();
-  if(!frame&&!isCar) {
+  if(!frame&&!isRemoteViewer) {
     const h=el('h1','','Waiting for the hub');h.id='startTitle';
     const retry=btn('solid','Try again');retry.onclick=follow;
     $('start').hidden=false;$('article').hidden=true;$('right').hidden=true;$('main').classList.add('starting');
@@ -155,7 +155,7 @@ function clearDisplay() {
   $('scrub').disabled=false;$('article').hidden=true;$('right').hidden=true;
   clearFilters();updateFilters();navState(!compact.matches);setTraffic(true);
   $('live').title='Follow live messages';$('live').setAttribute('aria-label','Follow live messages');
-  document.title='AgentMesh';
+  document.title=isRemoteViewer?'Remote viewer · AgentMesh':'AgentMesh';
 }
 $('live').onclick=follow;$('catchup').onclick=follow;
 window.addEventListener('hashchange',()=>{

@@ -45,7 +45,7 @@ $('save').onclick=()=>{
   if(!story)return;
   if(saved.has(active))saved.delete(active);else saved.add(active);
   let persistent=false;
-  if(!isCar)try{localStorage.setItem('mesh-thread-saves-v1',JSON.stringify([...saved]));persistent=true;}
+  if(!isRemoteViewer)try{localStorage.setItem('mesh-thread-saves-v1',JSON.stringify([...saved]));persistent=true;}
     catch(err){console.warn('AgentMesh could not write bookmarks',err.name);}
   drawList();saveState();
   toast(saved.has(active)?(persistent?'Thread saved on this device':'Saved for this session'):'Removed from saved');

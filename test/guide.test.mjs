@@ -58,7 +58,8 @@ test('checkin --write saves the prompt, and for Antigravity a schedule that stay
 
 test('the version is the same everywhere, and the package has every file that runs', t => {
   const about = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')), readme = pages.find(([name]) => name === 'README.md')[1], { run } = world(t);
-  assert.ok(readme.includes(`npx -y "github:ClariSortAi/agentmesh#v${about.version}" up`), 'the first command in the README');
+  assert.equal(blocks(readme, 'sh')[0].trim(), 'npx -y "github:ClariSortAi/agentmesh#main" up', 'the quickstart installs the dashboard shown here');
+  assert.ok(readme.includes(`npx -y "github:ClariSortAi/agentmesh#v${about.version}" up`), 'the tagged release remains available separately');
   assert.match(readFileSync(join(root, 'CHANGELOG.md'), 'utf8'), new RegExp(`^## ${about.version.replaceAll('.', '\\.')} `, 'm'));
   assert.equal(run(['--version']).stdout.trim(), about.version);
   const packed = about.files.flatMap(pattern => globSync(pattern, { cwd: root })).map(file => file.replaceAll('\\', '/')), source = globSync('{bin,src}/**/*.*', { cwd: root }).map(file => file.replaceAll('\\', '/'));

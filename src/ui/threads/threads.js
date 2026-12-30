@@ -93,7 +93,7 @@ function historyLabel() {
 function saveState() {
   const on=saved.has(active);
   pressed($('save'),on);
-  label($('save'),on?'Remove from saved':isCar?'Save for this session':'Save thread');
+  label($('save'),on?'Remove from saved':isRemoteViewer?'Save for this session':'Save thread');
   $('save').replaceChildren(ic(on?'bookmark-check':'bookmark'));
 }
 function updateHead() {
@@ -106,7 +106,7 @@ function updateHead() {
   $('openSettings').replaceChildren(ic('sliders-horizontal'),span('',action));
   label($('openSettings'),action);
   for (const id of ['mobileMap','toggleRight','save']) $(id).hidden = !story;
-  document.title=(selected?.title ? selected.title+' · ' : '')+'AgentMesh';
+  document.title=(selected?.title ? selected.title+' · ' : '')+(isRemoteViewer?'Remote viewer · ':'')+'AgentMesh';
   saveState();
 }
 function author(m) {

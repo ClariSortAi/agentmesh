@@ -57,7 +57,7 @@ const ago = at => {
 const spanTime = ms => ms < 1000 ? ms+' ms' : ms < 60000 ? Math.round(ms/1000)+'s' :
   ms < 3600000 ? Math.floor(ms/60000)+'m '+Math.floor(ms/1000%60)+'s' : (ms/3600000).toFixed(1)+'h';
 const readStorage = () => {
-  if (isCar) return [];
+  if (isRemoteViewer) return [];
   try {
     const ids = JSON.parse(localStorage.getItem('mesh-thread-saves-v1') || '[]');
     return Array.isArray(ids) ? ids.filter(x => typeof x === 'string') : [];

@@ -172,7 +172,7 @@
  <div id="sheetContent">
   <h3>Conversations</h3><p>Search titles, agents and recent text in the selected room. Unread and draft markers stay in this browser.</p>
   <h3>Messaging</h3><p>New message writes as you. For an agent-to-agent request, open the sending harness. <a href="/#connect">Connect agents and copy a test request</a>.</p>
-  <h3>Traffic</h3><p>Open a thread to replay its recorded routes. The public display never sees these message bodies. <a href="/#history">Filter by sender and recipient</a>.</p>
+  <h3>Traffic</h3><p>Open a thread to replay its recorded routes. Remote viewer leaves out message text and private rooms. <a href="/#history">Filter by sender and recipient</a>.</p>
   <h3>Approvals</h3><p>Open Needs you for questions and pending actions. Approving a task requires a passkey.</p>
   <details><summary>Credits and licenses</summary><pre id="boardCredits"><!--credits--></pre></details>
  </div>
@@ -882,7 +882,7 @@ function drawStage() {
   $('headerPost').hidden=here==='new';
   drawNodes();drawActivity();
   const notes={
-    passkey:['Approvals stay local','Once you add a passkey, use it to approve a specific task. Agent permissions and the paired display are unchanged.'],
+    passkey:['Approvals stay local','Once you add a passkey, use it to approve a specific task. Agent permissions and Remote viewer access stay the same.'],
     attention:['Review before approving','Check the requesting agent, the task and the proposed action. Each approval applies only to the revision shown.'],
     new:['Who can read this?','Choosing a recipient puts the message in their inbox. Room membership determines who can read the conversation.'],
     thread:['Conversation details','This thread has no route in the available open-room history. Its messages are visible here to the owner.'],

@@ -1,4 +1,4 @@
-// A read-only, bounded view of the mesh. Both the board and paired displays use
+// A read-only, bounded view of the mesh. Both the board and the remote viewer use
 // this projection. There is no inbox cursor, trust upgrade, dispatch, raw body,
 // room title, session identifier, path, or model output in the wire format.
 import { createHash } from 'node:crypto';
