@@ -72,27 +72,6 @@ async function load(home,config) {
   } catch { /* First run, missing file or incompatible snapshot. */ }
 }
 
-function combine(fresh,prior) {
-  // An older match can outlive the session tail. Conflicting sessions always
-  // become ambiguous, even if one was only seen on a previous read.
-  const events=new Map(prior.map(row=>[row.key,row]));
-  for(const event of fresh) {
-    const previous=events.get(event.key);
-    if(previous) {
-      if (previous.match==='multiple' || previous.actor && event.actor &&
-        (previous.actor.agent!==event.actor.agent || previous.actor.session!==event.actor.session)) {
-        event.match='multiple'; delete event.actor;
-      } else if(event.match==='unknown' && previous.match==='matched' && previous.cause===event.cause &&
-        previous.trigger===event.trigger && previous.subject===event.subject &&
-        previous.ref===event.ref && previous.revision===event.revision && previous.repo===event.repo) {
-        event.match='matched'; event.actor=previous.actor;
-      }
-    }
-    events.set(event.key,event);
-  }
-  return [...events.values()].sort((a,b)=>b.at-a.at||a.key.localeCompare(b.key)).slice(0,1500);
-}
-
 async function collect(home,cfg,cache,previous) {
   const now=Date.now(), issues=new Set(),pushes=new Map(),native=[],runs=[];
   const scan=async(name,fn)=>{
@@ -113,8 +92,8 @@ async function collect(home,cfg,cache,previous) {
     native.push(...result.rows);return result;
   });
   await remote;
-  const fresh=actionHistory({pushes:[...pushes.values()],runs,native});
-  const value={version:1,at:now,config:stamp(cfg),items:combine(fresh,previous?.items??[]),issues:[...issues]};
+  const fresh=actionHistory({pushes:[...pushes.values()],runs,native,prior:previous?.items});
+  const value={version:1,at:now,config:stamp(cfg),items:fresh.slice(0,1500),issues:[...issues]};
   try {
     if(value.items.length || previous) {
       const file=path(home), tmp=file+'.'+randomUUID()+'.tmp';

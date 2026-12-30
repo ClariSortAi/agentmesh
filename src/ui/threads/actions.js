@@ -108,7 +108,7 @@ const actions=(()=>{
     try {
       const value=await api(sync?'/api/actions/refresh':'/api/actions',sync?{}:undefined,explicit);
       if(generation!==version)return;
-      const same=data && value.at===data.at && data.items[0]?.key===value.items[0]?.key && data.items.length===value.items.length;
+      const same=data && JSON.stringify(data)===JSON.stringify(value);
       data=value;
       if(!same || explicit)paint();
       if(!sync&&data.sources.length&&Date.now()-(data.at||0)>60000&&!document.hidden)return load(true);

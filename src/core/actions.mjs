@@ -21,7 +21,7 @@ const common = { key, at:time, source:slug, action:slug, subject:label, state, e
   ref:label.optional(), repo:label.optional(), revision:label.optional(), run:id.optional() };
 export const actionSchema = z.strictObject({
   ...common, origin:z.enum(['push','run','report']), match:z.enum(['matched','reported','multiple','unknown']), actor:actor.optional(),
-  cause:key.optional(), pushed:time.optional(), trigger:slug.optional(), scope:slug.optional()
+  cause:key.optional(), before:hash.optional(), pushed:time.optional(), trigger:slug.optional(), scope:slug.optional()
 });
 export const pushSchema = z.strictObject({ at:time, repo:label, ref:label, revision:hash, before:hash });
 export const runSchema = z.strictObject({
@@ -53,31 +53,59 @@ function samePush(p, change) {
     change.started <= p.at+1500 && p.at <= change.at+1500 &&
     p.revision.startsWith(change.revision) && p.before.startsWith(change.before);
 }
-export function actionHistory({ pushes=[], runs=[], native=[], reports=[] }) {
-  const events = new Map();
-  for (const p of pushes) {
-    const { at, repo, ref, revision } = p;
-    const key = actionKey('git',repo,ref,revision,p.before,at);
-    const matches = native.filter(c => samePush(p,c) && pushes.filter(x => samePush(x,c)).length === 1);
-    events.set(key,attribute({ key, origin:'push', at, repo, ref, revision, subject:repo, source:'git', action:'push', state:'succeeded' }, matches));
+function assign(event,previous,observations,ambiguous=false) {
+  const matches=observations.slice();
+  if (previous?.actor) matches.push(previous.actor);
+  return ambiguous || previous?.match==='multiple'
+    ? {...event,match:'multiple',actor:undefined} : attribute(event,matches);
+}
+
+export function actionHistory({ pushes=[], runs=[], native=[], reports=[], prior=[] }) {
+  // Reconcile all observations against retained changes first. A run must
+  // inherit a conflict on its cause even after either source rotates out.
+  const events=new Map(prior.filter(x=>x.origin!=='report').map(x=>[x.key,x]));
+  for (const {at,repo,ref,revision,before} of pushes) {
+    const key=actionKey('git',repo,ref,revision,before,at);
+    events.set(key,{...events.get(key),key,origin:'push',at,repo,ref,revision,before,
+      subject:repo,source:'git',action:'push',state:'succeeded'});
   }
-  const changes = [...events.values()];
-  for (const run of runs) {
-    const key = actionKey('run',run.source,run.run);
-    const event = { key, origin:'run',...run };
-    if (run.trigger === 'git') {
-      // A provider may reuse a SHA across branches, projects or redeploys.
-      // Require the provider's push time too. Never assign on creation time alone.
-      const candidates = changes.filter(p => p.repo === run.repo && p.revision === run.revision && p.ref === run.ref &&
-        run.pushed && Math.abs(run.pushed - p.at) <= 5000 && run.at >= p.at-5000 && run.at-p.at <= 180000);
-      if (candidates.length === 1) {
-        const p = candidates[0];
-        events.set(key,{ ...event, cause:p.key, actor:p.actor, match:p.match });
-      } else events.set(key,{ ...event, match:candidates.length ? 'multiple' : 'unknown' });
+  const changes=[...events.values()].filter(e=>e.origin==='push');
+  const observations=new Map(),ambiguous=new Set();
+  for(const c of native)if(c.action==='push'){
+    const matches=changes.filter(p=>p.before&&samePush(p,c));
+    for(const p of matches) {
+      if(matches.length>1)ambiguous.add(p.key);
+      if(!observations.has(p.key))observations.set(p.key,[]);
+      observations.get(p.key).push(c);
+    }
+  }
+  for (const p of changes)events.set(p.key,assign(p,p,observations.get(p.key)??[],ambiguous.has(p.key)));
+
+  for(const run of runs){
+    const key=actionKey('run',run.source,run.run);
+    const previous=events.get(key);
+    const event={key,origin:'run',...run};
+    const conflict=previous && ['trigger','subject','ref','revision','repo','scope','pushed'].some(k=>
+      previous[k]!==undefined && event[k]!==undefined && event[k]!==previous[k]);
+    // Provider state can change between polls. Never splice together
+    // different source identities sharing a run ID.
+    events.set(key,conflict?{...event,match:'multiple'}:{...previous,...event});
+  }
+  for(const [key,event] of events)if(event.origin==='run'){
+    if(event.trigger==='git'){
+      if(event.match==='multiple')continue;
+      const candidates=changes.filter(p=>p.repo===event.repo && p.revision===event.revision && p.ref===event.ref &&
+        event.pushed && Math.abs(event.pushed-p.at)<=5000 && event.at>=p.at-5000 && event.at-p.at<=180000);
+      const p=candidates.length===1&&events.get(candidates[0].key);
+      if(p && (!event.cause||event.cause===p.key)){
+        events.set(key,{...event,cause:p.key,actor:p.actor,match:p.match});
+      } else {
+        events.set(key,{...event,cause:undefined,actor:undefined,match:candidates.length?'multiple':'unknown'});
+      }
     } else {
-      // For a direct API call only its returned run ID can link the two.
-      events.set(key,attribute(event,native.filter(c => c.action === run.action && c.source === run.source &&
-        c.run === run.run && c.subject === run.subject && (!c.scope || c.scope === run.scope))));
+      const direct=native.filter(c=>c.action===event.action && c.source===event.source &&
+        c.run===event.run && c.subject===event.subject && (!c.scope||c.scope===event.scope));
+      events.set(key,assign(event,event,direct));
     }
   }
   for (const row of reports) {

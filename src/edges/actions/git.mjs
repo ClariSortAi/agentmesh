@@ -71,9 +71,9 @@ export function pushed(command, output) {
   let repo;
   for (const line of output.split(/\r?\n/)) {
     if (line.startsWith('To ')) { repo=repository(line.slice(3)); continue; }
-    const m=/^[ +] +([a-f0-9]{7,64})\.{2,3}([a-f0-9]{7,64})\s+\S+ -> (?:refs\/heads\/)?([\w./-]+)(?: \(forced update\))?$/.exec(line);
+    const m=/^ [ +] +([a-f0-9]{7,64})\.{2,3}([a-f0-9]{7,64})\s+\S+ -> (?:refs\/heads\/)?([\w./-]+)(?: \(forced update\))?$/.exec(line);
     if(repo && m)changes.push({action:'push',repo,before:m[1],revision:m[2],ref:m[3]});
-    else repo=undefined;
+    else if(!/^ [ *+!=-] /.test(line))repo=undefined;
   }
   return changes;
 }
