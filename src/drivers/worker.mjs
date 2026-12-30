@@ -4,7 +4,7 @@ import { MeshError, tx } from '../core/db.mjs';
 import { MAX_BODY, claimWake, endWake, markMail, nextMail, post, readThread } from '../core/forum.mjs';
 import { processStamp } from '../core/process.mjs';
 import { OWNER, SYSTEM, maxTier } from '../core/scopes.mjs';
-import { LEASE_MS, announce, attachWorker, claim, finish, getTask, isHeld, pause, processEnded, reap, renewLease, taskRequest } from '../core/tasks.mjs';
+import { LEASE_MS, announce, attachWorker, claim, finish, getTask, isHeld, pause, processEnded, reap, renewLease, reportProgress, taskRequest } from '../core/tasks.mjs';
 import { claudeCode } from './claude-code.mjs';
 import { codex } from './codex.mjs';
 import { genericCli } from './generic-cli.mjs';
@@ -58,6 +58,7 @@ export function startWorker(db, agents, { host = hostname(), pollMs = 1000, leas
     const stuck = new Promise(resolve => { giveUp = resolve; });
     const halt = summary => {
       halted = { ok: false, summary, killed: false };
+      if (task.stillHeld) task.stillHeld = () => false;
       halting = driver.cancel(task).then(({ killed }) => { halted.killed = killed; if (!killed) console.error(`agentmesh: the process of task ${task.id} did not stop`); }, error => console.error(`agentmesh: stopping task ${task.id} failed:`, error));
       void halting.then(() => setTimeout(giveUp, 5000).unref());
     };
@@ -70,7 +71,10 @@ export function startWorker(db, agents, { host = hostname(), pollMs = 1000, leas
       } catch (error) { console.error(`agentmesh: checking task ${task.id} failed; trying again:`, error); }
     }, pollMs);
     try {
-      const outcome = await Promise.race([done, stuck]);
+      const outcome = await Promise.race([done, stuck]).catch(error => {
+        if (!halted) throw error;
+        return halted; // Cancellation also invalidates a driver's final lease check.
+      });
       await halting; // The process can end before the stop is confirmed.
       return halted ?? outcome;
     } finally { clearInterval(timer); }
@@ -126,23 +130,49 @@ export function startWorker(db, agents, { host = hostname(), pollMs = 1000, leas
     const ticket = { id: task.id, revision: task.revision }, live = task.target_mode === 'live_only' && driver.harness !== 'remote-a2a';
     const unconfined = `${name} cannot be kept to one folder, so its answer could contain any file on this machine, and ${task.requester} has no tier of its own`;
     if (!live && !driver.confined && ![OWNER, SYSTEM].includes(task.requester) && maxTier(db, task.requester) === 0 && !task.approvals.includes(unconfined)) return settle(task, { question: unconfined, kind: 'approval' });
-    let renewed = Date.now();
+    let renewed = Date.now(), attached = false, run;
     const wanted = () => {
       if (Date.now() - renewed < leaseMs / 4) return isHeld(db, ticket);
-      renewed = Date.now();
-      return renewLease(db, { ...ticket, leaseMs });
+      const held = renewLease(db, { ...ticket, leaseMs });
+      if (held) renewed = Date.now();
+      return held;
     };
+    // Creating a large worktree can take longer than the first lease. Renew
+    // while starting too, without granting an abandoned run its claim back.
+    const setup = setInterval(() => {
+      try { wanted(); } catch { console.error('agentmesh: could not refresh the starting task '+ticket.id); }
+    }, Math.max(1, Math.min(pollMs, leaseMs/4)));
+    task.stillHeld = () => !stopping && !!db.prepare(
+      "SELECT 1 FROM tasks WHERE id=? AND revision=? AND state='working' AND lease_until>?"
+    ).get(task.id, task.revision, Date.now());
     try {
-      const run = live ? startLive(name, driver, task) : await (task.started && task.reply ? driver.resume(task, task.reply) : driver.start(task));
-      const attached = attachWorker(db, { ...ticket, pid: run.pid, stamp: run.pid && await processStamp(run.pid), sessionId: run.sessionId });
-      if (!attached) console.error(`agentmesh: task ${task.id} was withdrawn while it was starting`);
+      const early = new Set(), seen = new Set();
+      task.progress = kind => {
+        if (stopping || seen.has(kind)) return;
+        if (!attached) { early.add(kind); return; }
+        try { if (reportProgress(db, ticket, kind)) seen.add(kind); }
+        catch { console.error('agentmesh: could not save task progress for '+ticket.id); }
+      };
+      run = live ? startLive(name, driver, task) : await (task.started && task.reply ? driver.resume(task, task.reply) : driver.start(task));
+      // Listen immediately. A short process can finish while its PID is checked.
+      run.done.catch(() => {});
+      attached = attachWorker(db, { ...ticket, pid: run.pid, stamp: run.pid && await processStamp(run.pid), sessionId: run.sessionId });
+      clearInterval(setup);
+      if (!attached) {
+        if (!live) await driver.cancel(task);
+        return;
+      }
+      for (const kind of early) task.progress(kind);
       const outcome = await supervise({ driver, settings }, task, run.done.finally(() => processEnded(db, ticket)), { wanted });
-      run.stop?.();
       settle(task, outcome);
     } catch (error) {
+      if (run && !attached && !live) await driver.cancel(task).catch(() => {});
       if (error instanceof Blocked) return settle(task, { question: error.message, kind: 'blocked' });
       console.error(`agentmesh: task ${task.id} could not run:`, error);
       settle(task, { ok: false, summary: `${name} could not run this task: ${error instanceof Refused || error instanceof MeshError ? error.message : 'the worker\'s log has the details'}.` });
+    } finally {
+      clearInterval(setup);
+      run?.stop?.();
     }
   }
 

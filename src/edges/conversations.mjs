@@ -6,7 +6,7 @@ import { directCalls } from './direct.mjs';
 
 const DAY = 86_400_000, ROWS = 3000, TASKS = 300, STEPS = 100, THREADS = 450;
 const states = new Set(['submitted', 'working', 'input_required', 'completed', 'failed', 'canceled']);
-const phases = new Set(['claimed', 'started', 'input_required', 'approved', 'replied', 'completed', 'failed', 'canceled', 'retried', 'declined']);
+const phases = new Set(['claimed', 'started', 'searched', 'file_read', 'file_edited', 'diff_ready', 'input_required', 'approved', 'replied', 'completed', 'failed', 'canceled', 'retried', 'declined']);
 const valid = a => typeof a === 'string' && /^[a-z0-9][a-z0-9-]{0,31}$/.test(a) && !['agentmesh', 'owner'].includes(a);
 const number = a => Number.isSafeInteger(a) && a > 0;
 const short = id => createHash('sha256').update(id).digest('hex').slice(0, 24);

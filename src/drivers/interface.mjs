@@ -8,10 +8,11 @@
 // Outcome: { ok, summary, artifacts?, sessionId? } when the work is over, or { question, kind?, sessionId? } when it needs an answer.
 // `confined` is true when a tier 0 run can only read the task's folder. Otherwise the worker asks the owner before running a request
 // from an agent without a tier, because the answer could contain any file on this machine.
+import { isUtf8 } from 'node:buffer';
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { commandLines, findCommand, killTree, spawnTree, withoutSecrets } from '../core/process.mjs';
 import { speaker } from '../core/owner.mjs';
@@ -80,8 +81,9 @@ const childEnv = extra => ({ ...Object.fromEntries(Object.entries(process.env).f
 /** Starts a command without a shell and resolves once it is running. `ended` resolves when it is over and never rejects. */
 export async function launch(command, args, { cwd, input = '', env, onLine }) {
   const child = spawnTree(command[0], [...command.slice(1), ...args], { cwd, env: childEnv(env), stdio: ['pipe', 'pipe', 'pipe'] });
-  let rest = '', errors = '';
+  let rest = '', errors = '', finished = false;
   child.stdout.setEncoding('utf8').on('data', data => {
+    if (finished) return;
     const lines = (rest + data).split('\n');
     rest = lines.pop().slice(-MAX_OUTPUT);
     lines.forEach(line => onLine(line.replace(/\r$/, '')));
@@ -89,10 +91,16 @@ export async function launch(command, args, { cwd, input = '', env, onLine }) {
   child.stderr.setEncoding('utf8').on('data', data => { errors = (errors + data).slice(-8000); });
   child.stdin.on('error', error => { if (input) console.error(`agentmesh: ${withoutSecrets(command.join(' '))} did not read its whole prompt: ${error.message}`); }); // Without input nothing is lost: it only ended first.
   const ended = new Promise(done => {
-    const finish = (code, signal) => { clearTimeout(timer); if (rest) onLine(rest); rest = ''; done({ code, signal, errors }); };
+    const finish = (code, signal, outputHeld = false) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      if (rest) onLine(rest);
+      done({ code, signal, errors, outputHeld });
+    };
     let timer;
     child.once('close', finish);
-    child.once('exit', (code, signal) => { timer = setTimeout(() => { console.error(`agentmesh: process ${child.pid} ended but something it started still holds its output`); finish(code, signal); }, 5000); });
+    child.once('exit', (code, signal) => { timer = setTimeout(() => { console.error(`agentmesh: process ${child.pid} ended but something it started still holds its output`); finish(code, signal, true); }, 5000); });
   });
   await new Promise((done, fail) => { child.once('spawn', done); child.once('error', error => { delete error.spawnargs; fail(error); }); }); // The arguments can hold a key and the whole prompt, and errors are logged.
   child.on('error', error => console.error(`agentmesh: process ${child.pid}:`, error.message));
@@ -101,12 +109,40 @@ export async function launch(command, args, { cwd, input = '', env, onLine }) {
 }
 
 const git = async (cwd, ...args) => {
-  try { return (await run('git', ['-C', cwd, ...args], { windowsHide: true, maxBuffer: 64 * 1024 * 1024 })).stdout.trim(); } catch (error) {
+  const patch = args[0] === 'diff';
+  try {
+    const { stdout } = await run('git', ['-C', cwd, ...args], {
+      windowsHide: true, encoding: 'buffer', maxBuffer: patch ? MAX_ARTIFACT : 64 * 1024 * 1024,
+    });
+    return patch ? stdout : stdout.toString('utf8').replace(/\r?\n$/, '');
+  } catch (error) {
+    if (patch && error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return null;
     console.error('agentmesh:', error.message);
     throw new Refused(`"git ${args[0]}" failed in the workspace`);
   }
 };
-const branchOf = task => `agentmesh/${task.id.slice(0, 8)}`;
+const branchOf = task => 'agentmesh/' + task.id.slice(0, 8);
+const recovery = task => 'Check worktrees/' + task.id + ' in the worker’s AgentMesh home.';
+const opened = new WeakMap();
+function requireLease(task) {
+  if (task.stillHeld && !task.stillHeld()) throw new Refused('This worker no longer holds the task');
+}
+
+// A matching folder name alone is never enough. Check both directions of the linked
+// checkout, its source repository, the task branch and the original base marker.
+async function identify(tree, task) {
+  const refuse = () => { throw new Refused('Unrecognized task worktree. ' + recovery(task)); };
+  const regular = path => lstatSync(path, { throwIfNoEntry: false })?.isFile();
+  if (!lstatSync(tree, { throwIfNoEntry: false })?.isDirectory() || !regular(tree + '.base') || !regular(join(tree, '.git'))) refuse();
+  const base = readFileSync(tree + '.base', 'utf8');
+  if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(base)) refuse();
+  const [admin, ref] = (await git(tree, 'rev-parse', '--absolute-git-dir', '--symbolic-full-name', 'HEAD')).split(/\r?\n/);
+  const common = resolve(task.workspace, await git(task.workspace, 'rev-parse', '--git-common-dir'));
+  if (ref !== 'refs/heads/' + branchOf(task) || dirname(realpathSync.native(admin)) !== realpathSync.native(join(common, 'worktrees'))) refuse();
+  const back = readFileSync(join(admin, 'gitdir'), 'utf8').replace(/\r?\n$/, '');
+  if (realpathSync.native(resolve(admin, back)) !== realpathSync.native(join(tree, '.git'))) refuse();
+  return base;
+}
 
 /** The folder a run works in: the one the task names, a separate git worktree of it, or an empty folder of the agent's own. */
 export async function openFolder(home, task) {
@@ -119,26 +155,48 @@ export async function openFolder(home, task) {
   if (!existsSync(task.workspace) || !statSync(task.workspace).isDirectory()) throw new Refused('The workspace does not exist on this machine');
   // Tasks store Windows paths in lowercase. Codex refuses to work in a folder spelled two ways, and Claude Code files its sessions by path.
   if (task.target_mode !== 'worktree') return realpathSync.native(task.workspace);
-  const tree = join(home, 'worktrees', task.id);
-  if (!existsSync(tree)) {
+  const tree = join(home, 'worktrees', assertSession(task.id));
+  if (lstatSync(tree, { throwIfNoEntry: false })) {
+    // Only resume a paused task. A fresh attempt must never adopt prior edits.
+    if (!task.started || !task.reply) throw new Refused('Worktree already exists. ' + recovery(task));
+  } else {
     mkdirSync(join(home, 'worktrees'), { recursive: true });
     const base = await git(task.workspace, 'rev-parse', 'HEAD');
+    requireLease(task);
+    writeFileSync(tree + '.base', base, { flag: 'wx' });
     await git(task.workspace, 'worktree', 'add', '-b', branchOf(task), tree, base);
-    writeFileSync(`${tree}.base`, base);
   }
+  opened.set(task, await identify(tree, task));
   return join(tree, await git(task.workspace, 'rev-parse', '--show-prefix'));
 }
 
-/** After the work: the changes in a worktree as a diff. A worktree without changes is removed; one with changes stays for review. */
+/** Preserve the staged worktree. Only a pristine checkout at its original commit can go. */
 export async function closeFolder(home, task) {
   if (task.target_mode !== 'worktree') return {};
-  const tree = join(home, 'worktrees', task.id);
+  const tree = join(home, 'worktrees', assertSession(task.id)), base = opened.get(task);
+  if (!base || base !== await identify(tree, task)) throw new Refused('The worktree changed identity. ' + recovery(task));
+  requireLease(task);
   await git(tree, 'add', '--all');
-  const diff = await git(tree, 'diff', '--cached', readFileSync(`${tree}.base`, 'utf8'));
-  if (diff) return { artifacts: [{ name: 'changes.diff', text: diff.length > MAX_ARTIFACT ? `${diff.slice(0, MAX_ARTIFACT)}\n... cut; see the branch for the rest` : diff }], note: `The changes are in the worktree for branch ${branchOf(task)}, not merged.` };
-  await git(task.workspace, 'worktree', 'remove', '--force', tree);
-  await git(task.workspace, 'branch', '-D', branchOf(task));
-  rmSync(`${tree}.base`);
+  const patch = await git(tree, 'diff', '--cached', '--binary', '--full-index', '--no-color', '--no-ext-diff', '--no-textconv', base, '--');
+  requireLease(task);
+  if (patch === null || patch.length) {
+    const note = 'Changes are staged in the worktree for branch ' + branchOf(task) + ', not merged. ' + recovery(task);
+    const encoded = patch && !isUtf8(patch);
+    const text = patch?.toString(encoded ? 'base64' : 'utf8');
+    if (!text || text.length > MAX_ARTIFACT) {
+      const warning = 'Incomplete artifact. The patch exceeds the size limit. See docs/worker-recovery.md to export it from the worktree with git diff --cached --binary ' + base + '.';
+      return { artifacts: [{ name: 'changes.diff.incomplete.txt', text: warning }], note: note + ' ' + warning };
+    }
+    return { artifacts: [{ name: encoded ? 'changes.diff.base64' : 'changes.diff', text }], note };
+  }
+  if (await git(tree, 'status', '--porcelain', '--ignored', '--untracked-files=normal') || await git(tree, 'rev-parse', 'HEAD') !== base)
+    return { note: 'The worktree still has files or commits to inspect. ' + recovery(task) };
+  requireLease(task);
+  await git(task.workspace, 'worktree', 'remove', tree);
+  requireLease(task);
+  await git(task.workspace, 'update-ref', '--no-deref', '-d', 'refs/heads/' + branchOf(task), base);
+  requireLease(task);
+  rmSync(tree + '.base');
   return {};
 }
 
@@ -147,26 +205,33 @@ export async function closeFolder(home, task) {
  * continue, if any. `reader` has line(text) for each line of output and end(code) returning { ok, text, sessionId? }.
  */
 export function cliDriver({ harness, confined, command, home, plan, guard = async () => {}, sessions }) {
-  const running = new Map();
+  const running = new Map(), key = task => `${task.id}:${task.revision}`;
   const resolve = () => {
     if (command.length > 1) return command;
     try { return findCommand(command[0]); } catch (error) { console.error('agentmesh:', error.message); throw new Refused(`${harness} is not installed where the worker can find it`); }
   };
   const begin = async (task, session, reply) => {
     if (session) { assertSession(session); await assertClosed(session); await guard(session); }
+    requireLease(task);
     const cwd = await openFolder(home, task), { args, input, env, sessionId, reader } = plan(task, session, reply, cwd);
+    requireLease(task);
     const { pid, ended } = await launch(resolve(), args, { cwd, input, env: { ...env, AGENTMESH_SELF: task.target }, onLine: line => reader.line(line) });
-    running.set(task.id, pid);
-    const done = ended.then(async ({ code, signal, errors }) => {
-      running.delete(task.id);
+    running.set(key(task), pid);
+    const done = ended.then(async ({ code, signal, errors, outputHeld }) => {
+      if (running.get(key(task)) === pid) running.delete(key(task));
+      requireLease(task);
+      if (outputHeld && task.target_mode === 'worktree')
+        return { ok: false, summary: 'A child process still held the output open. No cleanup attempted. ' + recovery(task) };
       const { ok, text, sessionId: found } = reader.end(code), known = { sessionId: found ?? sessionId ?? session };
       if (!ok) {
         console.error(`agentmesh: ${harness} failed on task ${task.id} (${signal ?? `exit code ${code}`}): ${errors.trim() || 'no error output'}`);
-        return { ok: false, summary: text || `${harness} stopped with ${signal ? `signal ${signal}` : `exit code ${code}`}. The worker's log has the details.`, ...known };
+        const summary = text || `${harness} stopped with ${signal ? `signal ${signal}` : `exit code ${code}`}. The worker's log has the details.`;
+        return { ok: false, summary: task.target_mode === 'worktree' ? summary + ' ' + recovery(task) : summary, ...known };
       }
       const answer = readAnswer(text);
       if (answer.question) return { ...answer, ...known };
       const { artifacts, note } = await closeFolder(home, task);
+      if (artifacts?.some(a => !a.name.endsWith('.incomplete.txt'))) task.progress?.('diff_ready');
       return { ok: true, summary: [answer.summary, note].filter(Boolean).join('\n\n'), artifacts, ...known };
     });
     return { pid, sessionId: sessionId ?? session, done };
@@ -181,6 +246,6 @@ export function cliDriver({ harness, confined, command, home, plan, guard = asyn
     },
     start: task => begin(task, task.target_mode === 'resume_cold_only' ? task.session_id : null),
     resume: (task, reply) => begin(task, task.session_id, reply),
-    async cancel(task) { const pid = running.get(task.id); return { killed: pid ? await killTree(pid) : true }; },
+    async cancel(task) { const pid = running.get(key(task)); return { killed: pid ? await killTree(pid) : true }; },
   };
 }

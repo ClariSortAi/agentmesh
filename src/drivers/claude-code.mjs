@@ -19,14 +19,26 @@ export function openSessions(folder) {
   return found;
 }
 
-function reader() {
+const steps = new Map([['Read','file_read'], ['Glob','searched'], ['Grep','searched'], ['Edit','file_edited'], ['Write','file_edited']]);
+function reader(progress) {
+  const pending = new Map();
   let result = null;
   return {
     line(text) {
       if (!text.startsWith('{')) return;
       let event;
       try { event = JSON.parse(text); } catch (error) { return console.error(`agentmesh: skipped an unreadable line from Claude Code: ${error.message}`); }
-      if (event.type === 'result') result = event;
+      if (event?.type === 'result') result = event;
+      if (!progress || !Array.isArray(event?.message?.content)) return;
+      for (const part of event.message.content) {
+        if (event.type === 'assistant' && part?.type === 'tool_use' && typeof part.id === 'string' && steps.has(part.name))
+          pending.set(part.id, steps.get(part.name));
+        if (event.type === 'user' && part?.type === 'tool_result' && pending.has(part.tool_use_id)) {
+          const kind = pending.get(part.tool_use_id);
+          pending.delete(part.tool_use_id);
+          if (!part.is_error) progress(kind);
+        }
+      }
     },
     end: code => ({ ok: code === 0 && result?.is_error === false, text: typeof result?.result === 'string' ? result.result : '', sessionId: result?.session_id }),
   };
@@ -49,7 +61,7 @@ export function claudeCode({ settings, home, configDir = process.env.CLAUDE_CONF
     },
     plan(task, session, reply) {
       const sessionId = session ?? randomUUID();
-      return { sessionId, reader: reader(), input: reply ? replyPrompt(task, reply) : taskPrompt(task),
+      return { sessionId, reader: reader(task.progress), input: reply ? replyPrompt(task, reply) : taskPrompt(task),
         args: ['--print', '--output-format', 'stream-json', '--verbose', ...(session ? ['--resume', session] : ['--session-id', sessionId]), ...(settings.model ? ['--model', settings.model] : []), ...limits(task.action_tier)] };
     },
   });

@@ -223,6 +223,21 @@ export function attachWorker(db, { id, revision, pid, stamp = null, sessionId = 
   });
 }
 
+// Progress contains no tool arguments, paths or output. The worker reports the
+// first successful operation of each kind for an attempt, never a planned call.
+const progress = new Set(['searched','file_read','file_edited','diff_ready']);
+export function reportProgress(db, { id, revision }, kind) {
+  if (!progress.has(kind)) return false;
+  return tx(db, () => {
+    const task = taskById(db, id);
+    if (task?.state !== 'working' || task.revision !== revision) return false;
+    if (db.prepare("SELECT 1 FROM task_events WHERE task_id=? AND kind=? AND id > (SELECT max(id) FROM task_events WHERE task_id=? AND kind='claimed')").get(id,kind,id)) return false;
+    addEvent(db, id, kind, task.target);
+    db.prepare('UPDATE tasks SET updated_at=? WHERE id=?').run(Date.now(),id);
+    return true;
+  });
+}
+
 /** False once the task was canceled, or given to another run. */
 export const isHeld = (db, { id, revision }) => Boolean(db.prepare("SELECT 1 FROM tasks WHERE id = ? AND revision = ? AND state = 'working'").get(id, revision));
 

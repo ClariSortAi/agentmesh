@@ -7,15 +7,17 @@ import { assertSession, cliDriver, replyPrompt, taskPrompt } from './interface.m
 
 const run = promisify(execFile);
 
-function reader() {
+function reader(progress) {
   let text = '', failure = '', sessionId;
   return {
     line(line) {
       if (!line.startsWith('{')) return;
       let event;
       try { event = JSON.parse(line); } catch (error) { return console.error(`agentmesh: skipped an unreadable line from Codex: ${error.message}`); }
+      if (event?.type === 'item.completed' && event.item?.type === 'file_change' &&
+          event.item.status === 'completed' && Array.isArray(event.item.changes) && event.item.changes.length) progress?.('file_edited');
       if (event.type === 'thread.started') sessionId = event.thread_id;
-      if (event.type === 'item.completed' && event.item?.type === 'agent_message') text = event.item.text;
+      if (event.type === 'item.completed' && event.item?.type === 'agent_message' && typeof event.item.text === 'string' && event.item.text.trim()) text = event.item.text;
       if (event.type === 'turn.completed') failure = ''; // An earlier error was one that Codex recovered from.
       if (event.type === 'turn.failed' || event.type === 'error') failure = event.error?.message ?? event.message ?? 'Codex reported an error';
     },
@@ -31,7 +33,7 @@ export function codex({ settings, home }) {
   return {
     ...cliDriver({
       harness: 'codex', confined: false, home, command,
-      plan: (task, session, reply) => ({ reader: reader(), input: reply ? replyPrompt(task, reply) : taskPrompt(task),
+      plan: (task, session, reply) => ({ reader: reader(task.progress), input: reply ? replyPrompt(task, reply) : taskPrompt(task),
         args: ['exec', ...(session ? ['resume'] : []), '--json', '--skip-git-repo-check', ...(settings.model ? ['--model', settings.model] : []), ...limits(task.action_tier), ...(session ? [session] : []), '-'] }),
     }),
     /** Tells an open session that a message waits for it. Codex exits normally even when it cannot reach the session. */
