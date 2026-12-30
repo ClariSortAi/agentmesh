@@ -10,7 +10,7 @@ import { loadConfig } from '../core/config.mjs';
 import { MeshError, meshHome, tx } from '../core/db.mjs';
 import { evaluate, workspaceKey } from '../core/policy.mjs';
 import { assertAgent, canSee, maxTier } from '../core/scopes.mjs';
-import { delegate, getTask, KEY_TTL_MS } from '../core/tasks.mjs';
+import { addEvent, delegate, getTask, KEY_TTL_MS } from '../core/tasks.mjs';
 import { digest } from '../core/work-routes.mjs';
 
 const name = z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/);
@@ -111,6 +111,11 @@ export async function runPreset(ctx, args) {
     }
     if (!ready(ctx, route, current)) throw new MeshError('conflict', 'The preset needs a healthy confined local worker with a recent heartbeat.');
     const task = delegate(db, me, { binding, target, community, workspace, tier, targetMode: 'worktree', prompt, repos: grant(repos, route), surface });
+    // A retry key expires and can be reused. Keep the origin with the task
+    // so a later inspection never mistakes a newer request for this one.
+    addEvent(db, task.task_id, 'preset', me, {
+      name:preset, request:digest([me, preset, request]), prompt:digest([me, preset, prompt])
+    }, surface);
     db.prepare('INSERT OR REPLACE INTO ingested_keys(key,source,task_id,at) VALUES(?,?,?,?)').run(receipt, 'preset', task.task_id, now);
     return task;
   });

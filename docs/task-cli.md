@@ -31,6 +31,8 @@ A native MCP client can use `task_delegate` with `preset` and `prompt`. Both mod
 
 Use a stable request ID with `--key` to recover the same task for seven days. Without one, the same caller, preset and request reuse the active task and its result for five minutes after it finishes. A pending task keeps its key even when waiting for input. Keep the same retry strategy on every attempt. A new key deliberately starts new work. Review the diff before publishing anything.
 
+For local audits, each new task keeps a `preset` event with the caller, surface, preset name and digests of the request and combined prompt. It records the origin even after the retry key expires. The event contains neither the retry key nor another copy of the text. It stays out of the remote viewer and grants no release permission.
+
 ## Send a real review
 
 Choose an active recipient with a configured driver. The hub must have a running `agentmesh worker`. A connected chat or a name on the map alone cannot start a new run. A worker can use the recipient's model allowance.
