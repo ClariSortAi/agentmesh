@@ -36,17 +36,24 @@ function drawArrow(path) {
 function graph(animate) {
   cancelAnimationFrame(flight);
   const focused=document.activeElement?.dataset?.station, m=curr();
-  const steps=story.events.slice(0,idx+1), currentRound=new Map();
-  for(const e of steps)if(e.check&&e.kind==='revised')currentRound.set(e.check,e.post);
-  const earlier=steps.filter(e=>!e.check||!currentRound.has(e.check)||e.post>=currentRound.get(e.check));
-  const recent=earlier.filter(e=>e.to).at(-1) || story.events[0];
-  // Large fan-outs stay legible: track this leg and its immediate predecessor.
-  const agents=story.actors.length<=3 ? story.actors : [...new Set([m.from,m.to,recent.from,recent.to,
+  const steps=story.events.slice(0,idx+1), currentRound=new Map(), closed=new Set();
+  for(const e of steps)if(e.check){
+    if(e.kind==='revised'){currentRound.set(e.check,e.post);closed.delete(e.check);}
+    if(e.kind==='stale'||e.kind==='canceled')closed.add(e.check);
+  }
+  const earlier=steps.filter(e=>!e.check||((!currentRound.has(e.check)||e.post>=currentRound.get(e.check))&&
+    (!closed.has(e.check)||!isReply(e))));
+  const recent=earlier.findLast(e=>e.to) || story.events[0];
+  // A non-directional receipt still needs both ends of its own check,
+  // even if another sibling had the most recent directional message.
+  const leg=m.check&&earlier.findLast(e=>e.to&&e.check===m.check);
+  const agents=story.actors.length<=3 ? story.actors : [...new Set([m.from,m.to,leg?.from,leg?.to,recent.from,recent.to,
     ...earlier.slice().reverse().flatMap(e=>[e.from,e.to]),...story.actors].filter(Boolean))].slice(0,3);
   const positions=agents.length===3?[[288,55],[83,128],[288,213]]:[[82,136],[298,136]];
   const routes=new Map(), key=e=>e.from+'>'+e.to;
-  for(const e of story.events) if(e.to)routes.set(key(e),{...e,later:true});
+  for(const e of story.events.slice(idx+1)) if(e.to&&!e.check)routes.set(key(e),{...e,later:true});
   for(const e of earlier) if(e.to)routes.set(key(e),e);
+  if(leg)routes.set(key(leg),leg);
   const chart=svg('svg',{class:'routes','aria-hidden':'true',viewBox:'0 0 380 284'});
   const defs=svg('defs'),halo=svg('radialGradient',{id:'halo'});
   for(const [offset,opacity] of [[0,.18],[1,0]])halo.append(svg('stop',{offset,'stop-color':'#7684ff','stop-opacity':opacity}));
@@ -75,7 +82,7 @@ function graph(animate) {
     if(lit)hotPath=path;
   }
   const nodes=agents.map((a,i)=>{
-    const [x,y]=positions[i], hot=a===m.from||a===m.to;
+    const [x,y]=positions[i], hot=!m.system&&(a===m.from||a===m.to);
     const b=btn('point'+(hot?' current':'')+(hot&&m.kind==='received'?' lead':''),avatar(a,'orb'),span('stationName',nameOf(a)));
     b.dataset.station=a;
     b.style.setProperty('--px',x/380*100+'%');b.style.setProperty('--py',y/284*100+'%');
@@ -159,7 +166,7 @@ $('graph').onclick=e=>{
   if(!a||!story)return;
   for(let i=1;i<=story.events.length;i++){
     const dest=(idx+i)%story.events.length,m=story.events[dest];
-    if(a===m.from||a===m.to){go(dest,{focus:true});break;}
+    if(!m.system&&(a===m.from||a===m.to)){go(dest,{focus:true});break;}
   }
 };
 document.addEventListener('visibilitychange',()=>{if(document.hidden)pauseAll();});

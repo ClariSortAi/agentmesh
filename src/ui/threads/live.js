@@ -65,10 +65,16 @@ function follow() {
   drawList();$('list').parentElement.scrollTop=0;showStatus();
   if(currentHost.refresh)currentHost.refresh();
 }
+function catchUp() {
+  if(!following||!frame||!list.length||$('sheet').open)return;
+  const key=rootKey(list[0].g);
+  if(active!==key || !story || !isEnd() || storySignature(story.record)!==currentSignature)
+    selectTopic(key,{keepLive:true,remember:false,scroll:active!==key});
+}
 function nextLiveStep() {
   clearTimeout(liveTimer);liveTimer=0;
   if(!following)return;
-  if(document.hidden||!online||$('sheet').open){stopLiveSteps();return;}
+  if(document.hidden||!online||$('sheet').open){stopLiveSteps();catchUp();return;}
   while(backlog.length) {
     const {key:leg,k}=backlog.shift(), source=list.find(x=>x.id===leg);
     if(!source)continue;
@@ -114,7 +120,9 @@ function receive(view) {
       added.push({key:g.key,k:e.k,at:e.at,post:e.post||0});
     }
     added.sort((a,b)=>a.at-b.at||a.post-b.post||Number(a.k.startsWith('p'))-Number(b.k.startsWith('p')));
-    if(following && added.length && !$('sheet').open) {
+    if(following && added.length && document.hidden) {
+      stopLiveSteps();catchUp();
+    } else if(following && added.length && !$('sheet').open) {
       // Retain every event in the thread even in a burst. Keep animation close to real time.
       backlog.push(...added);
       if(backlog.length>10)backlog=backlog.slice(-10);
@@ -128,7 +136,7 @@ function receive(view) {
       } else if(record && storySignature(record.g)!==currentSignature) {
         const prior=curr().id,wasEnd=isEnd(),playing=running;
         const dest=toStory(record).events.findIndex(e=>e.id===prior);
-        selectTopic(active,{keepLive:following,remember:false,step:wasEnd?undefined:Math.max(0,dest),scroll:false});
+        selectTopic(active,{keepLive:following,remember:false,step:following&&wasEnd?undefined:Math.max(0,dest),scroll:false});
         if(playing && !isEnd())go(idx,{play:true,animate:false});
       } else if(!story&&following&&list.length)selectTopic(rootKey(list[0].g),{keepLive:true,remember:false});
     }

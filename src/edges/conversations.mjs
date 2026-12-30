@@ -69,8 +69,10 @@ function checks(db, allowed, groups) {
       } else if (kind === 'reply') {
         answer = k;
         events.push(index(k,to,from,at,kind,{ post, parent:question }));
-      } else if (kind === 'stale') {
-        events.push(index(k,from,null,at,kind,{ post, parent:question }));
+      } else if (kind === 'stale' || kind === 'canceled' && !allowed(sender)) {
+        // A lifecycle update belongs to this check. Do not attribute it to
+        // the requester or reveal the identity of a hidden operator.
+        events.push(index(k,from,null,at,kind,{ post, parent:question, system:true }));
       } else if (allowed(sender)) {
         events.push(index(k,sender,null,at,kind,{ post, parent:['received','verified'].includes(kind) ? answer : question }));
       }

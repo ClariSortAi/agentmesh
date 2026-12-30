@@ -172,7 +172,7 @@ function checkStory(entry) {
     for(const step of g.events) {
       const child=step===g.events[0] && g!==record;
       events.push({id:step.k,from:step.from,to:step.to,at:step.at,time:moment(step.at),kind:step.kind,post:step.post,
-        check:g.key,parent:child?g.via:ids.has(step.parent)?step.parent:null,isReply:step.kind==='reply',...explain(g,step),
+        check:g.key,system:step.system===true,parent:child?g.via:ids.has(step.parent)?step.parent:null,isReply:step.kind==='reply',...explain(g,step),
         ...(child&&{headline:'Linked check',meaning:nameOf(step.from)+' asked '+nameOf(step.to)+' for evidence on a separate question.'})});
     }
   }

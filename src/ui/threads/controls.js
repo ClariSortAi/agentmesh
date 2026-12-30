@@ -108,7 +108,7 @@ function sheet(title,...content) {
 $('close').onclick=()=>$('sheet').close();
 $('sheet').onclose=()=>{
   $('sheetContent').replaceChildren();
-  if(following&&list.length&&frame&&rootKey(list[0].g)!==active)selectTopic(rootKey(list[0].g),{keepLive:true,remember:false});
+  catchUp();
 };
 for(const d of [$('sheet'),$('big')])d.addEventListener('click',ev=>{
   if(ev.target!==d)return;
