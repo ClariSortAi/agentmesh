@@ -2,6 +2,7 @@
 // ticket is short-lived, scoped to the authenticated receiver and never stored raw.
 import { randomBytes } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
+import { requireActiveMessenger } from './ask.mjs';
 import { MeshError, tx } from './db.mjs';
 import { claimLive, closeLive, keepLive, openLive, readLive, replyLive, rotateReceive } from './live.mjs';
 import { digest } from './work-routes.mjs';
@@ -32,7 +33,10 @@ export async function waitForQuestion(db, caller, input, signal, write) {
     rotateReceive(db, listener(caller, 'receive-wait', prior), id, who, input);
     slot = id;
   } else {
-    slot = openLive(db, who, { from: peer === '*' ? '*' : [peer], community, once: true }).id;
+    slot = tx(db, () => {
+      requireActiveMessenger(db, caller);
+      return openLive(db, who, { from: peer === '*' ? '*' : [peer], community, once: true }).id;
+    });
   }
   const deadline = performance.now() + wait_ms;
   let renew = performance.now() + 1000, released = false;

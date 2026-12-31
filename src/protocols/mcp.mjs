@@ -9,8 +9,8 @@ import { STDIO_DEFAULT_MAX_BUFFER_SIZE } from '@modelcontextprotocol/sdk/shared/
 import { z } from 'zod';
 import { MAX_NOTE, acknowledge } from '../core/blindspots.mjs';
 import { agentBrief, listAgents } from '../core/brief.mjs';
-import { routeFor } from '../core/ask.mjs';
-import { MeshError } from '../core/db.mjs';
+import { requireActiveMessenger, routeFor } from '../core/ask.mjs';
+import { MeshError, tx } from '../core/db.mjs';
 import { workHint } from '../core/work.mjs';
 import { connection, keepConnection, nativeCaller } from '../core/work-routes.mjs';
 import { pushWork } from '../core/work-notices.mjs';
@@ -186,9 +186,13 @@ export function meshServer({ db, repos = [], host = hostname(), channel = false,
   guard(server, me, message => claimsOf(message, tools));
   const tool = (title, description, inputSchema, annotations, run) => tools.set(title, inputSchema.shape ?? inputSchema) && server.registerTool(title, { description, inputSchema, annotations: { openWorldHint: false, ...annotations } }, async (args, extra) => {
     try {
-      if (messagesOnly) requireCommunity(db, me, community);
-      touch(db, me);
       const who = caller(extra);
+      if (messagesOnly) tx(db, () => {
+        requireCommunity(db, me, community);
+        requireActiveMessenger(db, who);
+        touch(db, me);
+      });
+      else touch(db, me);
       const done = await run(args, who, extra.signal);
       if (title==='work_join' && !args.leave) trackConnection(who);
       return { content: [{ type: 'text', text: JSON.stringify(messagesOnly ? done : { ...done, ...peek(db, me) }) }] };

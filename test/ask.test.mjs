@@ -11,6 +11,7 @@ import { answer, ask, hasExchange, routeFor, sendAsk } from '../src/core/ask.mjs
 import { inbox, nextMail, peek, post, register, returnMail, wakeable } from '../src/core/forum.mjs';
 import { defineCommunity } from '../src/core/scopes.mjs';
 import { claimMail, finishMail } from '../src/core/routing.mjs';
+import { waitForQuestion } from '../src/core/receive.mjs';
 import { screenFrame } from '../src/edges/viewer-frame.mjs';
 import { conversations } from '../src/edges/conversations.mjs';
 import { coverage, printCoverage } from '../src/edges/coverage.mjs';
@@ -147,6 +148,27 @@ test('an answer is unavailable when the original caller loses access to the room
   await assert.rejects(answer(db, alpha, q), /No question/);
   assert.throws(() => sendAsk(db, alpha, { ...question, community:'private', key:'private-1' }), /No community/);
   assert.equal(conversations(db).items.length, 0);
+});
+
+test('retiring a messages-only sender stops pending reads, receipts, retries and new posts', async t => {
+  const db = mesh(t), caller = { ...alpha, kind:'messages-only', sentVia:'mcp-http' };
+  const input = { ...question, key:'existing' };
+  const { id } = sendAsk(db, caller, input);
+  const waiting = answer(db, caller, { id, wait_ms:2000 });
+  db.prepare('INSERT INTO retired(agent,at,why) VALUES(?,?,?)').run(caller.me, Date.now(), 'Disconnected');
+  const reply = post(db, 'beta', { re:id, body:'Use the tagged release' });
+  await assert.rejects(waiting, { code:'not_found' });
+  await assert.rejects(answer(db, caller, { id, received:reply.id }), { code:'not_found' });
+  assert.equal(db.prepare('SELECT received_at FROM direct_asks WHERE request=?').get(id).received_at, null);
+  assert.throws(() => routeFor(db, caller, question), { code:'forbidden' });
+  await assert.rejects(waitForQuestion(db, caller, { peer:'beta', wait_ms:1 }), { code:'forbidden' });
+  assert.throws(() => sendAsk(db, caller, input), { code:'forbidden' });
+  assert.throws(() => sendAsk(db, caller, question), { code:'forbidden' });
+  assert.equal(db.prepare('SELECT count(*) AS n FROM messages').get().n, 2);
+  assert.ok(db.prepare('SELECT 1 FROM retired WHERE agent=?').get(caller.me));
+  // Normal native sign-in is still allowed to reconnect this agent.
+  assert.ok(sendAsk(db, alpha, question).id);
+  assert.equal(db.prepare('SELECT 1 FROM retired WHERE agent=?').get(caller.me), undefined);
 });
 
 test('board preview does not impersonate a native caller or send after delivery changes', async t => {

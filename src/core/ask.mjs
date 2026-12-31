@@ -17,7 +17,15 @@ function publicRoute(raw) {
   return route;
 }
 
-export function routeFor(db, { me, binding }, { to, community = 'general' }) {
+// Check before touch() can reconnect a retired agent or a retry can reveal an old request.
+export function requireActiveMessenger(db, { me, kind }) {
+  if (kind === 'messages-only' && db.prepare('SELECT 1 FROM retired WHERE agent=?').get(me))
+    throw new MeshError('forbidden', 'Reconnect this agent before using its messages-only connection.');
+}
+
+export function routeFor(db, who, { to, community = 'general' }) {
+  const { me, binding } = who;
+  requireActiveMessenger(db, who);
   if (me !== OWNER) assertAgent(me);
   requireCommunity(db, me, community);
   const { state, reason, message, retryAt, live } = messageRoute(db, me, to, { community, binding, direct: true });
@@ -25,8 +33,7 @@ export function routeFor(db, { me, binding }, { to, community = 'general' }) {
     ...(live && { live }), ...(retryAt != null && { retryAt }) };
 }
 
-// Native sessions use stable transport IDs. A messages-only connection is
-// intentionally narrower: restarting it does not grant access to older mail.
+// Native sessions and messages-only transports must supply their original binding.
 function stableBinding(who) {
   if (!['claude-code', 'codex', 'messages-only'].includes(who.kind)) return null;
   if (typeof who.binding !== 'string' || !/^[a-f0-9]{64}$/.test(who.binding))
@@ -43,6 +50,7 @@ export function sendAsk(db, who, { to, body, title, community = 'general', key, 
     throw new MeshError('invalid', 'Use a nonempty request key of up to 128 characters.');
   if (to === me) throw new MeshError('invalid', 'Choose an agent other than yourself.');
   return tx(db, () => {
+    requireActiveMessenger(db, who);
     requireCommunity(db, me, community);
     const session = stableBinding(who);
     const fingerprint = digest([to, community, title ?? null, body, session]);
@@ -90,7 +98,8 @@ function lookup(db, who, id) {
     LEFT JOIN messages a ON ${matching}
       AND (d.live_id IS NULL OR EXISTS (SELECT 1 FROM message_sessions b2 WHERE b2.post=a.id AND b2.binding=l.binding))
     WHERE d.request=:id AND d.sender=:me AND q.sender=:me AND ${visible('q')}
-    ORDER BY a.id LIMIT 1`).get({ me: who.me, id, now: Date.now() });
+      AND (:scoped=0 OR NOT EXISTS (SELECT 1 FROM retired WHERE agent=:me))
+    ORDER BY a.id LIMIT 1`).get({ me: who.me, id, now: Date.now(), scoped: Number(who.kind === 'messages-only') });
   if (!row || ((row.binding || who.kind === 'messages-only') && row.binding !== stableBinding(who)))
     throw new MeshError('not_found', 'No question with that id for this caller.');
   const route = publicRoute(row.route);

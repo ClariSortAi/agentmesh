@@ -55,6 +55,15 @@ test('messages-only stdio exposes six direct tools in one room, with no side cha
   assert.equal(open('general'), undefined);
   assert.deepEqual(JSON.parse((await waiting).content[0].text), { state: 'timeout' });
   assert.equal(open('review'), undefined);
+  db.prepare('INSERT INTO retired(agent,at,why) VALUES(?,?,?)').run('listener', Date.now(), 'Disconnected');
+  for (const [name, args] of [
+    ['agent_route', { to:'peer' }], ['agent_receive', { peer:'peer', wait_ms:1 }],
+    ['agent_ask', { to:'peer', body:'Should stay disconnected' }], ['agent_answer', { id:1 }]
+  ]) {
+    assert.ok((await call(name, args)).isError, name);
+    assert.ok(db.prepare("SELECT 1 FROM retired WHERE agent='listener'").get(), name);
+  }
+  db.prepare("DELETE FROM retired WHERE agent='listener'").run();
   defineCommunity(db, { name: 'review', members: ['peer'] });
   assert.ok((await call('agent_route', { to: 'peer' })).isError);
   assert.ok((await call('agent_receive', { peer: '*', wait_ms: 1 })).isError);
