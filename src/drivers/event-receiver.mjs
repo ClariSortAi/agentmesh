@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { McpError } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { tx } from '../core/db.mjs';
-import { claimLive, claimedMail, closeLive, failLive, keepLive, openLive, readLive, replyLive } from '../core/live.mjs';
+import { claimLive, claimedMail, closeLive, failLive, keepLive, openLive, readLive, recordWebhookAcceptance, replyLive } from '../core/live.mjs';
 import { canSee } from '../core/scopes.mjs';
 import { digest } from '../core/work-routes.mjs';
 import { checkEndpoint, postEvent, validateSecret } from './event-webhook.mjs';
@@ -256,7 +256,10 @@ export function eventReceiver(db, config, store) {
         outcome = retryStatus(response.status);
       } catch (e) { outcome = ['timeout','unreachable'].includes(e.reason) ? 'retry' : 'failed'; }
       if (signal.aborted || entry !== active || stopped) return;
-      if (outcome === 'accepted') return;
+      if (outcome === 'accepted') {
+        recordWebhookAcceptance(db,who,slot,id);
+        return;
+      }
       if (outcome === 'gone') { retire(true); return; }
       if (outcome !== 'retry') break;
     }

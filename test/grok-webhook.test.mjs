@@ -39,6 +39,7 @@ test('Grok routing requires an exact live reservation, explicit CLI read, matchi
   assert.equal(recordWebhookAcceptance(db, bot, slot, id), false);
   assert.equal(inspect().state, 'sent');
   assert.doesNotMatch(JSON.stringify(conversations(db)), /webhookAcceptedAt/);
+  assert.equal((await answer(db,client,{id})).route.webhookAcceptedAt,undefined);
   assert.equal(nextMail(db, bot.me), undefined);
   assert.equal(grokRequest(db, 'other', id), undefined);
   assert.equal(grokRequest(db, bot.me, id + 1), undefined);

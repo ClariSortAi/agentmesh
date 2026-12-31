@@ -76,6 +76,8 @@ function showEvidence(g) {
       }
       for(const {request:q,answers,omitted} of d.pairs){
         put(nameOf(q.from)+' asked '+nameOf(q.to),q.body,q.post);
+        const accepted=q.post===first.post&&d.route?.webhookAcceptedAt;
+        if(accepted)note('Webhook accepted at '+moment(accepted)+'.');
         if(omitted)note('Showing the last three replies. Open the thread for earlier ones.');
         for(const a of answers)put(nameOf(a.from)+' replied',a.body,a.post,'answer');
         if(!answers.length){
@@ -83,6 +85,7 @@ function showEvidence(g) {
           if(original&&d.state==='failed')note('Automatic reply failed. Check the agent before retrying.');
           else if(original&&d.state==='unconfirmed')note(first.picked?'The recipient picked this up. The reporting window ended without a confirmed answer.':'The reporting window ended without a pickup or reply.');
           else if(original&&first.picked)note(nameOf(q.to)+' picked up #'+q.post+'. No reply yet.');
+          else if(accepted)note('Waiting for '+nameOf(q.to)+' to open the request.');
           else if(original&&d.route?.status==='check-in')note('Waiting for '+nameOf(q.to)+' to check its inbox.');
           else if(original&&d.route?.status==='queued')note('Queued at send time. No pickup recorded yet.');
           else note('No reply from '+nameOf(q.to)+' linked to #'+q.post+'.');

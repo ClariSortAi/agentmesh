@@ -13,7 +13,7 @@ import { digest } from './work-routes.mjs';
 const senderTransports = new Set(['cli', 'mcp', 'mcp-http', 'mcp-messages', 'rest', 'board', 'codex-app', 'claude-sdk']);
 
 function publicRoute(raw) {
-  const { sentVia, pickedVia, ...route } = JSON.parse(raw);
+  const { sentVia, pickedVia, webhookAcceptedAt, ...route } = JSON.parse(raw);
   return route;
 }
 
