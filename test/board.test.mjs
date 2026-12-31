@@ -17,7 +17,7 @@ import { workCall } from '../src/protocols/work.mjs';
 import { timeline } from '../src/core/brief.mjs';
 import { claimWake, history, inbox, listThreads, markMail, post, status } from '../src/core/forum.mjs';
 import { OWNER, SYSTEM, defineCommunity, grantTier } from '../src/core/scopes.mjs';
-import { claim, delegate, finish, pause } from '../src/core/tasks.mjs';
+import { cancel, claim, delegate, finish, pause } from '../src/core/tasks.mjs';
 import { discovery } from '../src/discovery/index.mjs';
 import { parseConfig } from '../src/core/config.mjs';
 import { boardStatus, kickoff, serveBoard } from '../src/edges/web-board.mjs';
@@ -128,21 +128,46 @@ test('agents home and conversations share a strict policy and self-contained cli
   new Script(remote.js);
 });
 
-test('the local dashboard follows a recorded pickup and sends only a directed owner request', { timeout: 65000 }, async t => {
-  const browser = [process.env.AGENTMESH_QA_BROWSER,
+const dashboardBrowser = [process.env.AGENTMESH_QA_BROWSER,
     'C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
     '/usr/bin/chromium', '/usr/bin/google-chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  ].find(p=>p&&existsSync(p));
-  if(!browser)return t.skip('Set AGENTMESH_QA_BROWSER for the dashboard browser check.');
+].find(p=>p&&existsSync(p));
+const dashboardOptions = { timeout:65000, skip:dashboardBrowser?false:'Set AGENTMESH_QA_BROWSER for the dashboard browser check.' };
+const inspectDashboard = (dir,base,inspect) => boardDom(dashboardBrowser,[
+  ...(process.platform==='linux'&&process.env.CI?['--no-sandbox']:[]),
+  '--headless','--disable-background-networking','--disable-extensions','--disable-sync','--no-first-run',
+  '--no-default-browser-check','--no-proxy-server','--user-data-dir='+join(dir,'browser')
+],base,inspect);
+
+test('home keeps the original direction when the recipient returns a cancellation', dashboardOptions, async t => {
+  const {db,base,dir}=await board(t);
+  const task=delegate(db,'alpha',{target:'beta',prompt:'Inspect the selected revision.'});
+  cancel(db,'beta',{id:task.task_id});
+  const result=await inspectDashboard(dir,base,async()=>{
+    const preview=document.querySelector('#latestExchange');
+    for(let n=0;preview.hidden&&n<150;n++)await new Promise(resolve=>setTimeout(resolve,40));
+    const legs=[...preview.querySelectorAll('.exchangeLeg')].map(row=>({
+      agents:[...row.querySelectorAll('.exchangePeer')].map(x=>x.textContent),
+      outcome:row.querySelector('.exchangeResult').textContent,
+      answer:row.classList.contains('inbound')
+    }));
+    const search=document.querySelector('#agentFilter');
+    search.value='no-match';search.dispatchEvent(new Event('input'));
+    return {legs,empty:document.querySelector('#agentList > [role=listitem] .plain')?.textContent};
+  });
+  assert.deepEqual(result.legs,[
+    {agents:['alpha','beta'],outcome:'Sent',answer:false},
+    {agents:['beta','alpha'],outcome:'Canceled',answer:false}
+  ]);
+  assert.equal(result.empty,'Show all agents');
+});
+
+test('the local dashboard follows a recorded pickup and sends only a directed owner request', dashboardOptions, async t => {
   const {db,base,dir}=await board(t);
   status(db,'writer','Reviewing delivery checks');
   const {id}=post(db,'writer',{to:'beta',title:'Delivery checks',body:'When can a worker claim mail?'});
   claimWake(db,'beta',{hops:1});markMail(db,'beta',id);
-  const result=await boardDom(browser,[
-    ...(process.platform==='linux'&&process.env.CI?['--no-sandbox']:[]),
-    '--headless','--disable-background-networking','--disable-extensions','--disable-sync','--no-first-run',
-    '--no-default-browser-check','--no-proxy-server','--user-data-dir='+join(dir,'browser')
-  ],base,async()=>{
+  const result=await inspectDashboard(dir,base,async()=>{
     const q=selector=>document.querySelector(selector);
     const until=async check=>{
       const start=performance.now();

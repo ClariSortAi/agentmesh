@@ -33,7 +33,7 @@
 .exchangeLeg .ic{width:15px;height:15px;color:#5860d6}
 .exchangeResult{color:#495672;font-size:12.5px;text-align:right;font-weight:520}
 .inbound .ic,.inbound .exchangeResult,#latestExchange.active .exchangeLabel>span{color:#107059}
-#latestExchange.warning .exchangeResult{color:#90470d}
+#latestExchange.warning .exchangeLeg:last-child .exchangeResult,.statusReturn .exchangeResult,.statusReturn .ic{color:#90470d}
 #agentTools{gap:10px 16px;justify-content:space-between;flex-wrap:wrap;margin-bottom:11px}
 #agentViews{gap:3px;flex-wrap:wrap}
 .agentView{min-height:36px;font-size:13px;font-weight:530;border-radius:8px;padding:7px 11px;color:#525e73;gap:6px}

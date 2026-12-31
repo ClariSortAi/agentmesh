@@ -155,7 +155,11 @@ function previewExchange(entry,firstUse){
   const g=entry.g,legs=g.events.filter(hasRoute),last=legs.at(-1);
   const request=legs.find(x=>x.k===last.parent&&x.to===last.from&&x.from===last.to)||
     (g.type==='task'?legs.find(x=>x.kind==='task'&&x.to===last.from&&x.from===last.to):null);
-  const returning=request&&isReply(last);
+  // Raw task events use reply:true even when the message carries a failure,
+  // cancellation or question. Preserve the request and label that return by
+  // its actual event. A later system decision has no agent-to-agent arrow.
+  const returning=request&&(last.reply===true||last.kind==='reply');
+  const notice=returning&&g.type==='task'&&last.kind!=='completed';
   const leg=(e,caption,kind)=>{
     const node=span('exchangeLeg '+kind,
       span('exchangePeer',avatar(e.from,'tiny'),nameOf(e.from)),
@@ -166,10 +170,11 @@ function previewExchange(entry,firstUse){
     return node;
   };
   const title=firstUse?(needs.has(g.state)?'No reply confirmed':'Waiting for first reply'):isLiveRequest(g)?'In progress':'Latest exchange';
-  const label=span('exchangeLabel',span('',ic('activity'),title,' · '+ago(g.updated)),el('b','',entry.title));
+  const changed=returning&&g.type==='task'&&last.kind!==g.state;
+  const label=span('exchangeLabel',span('',ic('activity'),title,changed?' · '+outcomes[g.state]:null,' · '+ago(g.updated)),el('b','',entry.title));
   const status=outcomes[g.state]||'Recorded';
   const out=returning?leg(request,request.picked?'Picked up':'Sent','outbound'):leg(last,status,'outbound');
-  const back=returning?leg(last,status,'inbound'):null;
+  const back=returning?leg(last,changed?outcomes[last.kind]:status,notice?'statusReturn':'inbound'):null;
   preview.replaceChildren(label,span('exchangeLegs',out,back),ic('chevron-right'));
   preview.classList.toggle('warning',needs.has(g.state));
   preview.classList.toggle('active',isLiveRequest(g));
@@ -301,6 +306,7 @@ function renderAgents(){
     reset.onclick=()=>{agentView='all';includeClosed=true;$('agentFilter').value='';renderAgents();};
     rows.push(div('agentEmpty',p('No agents match this view.'),reset));
   }
+  if(rows[0]?.classList.contains('agentEmpty'))rows[0].setAttribute('role','listitem');
   $('agentList').replaceChildren(...rows);
   const expand=$('expandAgents'),closed=$('seeClosed'),count=all.length-ready.length;
   $('homeFooter').hidden=!grouped.length&&!count;
