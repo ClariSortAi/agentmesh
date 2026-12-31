@@ -25,12 +25,27 @@ test('callback authority is the configured DNS host over standard HTTPS', () => 
     'http://' + callbackHost, 'https://elsewhere.example.com', 'https://sub.' + callbackHost,
     'https://user:redacted@' + callbackHost, 'https://@' + callbackHost, 'https://' + callbackHost + '@other.com',
     'https://%72eceiver.example.com', 'https://receiver.example.com.', 'https://' + callbackHost + ':8443',
-    url + '#', url + '\\', url + '\n', url + '%2f', url + '%5C', url + '%252f', url + '%0D', url + '%'
+    url + '#', url + '\\', url + '\n', url + '%00', url + '%0D', url + '%0a', url + '%7F', url + '%', url + '%fg'
   ]) assert.throws(() => checkEndpoint(target, callbackHost), reason('invalid_url'));
+  for (const delimiter of ['%2f', '%5C', '%23', '%25', '%3a', '%3F', '%40', '%252f']) {
+    for (const prefix of ['https://' + callbackHost, 'https://' + callbackHost + '/events/']) {
+      assert.throws(() => checkEndpoint(prefix + delimiter + 'other.com?key=redacted', callbackHost), reason('invalid_url'));
+    }
+  }
   for (const host of ['localhost','local','app.local','x.localhost','x.home.arpa','x.lan','x.internal',
     '127.0.0.1','127.1','[::1]','10.0.0.4','*.example.com','redacted@host.net','host.example.com:443']) {
     assert.throws(() => checkEndpoint('https://' + host + '/', host), reason('invalid_url'));
   }
+});
+
+test('a signed query keeps its encoded delimiters, case, order and duplicate fields', () => {
+  const query = '?sig=a%2Fb%40c%25%3D+%3d&at=12%3a00&key=%23%5c%3F&key=%252f&value=&key=last';
+  const path = '/mcp/events' + query;
+  const endpoint = checkEndpoint('https://' + callbackHost + path, callbackHost);
+  const target = eventTarget(endpoint, [{ address: '1.1.1.1', family: 4 }], {});
+  assert.equal(target.path, path);
+  assert.equal(target.headers.Host, callbackHost);
+  assert.equal(target.servername, callbackHost);
 });
 
 test('each DNS answer must be public, even when the first is usable', () => {

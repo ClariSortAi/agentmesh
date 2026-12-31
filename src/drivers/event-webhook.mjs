@@ -19,7 +19,10 @@ export function checkEndpoint(url, callbackHost) {
   if (typeof callbackHost !== 'string' || callbackHost.length > 253 || !callbackHost.includes('.')
     || !callbackHost.split('.').every(s => hostLabel.test(s)) || privateSuffix.test(callbackHost)
     || isIP(callbackHost) || typeof url !== 'string' || url.length > 4096
-    || /[^\x21-\x7e]|[\\#]|%(?![\da-f]{2})|%(?:[01][\da-f]|7f|2f|5c|23|25|3a|3f|40)/i.test(url)) throw bad();
+    || /[^\x21-\x7e]|[\\#]|%(?![\da-f]{2})|%(?:[01][\da-f]|7f)/i.test(url)) throw bad();
+  // Escaped delimiters are ambiguous in the authority or path. Signed query
+  // values can contain them and must pass through without decoding or reordering.
+  if (/%(?:2f|5c|23|25|3a|3f|40)/i.test(url.split('?', 1)[0])) throw bad();
   // Check the raw authority too. URL parsing normalizes userinfo, escapes and ports.
   const authority = /^https:\/\/([^/?]+)/i.exec(url)?.[1].toLowerCase();
   const host = callbackHost.toLowerCase();
