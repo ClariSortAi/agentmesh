@@ -92,6 +92,16 @@ test('persistent Codex sessions require a separate login and isolate both state 
   const storage = codexStorage(options);
   assert.equal(storage.ephemeral, false);
   assert.deepEqual(storage.env, { CODEX_HOME: root, CODEX_SQLITE_HOME: join(root, 'sqlite') });
+  for (const [key, value] of Object.entries(storage.env)) {
+    const previous = process.env[key];
+    try {
+      process.env[key] = value;
+      assert.throws(() => codexStorage(options), /different Codex home/);
+    } finally {
+      if (previous === undefined) delete process.env[key];
+      else process.env[key] = previous;
+    }
+  }
   linkSync(file, join(home, 'shared'));
   assert.throws(() => codexStorage(options), /message-only/);
 });

@@ -34,8 +34,12 @@ export function codexStorage({ home, persistent, saved }) {
     return { root, ephemeral: true, env: { CODEX_HOME: root }, flags: [] };
   }
   const root = join(realpathSync.native(home), 'codex-sessions', 'profile');
-  const global = existsSync(ordinary) ? realpathSync.native(ordinary) : ordinary;
-  if (inside(global, root) || inside(root, global) || (existsSync(root) && realpathSync.native(root) !== root)) throw incompatible();
+  if (existsSync(root) && realpathSync.native(root) !== root) throw incompatible();
+  // Also protect desktops with a custom home and shells still pointed at the setup profile.
+  for (const dir of [ordinary, process.env.CODEX_HOME, process.env.CODEX_SQLITE_HOME].filter(Boolean)) {
+    const active = existsSync(dir) ? realpathSync.native(dir) : resolve(dir);
+    if (inside(active, root) || inside(root, active)) throw new Error('Use a separate terminal with a different Codex home for --persistent.');
+  }
   const sqlite = join(root, 'sqlite');
   const auth = lstatSync(join(root, 'auth.json'), { throwIfNoEntry: false });
   if (!auth) throw new Error('For --persistent, sign in separately with "codex login" using CODEX_HOME set to ' + root
