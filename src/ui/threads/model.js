@@ -132,7 +132,7 @@ function matchingEvent(g,from,to,since,outcome) {
     const first=g.events[0];
     if(!matches(first))return;
     const confirmed=g.events.some(e=>{
-      if(e.at<since||!['received','verified'].includes(e.kind))return false;
+      if(e.at<since||e.kind!==(outcome==='verified'?'verified':'received'))return false;
       if(g.type!=='post')return true;
       return e.from===first.from&&g.events.some(r=>r.k===e.parent&&r.parent===first.k&&
         r.kind==='reply'&&r.from===first.to&&r.to===first.from);
@@ -167,7 +167,7 @@ function explain(g, step) {
     canceled:['Canceled','The request was withdrawn.','A late answer cannot settle this question.','hold'],
     failed:['Check blocked',worker+' could not finish the check.','Review the question before retrying.','fail']
   }[step.kind];
-  const detail = check || (step.queued && [
+  const detail = check || (step.kind==='request' && step.queued && [
     queuedLabel(step.queued),a+' queued a question for '+b+'.',
     step.queued==='poll'?'The receiver checks for new questions periodically.':'The question is waiting for an available turn.'
   ]) || {

@@ -69,7 +69,7 @@ function meshPosition(i,n) {
   const a=i*2*Math.PI/n-Math.PI/2;
   return [50+37*Math.cos(a),50+32.5*Math.sin(a)];
 }
-function meshArc(points,event,lit,fresh,pending) {
+function meshArc(points,event,lit,flight,pending) {
   const {from,to}=event;
   const [x,y]=points.get(from),[u,v]=points.get(to);
   const dx=u-x,dy=v-y;
@@ -87,8 +87,8 @@ function meshArc(points,event,lit,fresh,pending) {
     const mx=(cx+ax)/2,my=(cy+ay)/2;
     arc.append(svg('path',{d:'M-6 -5 L0 0 -6 5',transform:'translate('+mx+' '+my+') rotate('+(Math.atan2(dy,dx)*180/Math.PI)+')',stroke:'currentColor',fill:'none','stroke-linecap':'round','stroke-linejoin':'round','stroke-width':2.5}));
   }
-  if(fresh&&!pending&&!reduce.matches&&!document.hidden) {
-    const particle=svg('g',{class:'netFlight'});
+  if(flight&&!reduce.matches&&!document.hidden) {
+    const particle=svg('g',{class:'netFlight',color:flight.kind==='reply'||flight.reply?'var(--back)':'var(--sent)'});
     particle.append(svg('circle',{r:14,fill:'currentColor',opacity:.27}),svg('circle',{r:6,fill:'white'}));
     const motion=svg('animateMotion',{path:d,dur:'1.55s',begin:'indefinite',repeatCount:1});
     particle.append(motion);arc.append(particle);
@@ -116,20 +116,23 @@ function drawMesh(added=[]) {
       ? entry.g.events.find(m=>m.kind==='received'&&m.parent===e.k) : undefined;
     const pending=(direct(entry.g)||entry.g.type==='work')&&e.kind==='reply'&&!receipt;
     const arrived=incoming.has(entry.id+'/'+e.k)||(receipt&&incoming.has(entry.id+'/'+receipt.k));
-    const fresh=!!arrived&&!pending;
-    const highlight=entry.g===recent||fresh||!!meshFocus||ongoing(entry.g);
+    const flight=arrived&&!pending?e:null;
+    const highlight=entry.g===recent||!!flight||!!meshFocus||ongoing(entry.g);
     if(highlight){hot.add(e.from);hot.add(e.to);}
-    // Rows are newest first. Preserve the newest direction and delivery state
-    // even when the same route appears several times in one refresh.
+    // The newest transfer controls the line. A late confirmation on the same
+    // route can move a dot in its own color without changing that line.
     const prior=links.get(key);
-    if(!prior)links.set(key,{e,highlight,fresh,pending});
-    else prior.highlight ||= highlight;
+    if(!prior)links.set(key,{e,highlight,flight,pending});
+    else {
+      prior.highlight ||= highlight;
+      prior.flight ??= flight;
+    }
   }
   const focused=document.activeElement?.dataset?.member;
   const points=new Map(names.map((a,i)=>[a,meshPosition(i,names.length).map((n,j)=>n*(j?5:7))]));
   const canvas=svg('svg',{viewBox:'0 0 700 500',preserveAspectRatio:'none','aria-hidden':'true',class:'routes'});
-  for(const {e,highlight,fresh,pending} of [...links.values()].sort((a,b)=>a.highlight-b.highlight))
-    canvas.append(meshArc(points,e,highlight,fresh,pending));
+  for(const {e,highlight,flight,pending} of [...links.values()].sort((a,b)=>a.highlight-b.highlight))
+    canvas.append(meshArc(points,e,highlight,flight,pending));
   const nodes=names.map(a=>{
     const [x,y]=points.get(a);
     const face=avatar(a,'netAvatar');

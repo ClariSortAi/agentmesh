@@ -195,8 +195,8 @@ export function conversations(db, { home, now = Date.now(), includeOwner = false
     if (number(m.picked) && m.picked >= m.at && m.picked <= now) step.picked = m.picked;
     // Only the owner's feed carries the initial queue and webhook acknowledgement.
     // Neither is evidence of pickup. Reject receipts outside this request's lifetime.
-    if (m.queued) step.queued = m.queued;
-    if (m.responder === to && number(m.started) && m.started >= m.at && number(m.accepted)
+    if (step.kind === 'request' && m.queued) step.queued = m.queued;
+    if (step.kind === 'request' && m.responder === to && number(m.started) && m.started >= m.at && number(m.accepted)
         && m.accepted >= m.started && m.accepted <= (step.picked ?? now)) step.webhookAcceptedAt = m.accepted;
     // Coverage needs an actual reservation by this recipient. A route prediction or
     // an inbox read is insufficient. Keep dispatcher data out of viewer feeds.
