@@ -36,10 +36,11 @@ export function replySelection(values, automatic) {
   });
 }
 
-function settingsFor({ agent, model }) {
+function settingsFor({ agent, model, profile }) {
   const client = CLIENTS[agent];
   const settings = { tier: 0, driver: client.driver ?? agent, minutes: 5, wake: true, repliesOnly: true };
   if (agent === 'pi') settings.model = model;
+  if (agent === 'hermes' && model && profile) Object.assign(settings, { model, profile });
   if (client.model) settings.model = client.model;
   return settings;
 }
@@ -73,7 +74,11 @@ export async function replyOptions(home, inspect = probe, selected) {
     }
     const { driver } = loadDrivers({ agents: { [agent]: settingsFor(choice) } }, { home })[agent];
     const result = await inspect({ command: client.command, driver });
-    if (result === 'ready') return { ...choice, label: client.label };
+    if (result === 'ready') {
+      const pinned = agent === 'hermes' ? { profile: driver.replyProfile, model: driver.replyModel } : {};
+      if (agent === 'hermes' && (!pinned.profile || !pinned.model)) return { note: client.signIn };
+      return { ...choice, ...pinned, label: client.label };
+    }
     if (result === 'missing') return selected ? { note: `Install ${client.label} so "${client.command}" is on your PATH.` } : {};
     if (result === 'unsigned') return { note: client.signIn };
     return { note: `${client.label} could not verify isolated replies. Check the supported CLI versions in docs/workers.md.` };

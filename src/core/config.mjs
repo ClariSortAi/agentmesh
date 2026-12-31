@@ -22,6 +22,12 @@ const agentName = name.refine(text => !['owner', 'agentmesh', 'auto'].includes(t
 
 const port = z.number().int().min(0).max(65535);
 const schema = z.strictObject({ // Strict, so a misspelled "restricted" is an error and not an open community.
+  grokBot: z.strictObject({
+    webhookFile: z.string().min(1).transform(expand).refine(isAbsolute, 'must be a full path'),
+    community: name.optional(),
+    from: z.union([z.literal('*'), z.array(agentName.refine(agent => agent !== 'grok-bot', 'cannot send to itself')).min(1)
+      .refine(names => new Set(names).size === names.length, 'list each sender once')]),
+  }).optional(),
   communities: z.array(z.strictObject({ name, audience: z.string().optional(), restricted: z.boolean().optional(), members: z.array(name).optional() })).default([]),
   agents: z.record(name, z.strictObject({
     tier: z.union([z.literal(0), z.literal(1), z.literal(2)]).default(0),
@@ -30,6 +36,7 @@ const schema = z.strictObject({ // Strict, so a misspelled "restricted" is an er
     wakeSince: z.number().int().nonnegative().optional(), // Only messages after this opt-in instant (Unix milliseconds).
     repliesOnly: z.boolean().optional(), // An automatic reply is a narrower grant than running tasks.
     replyDriver: z.literal('native-antigravity').optional(), // A separate message-only path for existing agy project tasks.
+    profile: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/).optional(),
     peer: name.optional(), remote_agent: name.optional(), remote_community: name.optional(),
   })).default({}),
   peers: z.record(name, z.strictObject({ url: z.string() })).default({}),
@@ -100,9 +107,10 @@ const readText = file => readFileSync(file, 'utf8').replace(/^\uFEFF/, ''); // S
 export function parseConfig(text, source = 'mesh.yaml') {
   const result = schema.safeParse(parse(text) ?? {});
   if (!result.success) throw new Error(`${source}: ${result.error.issues.map(i => `${i.path.join('.') || 'file'}: ${i.message}`).join('; ')}`);
-  for (const [agent, { driver, peer, replyDriver, repliesOnly, command, model, tier }] of Object.entries(result.data.agents)) {
+  for (const [agent, { driver, peer, replyDriver, repliesOnly, command, model, profile, tier }] of Object.entries(result.data.agents)) {
     const native = ['native-hermes', 'native-pi', 'native-antigravity'].includes(driver);
     const at = source + ': agents.' + agent;
+    if (profile && (driver !== 'native-hermes' || profile === 'custom')) throw new Error(at + ': profile requires a named native Hermes profile');
     if (replyDriver && (driver !== 'agy' || repliesOnly || command)) throw new Error(at + ': replyDriver requires the existing agy task driver with no command override');
     if (native && (!repliesOnly || tier !== 0 || command)) throw new Error(at + ': native message drivers require repliesOnly: true, tier: 0 and no command override');
     if ((replyDriver || driver === 'native-antigravity') && model !== 'gemini-4-neon-high') throw new Error(at + ': specify model: gemini-4-neon-high for native Antigravity replies');
