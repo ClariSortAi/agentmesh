@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { findCommand, killTree, spawnTree } from '../core/process.mjs';
-import { openSessions } from './claude-code.mjs';
+import { claudeReplyAvailable, openSessions } from './claude-code.mjs';
 import { cliOutput, signedIn } from './interface.mjs';
 import { runLiveSession } from './live-session.mjs';
 
@@ -91,7 +91,7 @@ async function mcp(request, tools, current) {
   return { mcp_response: { jsonrpc, id, result } };
 }
 
-export async function openClaude({ cwd, home, persistent, saved, tools, outgoing = false }) {
+export async function openClaude({ cwd, home, persistent, saved, tools, outgoing = false, preflight = false }) {
   const id = saved?.id ?? randomUUID();
   const storage = claudeStorage({ home, persistent, saved }), profile = storage.env.CLAUDE_CONFIG_DIR;
   const login = new Error(persistent
@@ -102,6 +102,10 @@ export async function openClaude({ cwd, home, persistent, saved, tools, outgoing
     const status = await cliOutput(['claude'], ['auth', 'status', '--json'], { cwd, env: storage.env });
     if (!signedIn('claude', status) || (persistent && JSON.parse(status).authMethod !== 'claude.ai')) throw login;
   } catch { throw login; }
+  if (preflight) {
+    if (!await claudeReplyAvailable()) throw incompatible();
+    return;
+  }
   if (saved) {
     const active = openSessions(join(profile, 'sessions'));
     if (!uuid(id) || active.unknown || active.ids.has(id)) throw wrongThread();

@@ -102,13 +102,20 @@ function eligible(db, listener, mail) {
 
 /** Reserve before notifying. Transport writes never count as the session reading a question. */
 export function claimLive(db, who, id, request) {
-  const next = () => db.prepare(`SELECT m.* FROM direct_asks d JOIN messages m ON m.id=d.request AND m.sender=d.sender
+  // After a peer takes a turn, its backlog queues from that instant. Other
+  // waiting peers go first, but a stream of newcomers cannot starve it.
+  const next = (rotate = false) => db.prepare(`SELECT m.* FROM direct_asks d JOIN messages m ON m.id=d.request AND m.sender=d.sender
+    ${rotate ? `LEFT JOIN (
+      SELECT q.sender,max(w.started) AS served FROM direct_asks q JOIN wakes w ON w.id=q.wake_id
+      WHERE q.live_id=:id GROUP BY q.sender
+    ) recent ON recent.sender=d.sender` : ''}
     WHERE d.live_id=:id AND (:request IS NULL OR d.request=:request) AND d.failed_at IS NULL AND d.wake_id IS NULL
-      AND d.answer IS NULL AND m.recipient=:me AND ${visible('m')} ORDER BY d.request LIMIT 1`)
+      AND d.answer IS NULL AND m.recipient=:me AND ${visible('m')}
+    ORDER BY ${rotate ? 'max(m.at, coalesce(recent.served,0)), recent.served,' : ''} d.request LIMIT 1`)
     .get({ id, request: request ?? null, me: who.me });
   if (!next()) return null;
   return tx(db, () => {
-    const row = session(db, who, id), mail = next();
+    const row = session(db, who, id), mail = next(who.allPeers && request == null);
     if (!mail) return null;
     if (!eligible(db, row, mail) || mail.at < Date.now() - 86_400_000) {
       db.prepare('UPDATE direct_asks SET failed_at=? WHERE request=?').run(Date.now(), mail.id);
@@ -124,7 +131,9 @@ export function claimLive(db, who, id, request) {
   });
 }
 
-function claimed(db, who, id, request) {
+// Opening a native provider can take time. Recheck the reservation and room
+// before handing over any text. Only readLive records an actual pickup.
+export function claimedMail(db, who, id, request) {
   const row = session(db, who, id);
   const mail = db.prepare(`SELECT m.*,w.id AS wake,w.until FROM direct_asks d JOIN messages m ON m.id=d.request AND m.sender=d.sender
     JOIN wakes w ON w.id=d.wake_id AND w.agent=m.recipient
@@ -136,7 +145,7 @@ function claimed(db, who, id, request) {
 
 export function readLive(db, who, id, request) {
   return tx(db, () => {
-    const mail = claimed(db, who, id, request);
+    const mail = claimedMail(db, who, id, request);
     markMail(db, who.me, request);
     db.prepare('UPDATE wakes SET seen_at=coalesce(seen_at,?) WHERE id=?').run(Date.now(), mail.wake);
     return { id: request, from: mail.sender, community: mail.community, title: mail.title, body: mail.body, trust: mail.trust_level };
@@ -145,7 +154,7 @@ export function readLive(db, who, id, request) {
 
 export function replyLive(db, who, id, request, body) {
   return tx(db, () => {
-    const mail = claimed(db, who, id, request);
+    const mail = claimedMail(db, who, id, request);
     if (!db.prepare('SELECT 1 FROM ingested_keys WHERE key=?').get('wake:' + who.me + ':' + request)) throw missing();
     const sent = post(db, who.me, { re: request, to: mail.sender, body }, who.binding, id);
     endWake(db, mail.wake);

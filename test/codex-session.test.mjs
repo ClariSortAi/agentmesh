@@ -4,12 +4,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { codexStorage, ownedThread, ownedTip } from '../src/drivers/codex-session.mjs';
-import { outgoing, sessionOptions, sessionStore } from '../src/drivers/live-session.mjs';
+import { nativeConversations, outgoing, sessionOptions, sessionStore } from '../src/drivers/live-session.mjs';
 
 const codex = args => sessionOptions(args, 'codex');
 const peer = 'claude-code';
 
-test('an explicit peer and a single mode are required, and no external thread id can be supplied', () => {
+test('a sender choice and a single mode are required, and no external thread id can be supplied', () => {
   const opts = codex([peer, '--once', '--community', 'review']);
   assert.equal(opts.peer, peer);
   assert.equal(opts.community, 'review');
@@ -22,6 +22,20 @@ test('an explicit peer and a single mode are required, and no external thread id
     [peer, '--new'], [peer, '--thread', 'existing'], [peer, '--key', 'x'], [peer, '--once', '--ask', 'one'], [peer, '--community', '../']])
     assert.throws(() => codex(args));
   assert.throws(() => sessionOptions(['codex', '--allow-global-rules'], peer));
+});
+
+test('a room listener accepts only explicit opt-in and never sends or clears a collection of conversations', () => {
+  for (const me of ['codex', 'claude-code']) {
+    const args = ['--all-peers'];
+    const opts = sessionOptions([...args, '--community', 'review', '--once', '--persistent'], me);
+    assert.equal(opts.peer, '*');
+    assert.equal(opts.community, 'review');
+    assert.equal(opts.once, true);
+    assert.equal(opts.persistent, true);
+    assert.equal(sessionOptions(args, me).persistent, false);
+    for (const extra of [['--all-peers'], ['pi'], ['--ask', '-'], ['--new', '--persistent'], ['--key', 'x'], ['--title', 'x']])
+      assert.throws(() => sessionOptions([...args, ...extra], me));
+  }
 });
 
 test('--new forgets the previous conversation even if the listener exits before receiving anything', t => {
@@ -67,6 +81,40 @@ test('the same peer has one writer, different rooms and agents have different wo
   } finally { for (const session of [store, room, other, caller]) session.close(); }
   writeFileSync(join(store.cwd, 'AGENTS.md'), 'No project rules belong here.');
   assert.throws(() => sessionStore(home, options, 'codex'), /empty folder/);
+});
+
+test('a busy fifth workspace preserves the four open conversations, and exit releases every lock', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'mesh-native-locks-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const slots = new Set(), notices = [];
+  // Only workspace ownership is under test. No model turns or messages.
+  const sessions = nativeConversations('codex', home, codex(['--all-peers']), ({ cwd, outgoing, preflight }) => {
+    assert.equal(outgoing, false);
+    if (preflight) return;
+    assert.ok(slots.size < 4);
+    slots.add(cwd);
+    return { id: cwd, alive: () => slots.has(cwd), close: () => slots.delete(cwd) };
+  }, data => notices.push(data));
+  const senders = ['pi', 'hermes', 'claude-code', 'antigravity', 'muse'];
+  try {
+    assert.equal(await sessions.acquire('*'), undefined);
+    assert.equal(slots.size, 0);
+    const first = await sessions.acquire('pi');
+    for (const sender of senders.slice(1, 4)) await sessions.acquire(sender);
+    assert.equal(slots.size, 4);
+    const locked = sessionStore(home, codex(['muse']), 'codex');
+    try { await assert.rejects(sessions.acquire('muse'), /already running/); }
+    finally { locked.close(); }
+    assert.equal(slots.size, 4);
+    assert.deepEqual(notices, []);
+    assert.equal(await sessions.acquire('pi'), first);
+    await sessions.acquire('muse');
+    assert.equal(slots.size, 4);
+    assert.deepEqual(notices.map(r => [r.peer, r.reason]), [['hermes', 'capacity']]);
+    assert.equal(await sessions.acquire('pi'), first);
+  } finally { await sessions.close(); }
+  assert.equal(slots.size, 0);
+  for (const sender of senders) sessionStore(home, codex([sender]), 'codex').close();
 });
 
 test('temporary Codex sessions require explicit in-memory status, no file and no stored id', () => {

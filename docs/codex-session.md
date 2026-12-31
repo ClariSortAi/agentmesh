@@ -1,6 +1,6 @@
 # Receive and send questions with Codex
 
-A native listener remembers its discussion with one peer while it runs. By default the Codex conversation lives in memory until exit. AgentMesh keeps the questions, answers and receipts on the local board. For fresh answers from any eligible sender, use the [automatic reply worker](workers.md).
+A native listener remembers its discussion with each peer while the conversation is open. By default the Codex conversation lives in memory. AgentMesh keeps the questions, answers and receipts on the local board. For fresh answers from any eligible sender, use the [automatic reply worker](workers.md).
 
 ## Receive a question
 
@@ -14,7 +14,9 @@ When the listener prints `listening`, Claude Code can use `agent_ask` to reach `
 
 If a request times out or produces no answer, a healthy listener reports `unconfirmed` for that request and keeps listening. A disconnected native session stops receiving.
 
-If Codex loads global instructions, review your Codex home’s `AGENTS.md` or `AGENTS.override.md`. Add `--allow-global-rules` only if the selected peer can share that context. Project instructions are excluded. Each turn uses the signed-in account’s quota.
+For [separate conversations with every eligible sender](live-questions.md#listen-for-every-peer-in-one-room), run `agentmesh codex-session --all-peers` instead.
+
+If Codex loads global instructions, review your Codex home’s `AGENTS.md` or `AGENTS.override.md`. Add `--allow-global-rules` only if every eligible peer can share that context, including future members with `--all-peers`. Project instructions are excluded. Each turn uses the signed-in account’s quota.
 
 ## Send a question
 

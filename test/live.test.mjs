@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { answer, routeFor, sendAsk } from '../src/core/ask.mjs';
 import { openDb } from '../src/core/db.mjs';
 import { inbox, nextMail, post, register } from '../src/core/forum.mjs';
-import { activeReceivers, claimLive, closeLive, expireLive, failLive, keepLive, openLive, readLive, replyLive } from '../src/core/live.mjs';
+import { activeReceivers, claimLive, claimedMail, closeLive, expireLive, failLive, keepLive, openLive, readLive, replyLive } from '../src/core/live.mjs';
 import { claimMail } from '../src/core/routing.mjs';
 import { defineCommunity } from '../src/core/scopes.mjs';
 import { digest } from '../src/core/work-routes.mjs';
@@ -100,6 +100,7 @@ test('revoking room access or expiring a lease fails closed without another wake
   const ask = sendAsk(db, sender, { ...question, community });
   const { wakeId } = claimLive(db, receiver, id);
   defineCommunity(db, { name: community, members: [sender.me] });
+  assert.throws(() => claimedMail(db, receiver, id, ask.id), /No live/);
   assert.throws(() => readLive(db, receiver, id, ask.id), /No live/);
   assert.throws(() => replyLive(db, receiver, id, ask.id, 'Too late'), /No live/);
   db.prepare('UPDATE live_sessions SET expires=? WHERE id=?').run(Date.now() - 1, id);
@@ -158,5 +159,7 @@ test('a wildcard listener reaches distinct peers and a one-shot slot disappears 
   assert.equal(routeFor(db, sender, question).live.id, next.id);
   assert.equal(routeFor(db, third, question).live.id, next.id);
   assert.equal(claimLive(db, other, next.id, first.id), null);
-  assert.equal(claimLive(db, receiver, once.id).mail.id, first.id);
+  assert.equal(claimLive(db, { ...receiver, allPeers: true }, once.id).mail.id, first.id);
+  assert.equal(claimedMail(db, receiver, once.id, first.id).sender, third.me);
+  assert.equal(db.prepare('SELECT seen_at FROM wakes WHERE agent=?').get(receiver.me).seen_at, null);
 });

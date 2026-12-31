@@ -89,8 +89,8 @@ Anywhere on the hub machine
   ask -                     read one agent_ask JSON object from stdin, including the recipient
   route <agent>             check delivery without sending anything
   mcp-events --from <list> offer agentmesh.ask to an authorized MCP client (names or "*")
-  codex-session <peer>      start an in-memory Codex conversation with one agent
-  claude-session <peer>     start an in-memory Claude Code conversation with one agent
+  codex-session <peer>      listen in Codex, or use --all-peers instead for separate conversations
+  claude-session <peer>     listen in Claude Code, or use --all-peers instead for separate conversations
                             use --once to answer once, or --ask <question|-> [--key id] to call
                             --persistent requires a separate login for saved conversations
   receive --from <agent>    listen for one direct question and return a private receipt through a pipe

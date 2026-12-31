@@ -202,7 +202,7 @@ export function ownedTip(saved, tip) {
   if (!saved.lastTurn || tip?.id !== saved.lastTurn || !['completed', 'interrupted', 'failed'].includes(tip.status)) throw refusal();
 }
 
-export async function openCodex({ cwd, home, persistent, saved, tools, outgoing, allowGlobalRules }) {
+export async function openCodex({ cwd, home, persistent, saved, tools, outgoing, allowGlobalRules, preflight = false }) {
   const storage = codexStorage({ home, persistent, saved });
   if ((await cliOutput(['codex'], ['--version'], { cwd, env: storage.env })).trim() !== 'codex-cli 0.169.0')
     throw new Error('Native Codex sessions require the verified Codex CLI 0.169.0. Other clients can use normal AgentMesh mail.');
@@ -222,6 +222,7 @@ export async function openCodex({ cwd, home, persistent, saved, tools, outgoing,
     if (!account) throw new Error('Sign in using codex login first.');
     const mcp = await app.request('mcpServerStatus/list', { detail: 'toolsAndAuthOnly', limit: 100 });
     if (mcp.nextCursor || mcp.data.some(server => Object.keys(server.tools).length)) throw incompatible();
+    if (preflight) return await app.close();
     if (saved) {
       if (!validId(saved.id)) throw refusal();
       const { thread } = await app.request('thread/read', { threadId: saved.id });
