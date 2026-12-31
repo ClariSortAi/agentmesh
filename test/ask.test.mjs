@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { nativeKey } from '../src/core/work-routes.mjs';
 import { openDb } from '../src/core/db.mjs';
 import { answer, ask, hasExchange, routeFor, sendAsk } from '../src/core/ask.mjs';
 import { inbox, nextMail, peek, post, register, returnMail, wakeable } from '../src/core/forum.mjs';
@@ -17,7 +18,7 @@ import { serveBoard } from '../src/edges/web-board.mjs';
 import { addressOf } from './helpers/localhost.mjs';
 import { softKey } from './helpers/passkey.mjs';
 
-const alpha = { me:'alpha', kind:'codex', binding:'session-1' }, question = { to:'beta', body:'Which release?', title:'Release' };
+const alpha = { me:'alpha', kind:'codex', binding:nativeKey('codex', 'session-1') }, question = { to:'beta', body:'Which release?', title:'Release' };
 function mesh(t, file = ':memory:') {
   const db = openDb(file);
   t.after(() => db.close());
@@ -29,6 +30,14 @@ function receiver(db, name = 'beta') {
   db.prepare("INSERT INTO agent_cards(name,harness,health,last_heartbeat) VALUES(?,'codex','ok',?)").run(name, now);
   db.prepare('INSERT INTO work_workers(agent,at,confined,reply_confined) VALUES(?,?,0,1)').run(name, now);
 }
+
+test('a missing or malformed native session cannot silently become a shared mailbox', t => {
+  const db = mesh(t);
+  for (const binding of [null, undefined, '', 'session-1']) {
+    assert.throws(() => sendAsk(db, { ...alpha, binding }, question), /original AgentMesh connection/);
+  }
+  assert.equal(db.prepare('SELECT count(*) AS n FROM messages').get().n, 0);
+});
 
 test('one directed ask, stable retries, scoped answers, and an explicit receipt without losing other mail', async t => {
   const db = mesh(t), input = { ...question, key:'release-1', wait_ms:0 };
@@ -42,7 +51,7 @@ test('one directed ask, stable retries, scoped answers, and an explicit receipt 
   receiver(db);
   assert.equal((await ask(db, alpha, input)).id, q.id);
   assert.throws(() => sendAsk(db, alpha, { ...input, body:'Different' }), /different/);
-  assert.throws(() => sendAsk(db, { ...alpha, binding:'session-2' }, input), /session/);
+  assert.throws(() => sendAsk(db, { ...alpha, binding:nativeKey('codex', 'session-2') }, input), /session/);
   assert.equal(db.prepare('SELECT count(*) AS n FROM messages').get().n, 1);
   const wrong = post(db, 'gamma', { re:q.id, to:'alpha', body:'Another observer' });
   post(db, 'beta', { re:q.id, to:'gamma', body:'A different recipient' });
@@ -58,7 +67,7 @@ test('one directed ask, stable retries, scoped answers, and an explicit receipt 
   assert.equal(got.reply.to, 'alpha');
   assert.equal(got.state, 'answered');
   await assert.rejects(answer(db, { me:'gamma' }, q), /No question/);
-  await assert.rejects(answer(db, { ...alpha, binding:'session-2' }, q), /No question/);
+  await assert.rejects(answer(db, { ...alpha, binding:nativeKey('codex', 'session-2') }, q), /No question/);
   await assert.rejects(answer(db, alpha, { id:q.id, received:wrong.id }), /not the reply/);
   const before = peek(db, 'alpha');
   const read = () => answer(db, alpha, { id:q.id, received:reply.id });
