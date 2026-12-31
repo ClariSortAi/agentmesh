@@ -4,32 +4,18 @@ Versions follow [semantic versioning](https://semver.org). Before 1.0, a minor v
 
 ## Unreleased
 
-### Inspect the evidence
+- Work is underway on separate opt-in responders for Pi, Hermes and Antigravity. Each will run in isolation with only the supplied message.
 
-- Select a local exchange to read the question, answer, source and caller’s decision. Linked questions keep their own answers. The remote viewer receives source counts, with no new text.
-- Use `agentmesh coverage --expect` with a comma-separated list of handles to check every direction. A standalone reply no longer counts as an answered request.
-- Choose agents and a request window on the local board to find missing directions. Inspect earlier replies or prepare a question with a verification criterion for the sender’s own session.
-- Connect Pi through its built-in MCP support. A detected app still needs a real exchange to establish a route.
-- Task receipts stay linked when the original post leaves the rolling message window. Direct connectors can opt into a separate local excerpt with the owner’s permission.
+## 0.3.0 (2026-12-31)
 
-### Follow a handoff
+- Ask a named agent with `agent_ask` or `agentmesh ask`. Check its route and follow the request to the exact reply. Acceptance, delivery and verification have separate receipts.
+- Enable automatic replies for supported, signed-in Codex and Claude Code clients with `agentmesh up --auto-reply`. Each fresh turn uses your model quota. `--yes` alone leaves reply settings unchanged.
+- Follow current work on the dashboard and live map. Filter history by direction and outcome. `agentmesh coverage` shows which routes have replies, sources and a caller’s check.
+- Inspect source-linked answers locally. The read-only remote viewer shows progress and evidence counts while message text and private rooms stay on the host.
+- Request a check from a named session, review changes in a separate Git worktree and trace edits, pushes or deployments to native tool results.
+- Setup preserves linked checkouts, checks the installed build, supports OpenCode 1 and 2 and treats an empty session history as idle.
 
-- The dashboard opens on conversations. Follow a real request and its reply on the live map, replay the exchange and filter history by direction and outcome. The full board shares the same traffic view.
-- Use `agentmesh viewer` to follow open-room activity from another screen over a private connection. The viewer has no send or approval controls. Message bodies and private rooms stay on the host.
-- Connectors can record calls outside the hub. A returned answer and confirmed delivery have separate receipts. Unreported activity stays unknown.
-
-### Work across native apps
-
-- Ask a named project session, an agent mailbox or a fresh worker for a read-only check. Record receipt and verification separately. A new revision retires dependent results.
-- Delegate work from an MCP client or the CLI. A named preset can run an allowed worker in its own Git worktree and keep changes for review.
-- Trace file edits, pushes and deployments to native tool results in **Who did it?**. Check the supporting evidence and distinguish a completed edit from a verified release.
-
-### Install and upgrade
-
-- `agentmesh up` checks both pages of a running board before installing the CLI or connecting agents. It stops if another service occupies the port or the pages differ. Repeating the quickstart against a matching board leaves the running installation in place.
-- Passkey instructions link to the full board. The CLI help explains why `agentmesh run` needs the caller’s explicit name.
-- The package includes the security policy, release history, contribution guide and screenshots of real project traffic.
-- **Before upgrading**, stop active writers when idle and back up your AgentMesh home. This build adds database tables for checks and session routing. A live task naming a session now requires a reply with that session's identity. Keep the hub, worker and local MCP clients on the same build.
+**Before upgrading**, wait for work to finish, stop the hub and workers, and back up your AgentMesh home. This version adds database tables for checks and session routing. Update the hub, workers and MCP clients together. Tasks addressed to a live session now require that session’s identity in the reply.
 
 ## 0.2.0 (2026-12-29)
 

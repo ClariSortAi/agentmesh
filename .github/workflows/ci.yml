@@ -84,28 +84,38 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
-      - name: Pack what a release would have
+      - name: Check the pinned release commands and pack this checkout
         run: |
           mkdir -p "$HOME/clean"
-          mv "$(npm pack --silent)" "$HOME/clean/agentmesh.tgz"
+          version="$(node -p "require('./package.json').version")"
+          archive="$(npm pack --silent --pack-destination "$HOME/clean")"
+          test "$archive" = "clarisortai-agentmesh-$version.tgz"
+          release="https://github.com/ClariSortAi/agentmesh/releases/download/v$version/$archive"
+          grep -Fqx "npx -y \"$release\" up" README.md
+          grep -Fqx "npm install --global \"$release\"" docs/first-handoff.md
+          # A tag may not exist yet. Use the exact local tarball as npx's URL on every platform.
+          asset="$(node -p "require('node:url').pathToFileURL(process.argv[1]).href" "$HOME/clean/$archive")"
+          echo "PACKED_ASSET=$asset" >> "$GITHUB_ENV"
+          echo "RELEASE_ASSET=$release" >> "$GITHUB_ENV"
+          echo "PACKAGE_VERSION=$version" >> "$GITHUB_ENV"
       - name: It also works as a package of a project, with nothing but what was packed
         run: |
           mkdir "$HOME/local" && cd "$HOME/local"
-          npm install --no-save --no-audit --no-fund "$HOME/clean/agentmesh.tgz"
+          npm install --prefix "$HOME/local" --no-save --ignore-scripts --no-audit --no-fund "$PACKED_ASSET"
           AGENTMESH_HOME="$HOME/local/home" ./node_modules/.bin/agentmesh discover --dry-run --json > result.json
           node -e "JSON.parse(require('fs').readFileSync('result.json', 'utf8'))"
       - name: Check the packaged docs, dashboard, full board and read-only viewer
         run: node scripts/check-package.mjs "$HOME/local/node_modules/@clarisortai/agentmesh"
-      - name: Resolve the README command at this exact commit
+      - name: Check the packaged version and permanent installation hint
         run: |
-          grep -Fq 'npx -y "https://github.com/ClariSortAi/agentmesh/archive/refs/heads/main.tar.gz" up' README.md
-          version="$(node -p "require('./package.json').version")"
           mkdir "$HOME/readme" && cd "$HOME/readme"
-          test "$(npx -y "https://github.com/$GITHUB_REPOSITORY/archive/$GITHUB_SHA.tar.gz" --version)" = "$version"
-      - name: Install the exact revision from an empty folder
+          test "$(npx -y "$PACKED_ASSET" --version)" = "$PACKAGE_VERSION"
+          if npx -y "$PACKED_ASSET" connect codex > hint.txt 2>&1; then exit 1; fi
+          grep -Fq "npm install --global \"$RELEASE_ASSET\"" hint.txt
+      - name: Install the packed build from an empty folder
         run: |
           cd "$HOME/readme"
-          npx -y "https://github.com/$GITHUB_REPOSITORY/archive/$GITHUB_SHA.tar.gz" up --yes --no-open > up.log 2>&1 &
+          npx -y "$PACKED_ASSET" up --yes --no-open > up.log 2>&1 &
           # It installs all packages twice, for npx and for good, which takes more than a minute on Windows.
           for try in $(seq 240); do
             if curl --fail --silent --output board.html http://localhost:8787/; then break; fi
@@ -115,10 +125,10 @@ jobs:
           grep -q 'id="toMesh"' board.html
           curl --fail --silent --show-error http://localhost:8787/board > full.html
           grep -q 'href="#/work"' full.html
-          agentmesh --version
+          test "$(agentmesh --version)" = "$PACKAGE_VERSION"
           agentmesh discover --json > found.json
           node -e "require('node:assert/strict').ok(Array.isArray(require('./found.json').agents))"
-          npx -y "https://github.com/$GITHUB_REPOSITORY/archive/$GITHUB_SHA.tar.gz" up --no-open > repeat.log
+          npx -y "$PACKED_ASSET" up --no-open > repeat.log
           grep -q 'already running' repeat.log
           if grep -q 'Installing AgentMesh' repeat.log; then exit 1; fi
           agentmesh connect claude-code > steps.txt

@@ -68,8 +68,14 @@ test('checkin --write saves the prompt, and for Antigravity a schedule that stay
 
 test('the version is the same everywhere, and the package has every file that runs', t => {
   const about = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')), readme = pages.find(([name]) => name === 'README.md')[1], { run } = world(t);
-  assert.equal(blocks(readme, 'sh')[0].trim(), 'npx -y "https://github.com/ClariSortAi/agentmesh/archive/refs/heads/main.tar.gz" up', 'the quickstart installs the dashboard shown here');
-  assert.ok(readme.includes(`npx -y "https://github.com/ClariSortAi/agentmesh/releases/download/v${about.version}/clarisortai-agentmesh-${about.version}.tgz" up`), 'the tagged release remains available separately');
+  const lock = JSON.parse(readFileSync(join(root, 'package-lock.json'), 'utf8')), handoff = pages.find(([name]) => name === 'docs/first-handoff.md')[1];
+  const url = `https://github.com/ClariSortAi/agentmesh/releases/download/v${about.version}/clarisortai-agentmesh-${about.version}.tgz`, quickstart = `npx -y "${url}" up`;
+  assert.equal(lock.version, about.version);
+  assert.equal(lock.packages[''].version, about.version);
+  assert.equal(blocks(readme, 'sh')[0].trim(), quickstart);
+  assert.deepEqual(readme.match(/^npx .+$/gm), [quickstart], 'one pinned quickstart');
+  assert.deepEqual(handoff.match(/^npm install --global .+$/gm), [`npm install --global "${url}"`], 'upgrades use the same release');
+  assert.ok(handoff.includes(`Confirm the terminal reports \`${about.version}\``));
   assert.match(readFileSync(join(root, 'CHANGELOG.md'), 'utf8'), new RegExp(`^## ${about.version.replaceAll('.', '\\.')} `, 'm'));
   assert.equal(run(['--version']).stdout.trim(), about.version);
   const packed = about.files.flatMap(pattern => globSync(pattern, { cwd: root })).map(file => file.replaceAll('\\', '/')), source = globSync('{bin,src}/**/*.*', { cwd: root }).map(file => file.replaceAll('\\', '/'));

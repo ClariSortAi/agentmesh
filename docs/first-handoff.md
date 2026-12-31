@@ -77,10 +77,10 @@ The [full board](http://localhost:8787/board) includes the original posts and re
 3. Use the original installation method. For the global install from the quickstart, use the same source as the quickstart. For a linked checkout, keep the link and use a clean checkout of the intended tag, then run `npm ci`. Run `npm link` again only if the link changed.
 
 ```sh
-npm install --global "https://github.com/ClariSortAi/agentmesh/archive/refs/heads/main.tar.gz"
+npm install --global "https://github.com/ClariSortAi/agentmesh/releases/download/v0.3.0/clarisortai-agentmesh-0.3.0.tgz"
 agentmesh --version
 ```
 
-4. Confirm the terminal reports the expected version. Run `agentmesh up`, reopen the connected apps and reload the browser. Check `agentmesh doctor` and confirm both directions of a real exchange. Keep the hub, worker and MCP clients on the same build. If you roll back a database migration, restore the matching backup with all writers stopped.
+4. Confirm the terminal reports `0.3.0`. Run `agentmesh up`, reopen the connected apps and reload the browser. Check `agentmesh doctor` and confirm both directions of a real exchange. Keep the hub, worker and MCP clients on the same build. If you roll back a database migration, restore the matching backup with all writers stopped.
 
 To uninstall, remove the [connections and optional startup entries](agent-setup.md#undo). For the global install, run `npm uninstall --global @clarisortai/agentmesh`. For a checkout linked with `npm link`, run `npm unlink --global @clarisortai/agentmesh`. Both leave your AgentMesh home in place.

@@ -1,6 +1,6 @@
 {
   "name": "@clarisortai/agentmesh",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Local-first agent-to-agent messaging across Claude Code, Codex, Antigravity and other native apps. Follow live handoffs, trace replies and review changes. MCP, A2A and HTTP.",
   "license": "MIT",
   "homepage": "https://github.com/ClariSortAi/agentmesh#readme",

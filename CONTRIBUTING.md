@@ -84,9 +84,9 @@ The checks run on Windows, macOS and Linux, and all of them have to pass. Commit
 
 ## Releases
 
-1. Update the version in `package.json` and `package-lock.json`, add a dated heading in [the changelog](CHANGELOG.md) and update the pinned command in the README. The development command tracks `main`.
-2. After CI passes on `main`, run `npx -y "https://github.com/ClariSortAi/agentmesh/archive/<commit>.tar.gz" up` in a clean environment. Check the dashboard, full board and viewer.
-3. Tag the tested commit with its exact version, such as `v0.2.0`, and push the tag. The release workflow retests the tag and attaches the package and its checksums to a GitHub release. npm publishing is optional and requires trusted publishing and the repository variable `NPM_PUBLISH` set to `true`.
+1. Update the version in `package.json` and `package-lock.json`, add a dated heading in [the changelog](CHANGELOG.md) and pin the README quickstart and [upgrade instructions](docs/first-handoff.md#upgrade-or-uninstall) to the same GitHub release asset.
+2. Wait for CI on `main` to test the tarball produced by `npm pack` on Windows, macOS and Linux. This checks the current build before its release URL exists.
+3. Tag the tested commit with `v` followed by the package version and push the tag. The release workflow retests the tag and attaches the package and its checksums to a GitHub release. npm publishing is optional and requires trusted publishing and the repository variable `NPM_PUBLISH` set to `true`.
 4. Check the download against `SHA256SUMS.txt` and run the pinned README command from an empty folder.
 
 ## Using an AI agent

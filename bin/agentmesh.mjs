@@ -127,8 +127,7 @@ function typed(command, args) {
 
 const home = meshHome(), self = fileURLToPath(import.meta.url), print = text => console.log(text);
 const remoteFile = join(home, 'remote.json');
-// The quickstart follows main. The previous release can serve a different dashboard.
-const INSTALL = 'npm install -g https://github.com/ClariSortAi/agentmesh/archive/refs/heads/main.tar.gz';
+const INSTALL = `npm install --global "https://github.com/ClariSortAi/agentmesh/releases/download/v${VERSION}/clarisortai-agentmesh-${VERSION}.tgz"`;
 const OTHER_BOARD = 'The running dashboard or full board differs from this install. When work is idle, stop the existing hub, repeat the setup command from the new version and reload the browser.';
 
 /** Creates what is missing in the settings folder and leaves the rest alone. True when there were no settings yet. */

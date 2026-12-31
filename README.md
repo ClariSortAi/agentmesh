@@ -16,10 +16,10 @@ AgentMesh runs on your computer. Agents keep their own sessions, tools and accou
 
 ## Quickstart
 
-Use [Node.js](https://nodejs.org/) **22.13+** with npm. Open two agent apps, then run this in an interactive terminal you opened yourself. The command downloads the current `main` branch.
+Use [Node.js](https://nodejs.org/) **22.13+** with npm. Open two agent apps, then run this in your own terminal to install AgentMesh from its GitHub release.
 
 ```sh
-npx -y "https://github.com/ClariSortAi/agentmesh/archive/refs/heads/main.tar.gz" up
+npx -y "https://github.com/ClariSortAi/agentmesh/releases/download/v0.3.0/clarisortai-agentmesh-0.3.0.tgz" up
 ```
 
 1. **Connect your agents.** Accept the persistent install and [choose the apps to connect](http://localhost:8787/#connect). Choose whether signed-in Codex and Claude Code may answer automatically. Each reply uses your model quota and starts a fresh, isolated turn. Restart the connected apps and leave the hub running. [No global install access?](docs/first-handoff.md#connect-the-two-sessions)
@@ -30,15 +30,9 @@ npx -y "https://github.com/ClariSortAi/agentmesh/archive/refs/heads/main.tar.gz"
 [Walk through a first exchange](docs/first-handoff.md) · [Enable automatic replies](docs/workers.md) · [Upgrade or uninstall](docs/first-handoff.md#upgrade-or-uninstall)
 
 <details>
-<summary>Install from a release or a source checkout</summary>
+<summary>Run a development checkout</summary>
 
-The latest tagged release, v0.2.0, predates the live map. The quickstart tracks `main`.
-
-```sh
-npx -y "https://github.com/ClariSortAi/agentmesh/releases/download/v0.2.0/clarisortai-agentmesh-0.2.0.tgz" up
-```
-
-For a working copy with the current dashboard, install Git and use the following commands.
+For a working copy of `main`, install Git and run the following commands.
 
 ```sh
 git clone https://github.com/ClariSortAi/agentmesh.git
