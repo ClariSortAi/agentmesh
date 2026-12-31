@@ -3,7 +3,7 @@ import { hostname } from 'node:os';
 import { MeshError, tx } from '../core/db.mjs';
 import { addFound, ignoreFound, retireStopped, rosterView, syncRoster } from '../core/roster.mjs';
 import { isOpen } from '../core/scopes.mjs';
-import { installedPrograms, isTemporary, recipeOf } from './connect.mjs';
+import { installedPrograms, isTemporary, olderMcp, recipeOf } from './connect.mjs';
 import { lineOf } from './harnesses.mjs';
 import { signatures } from './signatures.mjs';
 import { scan } from './scan.mjs';
@@ -27,10 +27,11 @@ export function discovery(db, { config, sensors = [], tokens = [], look: search 
   return {
     look,
     /** What look({ all: true }) would do. Nothing is saved. */
-    preview: () => next(async () => {
+    preview: ({ checkMcp = false } = {}) => next(async () => {
       const seen = await find();
       let result;
       try { tx(db, () => { result = { ...apply(seen, { all: true }), ...details(db) }; throw UNDO; }); } catch (error) { if (error !== UNDO) throw error; }
+      if (checkMcp) result.olderMcp = olderMcp(self, seen);
       return result;
     }),
     add: id => next(async () => addFound(db, id, { found: (await find()).agents, ...options })),

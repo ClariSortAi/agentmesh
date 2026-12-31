@@ -2,14 +2,38 @@
 import { execFile } from 'node:child_process';
 import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join, relative } from 'node:path';
 import { promisify } from 'node:util';
 import { findCommand } from '../core/process.mjs';
+import { describeProcess, lineOf } from './harnesses.mjs';
 import { BUILT_IN } from './signatures.mjs';
 
 const run = promisify(execFile), OPTIONS = { windowsHide: true, timeout: 60_000, maxBuffer: 8 * 1024 * 1024 };
 
 const envOf = meshHome => ({ AGENTMESH_AGENT: 'auto', ...(meshHome && { AGENTMESH_HOME: meshHome }) }); // Each session finds out its own name.
+
+// An MCP client can retain the tools it saw on startup. Compare only this
+// installation's full stdio servers against the modules that define tools.
+// A timestamp is a hint. Never open a path supplied by a process or return it.
+export function olderMcp(self, { processes, agents }) {
+  if (!self || !processes?.length) return;
+  const folder = join(dirname(self), '..', 'src', 'protocols');
+  const changed = Math.max(...['mcp', 'ask', 'work', 'tasks'].map(name => statSync(join(folder, name + '.mjs'), { throwIfNoEntry: false })?.mtimeMs ?? 0));
+  if (!changed || changed > Date.now()) return;
+  const older = processes.filter(p => {
+    if (!p.command?.includes('mcp') || !(p.started > 0 && p.started + 5000 < changed)) return false; // ps can round start times.
+    const { exe, script, args } = describeProcess(p);
+    return (exe === 'node' || exe === 'nodejs') && args.length === 1 && args[0] === 'mcp' &&
+      isAbsolute(script) && relative(self, script) === '';
+  });
+  if (!older.length) return;
+  const byId = new Map(processes.map(p => [p.pid, p])), hosts = new Map(agents.map(a => [a.pid, a])), apps = new Set();
+  for (const p of older) {
+    const host = lineOf(byId, p.pid).slice(1).map(q => hosts.get(q.pid)).find(Boolean);
+    if (host?.sure && !host.hidden && BUILT_IN.some(h => h.id === host.harness && h.label === host.label)) apps.add(host.label);
+  }
+  return { count: older.length, apps: [...apps].sort() };
+}
 
 /** Fills in a command from harnesses.yaml. The word before "{env}" is repeated for each variable. */
 const fill = (words, env, server) => words.flatMap((word, i) => word === '{env}' ? [] : word === '{server}' ? server : words[i + 1] === '{env}' ? Object.entries(env).flatMap(([key, value]) => [word, `${key}=${value}`]) : [word]);

@@ -516,7 +516,12 @@ async function doctor() {
     const empty = openDb(':memory:');
     try {
       applyConfig(empty, config);
-      const { joined, agents } = await seeker(empty, config).preview();
+      const { joined, agents, olderMcp } = await seeker(empty, config).preview({ checkMcp: true });
+      if (olderMcp) {
+        const { count, apps } = olderMcp;
+        print(`WARN  MCP: ${count} connection${count === 1 ? '' : 's'} may still use older tools${apps.length ? ' (' + apps.join(', ') + ')' : ''}. If agent_ask or agent_answer is missing, reconnect AgentMesh when idle.`);
+        print("           The agent can use agentmesh ask <agent> - and agentmesh answer <id> in its configured hub shell.");
+      }
       return `${agents.length} program(s) found, ${joined.length} of them agents for certain${config.discovery.auto ? '' : '; they only join when you run "agentmesh discover"'}`;
     } finally { empty.close(); }
   });

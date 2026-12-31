@@ -487,6 +487,41 @@ test('a dry run says what would happen and saves nothing', async t => {
   assert.deepEqual([names(db), rosterView(db).running, rosterView(db).checked_at], [[], [], null]);
 });
 
+test('doctor reuses discovery and only reports older full MCP servers of this install', async t => {
+  const { db, home } = mesh(t), root = join(home, 'Mesh install'), self = join(root, 'bin', 'agentmesh.mjs');
+  const touchFile = (file, when) => {
+    writeFileSync(file, '');
+    utimesSync(file, new Date(when), new Date(when));
+  };
+  const protocols = join(root, 'src', 'protocols'), ui = join(root, 'src', 'ui');
+  for (const folder of [protocols, ui, join(root,'bin')]) mkdirSync(folder, { recursive: true });
+  touchFile(self, T0 + MIN);
+  touchFile(join(ui, 'page.mjs'), T0 + MIN);
+  touchFile(join(protocols, 'mcp.mjs'), T0 - MIN);
+  const command = `node "${self}" mcp`, processes = [
+    proc(1, 'claude --token hunter2'), proc(2, command), proc(3, `node --no-warnings "${self}" mcp`),
+    proc(4, command, { started: T0 + MIN + 1 }), proc(5, command, { started: T0 + MIN - 500 }),
+    proc(6, command, { started: 0 }), proc(7, command + ' --messages-only'), proc(8, command + '-events'),
+    proc(9, `node "${join(home,'other','bin','agentmesh.mjs')}" mcp`), proc(10, 'node bin/agentmesh.mjs mcp'),
+    proc(11, `node -e "${self}" mcp`), proc(12, `node other.mjs "${self}" mcp`), proc(13, `python "${self}" mcp`),
+    proc(14, 'codex', { ppid: 0, started: T0 + MIN }), proc(15, command, { ppid: 14 }),
+    proc(16, 'private-host', { ppid: 0 }), proc(17, command, { ppid: 16 })
+  ];
+  let scans = 0;
+  const finder = discovery(db, { self, config: config(), look: async () => {
+    scans++;
+    return { processes, agents: [agent(1), agent(14, { harness:'codex-cli', label:'Codex', started:T0 + MIN }),
+      agent(16, { harness:'private-host', label:'Private project name' })] };
+  } });
+  const check = async () => (await finder.preview({ checkMcp: true })).olderMcp;
+  assert.equal(await check(), undefined, 'new UI and CLI files do not imply new MCP tools');
+  touchFile(join(protocols, 'ask.mjs'), T0 + MIN);
+  assert.deepEqual(await check(), { count: 4, apps: ['Claude Code'] }, 'a reused PID or private label cannot identify a host');
+  assert.ok(!('olderMcp' in await finder.preview()), 'ordinary preview is unchanged');
+  assert.equal(scans, 3);
+  assert.deepEqual(names(db), []);
+});
+
 test('a command finds out which agent started it', async t => {
   const { db } = mesh(t), processes = [proc(1, '/usr/local/bin/claude'), proc(2, '/usr/bin/bash', { ppid: 1 }), proc(3, 'node /x/bin/agentmesh.mjs send', { ppid: 2, path: '/usr/bin/node' }), proc(4, '/usr/bin/bash', { ppid: 0 })];
   const finder = discovery(db, { config: config({ discovery: { auto: false } }), look: async () => ({ agents: [agent(1), agent(7, { spot: 'z' })], processes }) });
