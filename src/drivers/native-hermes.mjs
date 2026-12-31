@@ -6,14 +6,27 @@ import { Refused, cliDriver, cliOutput } from './interface.mjs';
 
 const provider = 'openai-codex';
 const verified = /^Hermes Agent v1\.0\.7\+1512\.g0d5dd17 \(2026\.9\.24\).*\blocal 0d5dd178f2ae\s*$/;
+const validProfile = name => typeof name === 'string' && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(name) && name !== 'custom';
+
+// Hermes prints either a canonical ID or "Display name (canonical-id)". A custom home has no safe -p selector.
+function currentProfile(status) {
+  const text = stripVTControlCharacters(status);
+  const labels = [...text.matchAll(/^Active profile:[ \t]*([^\r\n]*)$/gm)];
+  const paths = [...text.matchAll(/^Path:[ \t]*([^\r\n]*)$/gm)];
+  if (labels.length !== 1 || paths.length !== 1) return null;
+  const label = labels[0][1].trim(), path = paths[0][1].trim();
+  const name = / \(([^()]+)\)$/.exec(label)?.[1] ?? label;
+  return validProfile(name) && path ? { name, path } : null;
+}
 
 function currentModel(status) {
   const text = stripVTControlCharacters(status);
-  const models = [...text.matchAll(/^\s*Model:\s*([\w][\w.:/-]{0,120})\s*$/gm)];
-  const providers = [...text.matchAll(/^\s*Provider:[ \t]*([^\r\n]*)$/gm)];
+  const models = [...text.matchAll(/^[ \t]*Model:[ \t]*([^\r\n]*)$/gm)];
+  const providers = [...text.matchAll(/^[ \t]*Provider:[ \t]*([^\r\n]*)$/gm)];
+  const model = models[0]?.[1].trim();
   if (models.length !== 1 || providers.length !== 1 || providers[0][1].trim() !== 'ChatGPT or Codex Subscription'
-      || /^(auto|unknown|default|none)$/i.test(models[0][1])) return null;
-  return models[0][1];
+      || !/^\w[\w.:/-]{0,120}$/.test(model) || /^(auto|unknown|default|none)$/i.test(model)) return null;
+  return model;
 }
 
 /** Stream text is provisional. Only accept one successful terminal result without any tool events. */
@@ -25,7 +38,8 @@ export function hermesReplyReader(model) {
       let event;
       try { event = JSON.parse(line); } catch { rejected = true; return; }
       if (result) rejected = true;
-      if (!started && event?.type === 'system' && event.subtype === 'init' && event.model === model) started = true;
+      if (!started && event?.type === 'system' && event.subtype === 'init' && event.model === model
+          && (event.provider === undefined || event.provider === provider)) started = true;
       else if (started && event?.type === 'result') result = event;
       else if (!started || event?.type !== 'text') rejected = true;
     },
@@ -37,10 +51,13 @@ export function hermesReplyReader(model) {
   };
 }
 
-export function hermesReply({ settings = {}, home, probe = cliOutput }) {
+export function hermesReply({ settings = {}, home, probe = cliOutput, build = cliDriver }) {
   const command = ['hermes'];
-  const configured = settings.tier === 0 && settings.repliesOnly === true && !settings.command;
-  let model;
+  const { model: requestedModel, profile: requestedProfile } = settings;
+  const configured = settings.tier === 0 && settings.repliesOnly === true && !settings.command
+    && (requestedProfile === undefined || validProfile(requestedProfile));
+  // Bind once. A periodic health check can report failure but cannot clear or replace an approved selection.
+  let approved;
   const refuse = () => { throw new Refused('Hermes requires a supported, signed-in reply-only worker'); };
   const replyAvailable = async version => {
     if (!configured || process.env.HERMES_TUI_GATEWAY_URL) return false;
@@ -49,14 +66,33 @@ export function hermesReply({ settings = {}, home, probe = cliOutput }) {
       return verified.test(detail);
     } catch { return false; }
   };
-  const driver = cliDriver({
+  async function signedIn() {
+    if (!configured || process.env.HERMES_TUI_GATEWAY_URL) return false;
+    const root = process.env.HERMES_HOME;
+    try {
+      const active = probe(command, ['profile']).then(currentProfile);
+      const profile = approved?.profile ?? (await active)?.name;
+      if (!profile || (requestedProfile !== undefined && profile !== requestedProfile)) return false;
+      const [selected, status, auth] = await Promise.all([
+        active, probe(command, ['-p', profile, 'status']), probe(command, ['-p', profile, 'auth', 'status', provider]),
+      ]);
+      const model = currentModel(status);
+      const states = [...stripVTControlCharacters(auth).matchAll(/^openai-codex:[ \t]*([^\r\n]*)$/gm)];
+      if (selected?.name !== profile || !model || (requestedModel !== undefined && model !== requestedModel)
+          || states.length !== 1 || states[0][1].trim() !== 'logged in' || root !== process.env.HERMES_HOME || process.env.HERMES_TUI_GATEWAY_URL) return false;
+      approved ??= { profile, path: selected.path, model, root };
+      return approved.profile === profile && approved.path === selected.path && approved.model === model && approved.root === root;
+    } catch { return false; }
+  }
+  const driver = build({
     harness: 'hermes', confined: false, command, home,
     plan(task, session, reply) {
-      if (!model || task.replyOnly !== true || session || reply) refuse();
+      if (!approved || task.replyOnly !== true || session || reply || process.env.HERMES_TUI_GATEWAY_URL || process.env.HERMES_HOME !== approved.root) refuse();
+      const { model, profile } = approved;
       const clean = Object.fromEntries(Object.keys(process.env).filter(name => /^HERMES_(?!HOME$)/i.test(name)).map(name => [name, undefined]));
       return {
         reader: hermesReplyReader(model), input: task.prompt,
-        args: ['chat', '--oneshot', '--safe-mode', '--ignore-rules', '--ignore-user-config', '--quiet', '--format', 'stream-json',
+        args: ['-p', profile, 'chat', '--oneshot', '--safe-mode', '--ignore-rules', '--ignore-user-config', '--quiet', '--format', 'stream-json',
           '--provider', provider, '--model', model, '--reasoning', 'low', '--source', 'tool', '--max-turns', '1',
           '--toolsets=context_engine', '--query-file', '-'],
         env: { ...clean, HERMES_NONINTERACTIVE: '1', HERMES_DISABLE_LAZY_INSTALLS: '1', HERMES_YOLO_MODE: '0', HERMES_ACCEPT_HOOKS: '0',
@@ -66,25 +102,17 @@ export function hermesReply({ settings = {}, home, probe = cliOutput }) {
   });
   return {
     ...driver,
-    replyAvailable,
+    replyAvailable, signedIn,
+    get replyModel() { return approved?.model; },
+    get replyProfile() { return approved?.profile; },
     async start(task) {
-      // Reject task launches before the shared driver can create a worktree. Check for upgrades since the heartbeat.
+      // Revalidate immediately before launch. cliDriver needs the original task for its lease and cancellation checks.
       if (!configured || task?.replyOnly !== true || task.action_tier !== 0 || task.target_mode !== 'fresh' || task.workspace || task.session_id
-          || task.reply || typeof task.prompt !== 'string' || !task.prompt.trim() || !model || !await replyAvailable()) refuse();
+          || task.reply || typeof task.prompt !== 'string' || !task.prompt.trim() || !approved) refuse();
+      const [supported, authenticated] = await Promise.all([replyAvailable(), signedIn()]);
+      if (!supported || !authenticated) refuse();
       return driver.start(task);
     },
     resume: async () => refuse(),
-    async signedIn() {
-      model = null;
-      if (!configured || process.env.HERMES_TUI_GATEWAY_URL) return false;
-      try {
-        const selected = currentModel(await probe(command, ['status']));
-        if (!selected || settings.model && selected !== settings.model) return false;
-        const state = stripVTControlCharacters(await probe(command, ['auth', 'status', provider]));
-        if (!/^openai-codex: logged in\s*$/m.test(state)) return false;
-        model = selected;
-        return true;
-      } catch { return false; }
-    },
   };
 }
