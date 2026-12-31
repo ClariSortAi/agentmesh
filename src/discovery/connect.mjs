@@ -30,9 +30,11 @@ async function byCommand({ command, check, settings = [], add }, { label, path, 
     connected = false; // It says so with an exit code when there is no such server.
   }
   if (command === 'opencode') {
-    const dirs = [join(process.env.XDG_CONFIG_HOME || join(home, '.config'), 'opencode'), process.env.OPENCODE_CONFIG_DIR].filter(Boolean);
+    // A separately selected home must not inherit the host account's configuration files.
+    const profile = home === homedir() ? process.env : {};
+    const dirs = [join(profile.XDG_CONFIG_HOME || join(home, '.config'), 'opencode'), profile.OPENCODE_CONFIG_DIR].filter(Boolean);
     settings = settings.flatMap(file => file.startsWith('~/.config/opencode/') ? dirs.map(dir => join(dir, file.slice('~/.config/opencode/'.length))) : [file]);
-    if (process.env.OPENCODE_CONFIG) settings.push(process.env.OPENCODE_CONFIG);
+    if (profile.OPENCODE_CONFIG) settings.push(profile.OPENCODE_CONFIG);
   }
   connected ||= settings.map(file => file.replace(/^~/, () => home)).some(file => existsSync(file) && /"agentmesh"\s*:/.test(readFileSync(file, 'utf8')));
   return { connected, connect: async () => { await call(fill(add, env, server)); } };
