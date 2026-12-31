@@ -163,6 +163,10 @@ export function conversations(db, { home, now = Date.now(), includeOwner = false
   const receipts = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='direct_asks'").get();
   const rows = db.prepare(`SELECT m.id,m.at,m.sender,m.recipient,m.re,m.thread,m.community,m.trust_level,k.at AS picked
     ${receipts ? ",d.received_at AS received,q.failed_at,w.started,w.agent AS responder,w.ended,w.until,json_extract(q.route,'$.status') IN ('automatic','queued') AS automatic" : ''}
+    ${receipts && includeOwner ? `,CASE WHEN json_extract(q.route,'$.status')='queued'
+      THEN CASE WHEN json_extract(q.route,'$.code')='next_poll' THEN 'poll' ELSE 'turn' END END AS queued,
+      CASE WHEN json_extract(q.route,'$.live.kind') IN ('grok-webhook','mcp-webhook')
+      THEN json_extract(q.route,'$.webhookAcceptedAt') END AS accepted` : ''}
     ${receipts && includeRegistered ? ",json_extract(q.route,'$.live.kind') AS listener,json_extract(q.route,'$.sentVia') AS sentVia,json_extract(q.route,'$.pickedVia') AS pickedVia" : ''}
     FROM messages m JOIN communities c ON c.name=m.community AND c.restricted=0
     LEFT JOIN ingested_keys k ON k.key='wake:'||m.recipient||':'||m.id
@@ -189,6 +193,11 @@ export function conversations(db, { home, now = Date.now(), includeOwner = false
     const forward = related && !reply && previous.step.to === from && to !== previous.step.from;
     const step = index('m' + m.id, from, to, m.at, reply ? 'reply' : forward ? 'handoff' : 'request', { post: m.id });
     if (number(m.picked) && m.picked >= m.at && m.picked <= now) step.picked = m.picked;
+    // Only the owner's feed carries the initial queue and webhook acknowledgement.
+    // Neither is evidence of pickup. Reject receipts outside this request's lifetime.
+    if (m.queued) step.queued = m.queued;
+    if (m.responder === to && number(m.started) && m.started >= m.at && number(m.accepted)
+        && m.accepted >= m.started && m.accepted <= (step.picked ?? now)) step.webhookAcceptedAt = m.accepted;
     // Coverage needs an actual reservation by this recipient. A route prediction or
     // an inbox read is insufficient. Keep dispatcher data out of viewer feeds.
     if (includeRegistered && m.automatic && m.responder === to && number(m.started)
@@ -201,7 +210,7 @@ export function conversations(db, { home, now = Date.now(), includeOwner = false
     const group = related ? previous.group : { key: step.k, type: 'post', thread: m.thread, events: [], updated: m.at };
     if (!related) groups.push(group);
     group.events.push(step);
-    group.updated = Math.max(group.updated, m.at, step.picked ?? 0);
+    group.updated = Math.max(group.updated, m.at, step.webhookAcceptedAt ?? 0, step.picked ?? 0);
     if (related && reply && number(m.received) && m.received >= m.at && m.received <= now) {
       group.events.push(index('received', to, null, m.received, 'received', { parent: step.k }));
       group.updated = Math.max(group.updated, m.received);

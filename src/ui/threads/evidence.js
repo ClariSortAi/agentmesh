@@ -68,7 +68,8 @@ function showEvidence(g) {
       if(d.route&&Object.hasOwn(delivery,d.route.status)){
         const via=({'grok-webhook':'Grok Bot webhook','mcp-events':'MCP Events','mcp-webhook':'MCP Events webhook',terminal:'Terminal',receive:'Connected client',codex:'Codex session','claude-code':'Claude Code session'})[d.route.listener];
         heading.replaceChildren(d.route.transport||via||'Original delivery');
-        if(d.route.listener!=='receive'||d.route.status!=='automatic')heading.append(deliveryLabel(d.route.status));
+        if(d.route.status==='queued')heading.append(span('delivery queued',ic('clock-3'),'Queued at send'));
+        else if(d.route.listener!=='receive'||d.route.status!=='automatic')heading.append(deliveryLabel(d.route.status));
       }
       if(d.standalone){
         put('Reply from '+nameOf(d.standalone.from),d.standalone.body,d.standalone.post);
@@ -87,7 +88,7 @@ function showEvidence(g) {
           else if(original&&first.picked)note(nameOf(q.to)+' picked up #'+q.post+'. No reply yet.');
           else if(accepted)note('Waiting for '+nameOf(q.to)+' to open the request.');
           else if(original&&d.route?.status==='check-in')note('Waiting for '+nameOf(q.to)+' to check its inbox.');
-          else if(original&&d.route?.status==='queued')note('Queued at send time. No pickup recorded yet.');
+          else if(original&&d.route?.status==='queued')note(first.queued==='poll'?'Waiting for '+nameOf(q.to)+' to check for questions.':'Waiting for '+nameOf(q.to)+' to pick up the question.');
           else note('No reply from '+nameOf(q.to)+' linked to #'+q.post+'.');
         }
       }

@@ -28,7 +28,7 @@ $('list').onclick=e=>{
     const entry=list.find(x=>x.id===b.dataset.pick);
     if(entry) {
       const age=Number($('age').value);
-      const match=matchingEvent(entry.g,$('source').value,$('target').value,age?frame.checked-age*86400000:0);
+      const match=matchingEvent(entry.g,$('source').value,$('target').value,age?frame.checked-age*86400000:0,$('outcome').value);
       if(match)step=toStory(entry).events.findIndex(m=>m.id===match.k);
     }
   }

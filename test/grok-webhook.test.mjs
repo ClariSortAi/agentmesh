@@ -1,7 +1,8 @@
 // Real SQLite transitions behind the local Grok Bot CLI. Never start a remote routine in CI.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { answer, routeFor, sendAsk } from '../src/core/ask.mjs';
@@ -11,6 +12,7 @@ import { claimLive, closeLive, openLive, recordWebhookAcceptance } from '../src/
 import { digest } from '../src/core/work-routes.mjs';
 import { grokRequest, startGrokWebhook } from '../src/drivers/grok-webhook.mjs';
 import { conversations } from '../src/edges/conversations.mjs';
+import { screenFrame } from '../src/edges/viewer-frame.mjs';
 import { inspectConversation } from '../src/edges/inspect.mjs';
 
 const client = { me: 'reviewer' };
@@ -38,6 +40,12 @@ test('Grok routing requires an exact live reservation, explicit CLI read, matchi
   assert.ok(before <= accepted && accepted <= Date.now());
   assert.equal(recordWebhookAcceptance(db, bot, slot, id), false);
   assert.equal(inspect().state, 'sent');
+  const owner = () => conversations(db, { includeOwner:true });
+  const pending = owner().items.find(g => g.key === 'm'+id);
+  assert.equal(pending.events[0].webhookAcceptedAt, accepted);
+  assert.equal(pending.events[0].picked, undefined);
+  assert.equal(pending.updated, accepted);
+  assert.doesNotMatch(JSON.stringify(screenFrame(owner())), /webhookAcceptedAt/);
   assert.doesNotMatch(JSON.stringify(conversations(db)), /webhookAcceptedAt/);
   assert.equal((await answer(db,client,{id})).route.webhookAcceptedAt,undefined);
   assert.equal(nextMail(db, bot.me), undefined);
@@ -69,6 +77,18 @@ test('Grok routing requires an exact live reservation, explicit CLI read, matchi
   assert.equal(result.reply.body, reply.body);
   assert.equal((await answer(db, client, { id, received: sent.id })).state, 'received');
   assert.equal(inspect().route.webhookAcceptedAt, accepted);
+  // Even when several steps fall in the same millisecond, the latest step is
+  // the caller's receipt. Delivery updates do not add a second directed path.
+  const view = owner(), group = view.items.find(g => g.key === 'm'+id);
+  const model = readFileSync(new URL('../src/ui/threads/model.js',import.meta.url),'utf8');
+  const {story,matchingEvent} = runInNewContext(model+'\nframe=view; ({story:toStory(asEntry(group)),matchingEvent})',
+    {isRemoteViewer:true,matchMedia:()=>({}),view,group});
+  assert.equal(matchingEvent(group,client.me,bot.me,0,'delivered').post,id);
+  assert.equal(matchingEvent(group,bot.me,client.me,0,'delivered'),undefined);
+  assert.equal(matchingEvent(group,bot.me,client.me,0,'').post,sent.id);
+  assert.equal(matchingEvent(group,'','',group.updated+1,'delivered'),undefined);
+  assert.deepEqual([...story.events.map(e=>e.kind)], ['request','webhook','picked','reply','received']);
+  assert.deepEqual([...story.events.filter(e=>e.to).map(e=>e.from)], [client.me,bot.me]);
   closeLive(db, bot, slot);
   assert.equal(routeFor(db, client, input).status, 'check-in');
 });

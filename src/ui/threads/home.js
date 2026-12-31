@@ -147,8 +147,8 @@ function homeExchanges(){
       const end=received||replies.at(-1)||g.events.findLast(e=>e.parent===ask.k&&['failed','unconfirmed','handoff'].includes(e.kind));
       if(end?.kind==='handoff')continue;
       const state=received?'delivered':replies.length?'answered':end?.kind||(ask.picked?'picked':'sent');
-      const eventId=end?.k||(ask.picked?'p'+ask.post:ask.k);
-      rows.push({...entry,first:ask,state,eventId,updated:end?.at||ask.picked||ask.at});
+      const eventId=end?.k||(ask.picked?'p'+ask.post:ask.webhookAcceptedAt?'w'+ask.post:ask.k);
+      rows.push({...entry,first:ask,state,eventId,updated:end?.at||ask.picked||ask.webhookAcceptedAt||ask.at});
     }
   }
   return rows.sort((a,b)=>b.updated-a.updated);
@@ -262,7 +262,7 @@ function exchangeRow(entry){
   // Preserve the direction of the original request. A cancellation, a failed
   // delivery or a request for input never counts as a returned answer.
   const pair=span('pair',span('',nameOf(first.from)),ic('arrow-right'),span('sr',' to '),span('',nameOf(first.to)));
-  const result=entry.overdue?'No recent update':first.to==='owner'&&state==='sent'?'Sent to you':outcomes[state]||'Recorded';
+  const result=entry.overdue?'No recent update':first.to==='owner'&&state==='sent'?'Sent to you':progressLabel(state,first)||'Recorded';
   const status=span('agentState',span('',result),homeClock(updated));
   const action=btn('feedRow',pair,span('currentWork',entry.title),status,ic('chevron-right'));
   action.dataset.homeFocus='thread:'+entry.id+':'+first.k;action.title='Open '+entry.title;

@@ -3,11 +3,18 @@
 let meshFocus='', meshOrder=[], meshDigest='';
 const transferKinds=new Set(['request','task','revised','handoff','reply','replied']);
 const hasRoute=e=>!e.system&&e.from&&e.to&&e.from!==e.to&&(e.reply===true||transferKinds.has(e.kind));
-const meshSender=e=>e.system?(releaseStates.has(e.kind)?'Publisher':'System'):nameOf(e.from);
+function meshSender(e,g){
+  if(e.kind==='webhook')return nameOf(e.from)+' webhook';
+  if(e.kind==='received'&&e.parent){
+    const reply=g.events.find(step=>step.k===e.parent&&step.to===e.from);
+    if(reply)return nameOf(e.from)+' · '+nameOf(reply.from);
+  }
+  return e.system?(releaseStates.has(e.kind)?'Publisher':'System'):nameOf(e.from);
+}
 function meshIncludes({entry,step}) {
   if(!meshFocus)return true;
   if(hasRoute(step))return step.from===meshFocus||step.to===meshFocus;
-  if(step.system)return entry.people.includes(meshFocus);
+  if(step.system&&step.kind!=='webhook')return entry.people.includes(meshFocus);
   if(step.from===meshFocus)return true;
   // A receipt belongs to its parent transfer, never to another leg of the same thread.
   const parent=entry.g.events.find(e=>e.k===step.parent);
@@ -46,12 +53,8 @@ function meshStatus(healthy) {
 function meshActivity(){
   const events=[];
   for(const entry of list){
-    const g=entry.g;
-    for(let i=g.events.length-1;i>=0;i--) {
-      const step=g.events[i];
-      if(step.picked)events.push({entry,step:{at:step.picked,k:'p'+step.post,parent:step.k,post:step.post,from:step.to,kind:'picked'}});
-      events.push({entry,step});
-    }
+    const steps=timeline(entry.g);
+    for(let i=steps.length-1;i>=0;i--)events.push({entry,step:steps[i]});
   }
   // Sort newest first, preserving the recorded order for simultaneous receipts.
   return events.sort((a,b)=>b.step.at-a.step.at);
@@ -120,10 +123,7 @@ function drawMesh(added=[]) {
     // even when the same route appears several times in one refresh.
     const prior=links.get(key);
     if(!prior)links.set(key,{e,highlight,fresh,pending});
-    else {
-      prior.highlight ||= highlight;
-      if(!prior.pending)prior.fresh ||= fresh;
-    }
+    else prior.highlight ||= highlight;
   }
   const focused=document.activeElement?.dataset?.member;
   const points=new Map(names.map((a,i)=>[a,meshPosition(i,names.length).map((n,j)=>n*(j?5:7))]));
@@ -149,7 +149,7 @@ function drawMesh(added=[]) {
   $('meshHeading').textContent=meshFocus?nameOf(meshFocus):'Latest activity';
   const rows=selectedEvents.slice(0,60).map(({step:e,entry},i)=>{
     const info=explain(entry.g,e);
-    const subject=meshSender(e);
+    const subject=meshSender(e,entry.g);
     const labelLine=span('netPair',subject,e.to?ic('arrow-right'):null,e.to?nameOf(e.to):null);
     const when=dayLabel(e.at)===dayLabel(frame.checked)?moment(e.at):dayLabel(e.at);
     const row=btn('netRow',span('netMeta',labelLine,el('time','',when)),span('netEvent',info.headline+(sourceCount(entry.g)&&e===entry.g.events.at(-1)?' · '+sourceLabel(entry.g):'')),span('netTopic',entry.title));
@@ -165,7 +165,7 @@ function drawMesh(added=[]) {
   if(added.length&&$('meshLog').scrollTop<90)$('meshLog').scrollTop=0;
   if(last){
     const {entry,step}=last;
-    $('meshLatest').textContent=meshSender(step)+(step.to?' → '+nameOf(step.to):'')+' · '+explain(entry.g,step).headline;
+    $('meshLatest').textContent=meshSender(step,entry.g)+(step.to?' → '+nameOf(step.to):'')+' · '+explain(entry.g,step).headline;
   } else $('meshLatest').textContent='Waiting for traffic';
 }
 function refreshMesh(changed,added=[]) {

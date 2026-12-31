@@ -104,12 +104,49 @@ const outcomes = {
   pending:'Request sent',ready:'Return pending',delivered:'Return confirmed',answered:'Reply recorded',response:'Standalone reply',unconfirmed:'Return unconfirmed',
   timeout:'Timed out',forwarded:'Handed off',sent:'Sent',picked:'Picked up'
 };
+const queuedLabel=reason=>reason==='poll'?'Queued for next check':'Queued';
+function progressLabel(state,first) {
+  if(state==='sent'){
+    if(first.webhookAcceptedAt)return 'Webhook accepted';
+    if(first.queued)return queuedLabel(first.queued);
+  }
+  return outcomes[state];
+}
+// Use the same ordered receipts in the map, live updates and conversation.
+// Equal timestamps retain the hub's post order, including pickup before reply.
+function timeline(g) {
+  if(g.type!=='post')return g.events;
+  const events=[];
+  for(const step of g.events){
+    events.push(step);
+    if(step.webhookAcceptedAt)events.push({k:'w'+step.post,kind:'webhook',from:step.to,system:true,parent:step.k,at:step.webhookAcceptedAt});
+    if(step.picked)events.push({k:'p'+step.post,kind:'picked',from:step.to,parent:step.k,at:step.picked});
+  }
+  return events.sort((a,b)=>a.at-b.at);
+}
+// Confirmed returns prove a call in the original direction. In the unfiltered
+// history a reply is also traffic in the opposite direction.
+function matchingEvent(g,from,to,since,outcome) {
+  const matches=x=>(!from||x.from===from)&&(!to||x.to===to);
+  if(outcome==='delivered'||outcome==='verified'){
+    const first=g.events[0];
+    if(!matches(first))return;
+    const confirmed=g.events.some(e=>{
+      if(e.at<since||!['received','verified'].includes(e.kind))return false;
+      if(g.type!=='post')return true;
+      return e.from===first.from&&g.events.some(r=>r.k===e.parent&&r.parent===first.k&&
+        r.kind==='reply'&&r.from===first.to&&r.to===first.from);
+    });
+    return confirmed?first:undefined;
+  }
+  return timeline(g).findLast(x=>x.at>=since&&((!from&&!to)||x.to)&&matches(x));
+}
 function asEntry(g) {
   const start = g.events[0], people = [...new Set(g.events.flatMap(e=>[e.from,e.to]).filter(Boolean))];
   const who = nameOf(start.from) + ' → ' + nameOf(start.to);
   const title = g.label || (direct(g) ? (g.type === 'call' ? 'Direct call' : 'Second opinion') :
     g.type === 'work' ? 'Check #'+start.post+' · '+nameOf(start.to) : g.type === 'task' ? 'Task for ' + nameOf(start.to) : start.kind === 'reply' ? 'Reply #' + start.post :
-    (start.picked ? 'Request #' : 'Message #') + start.post);
+    (start.picked || start.queued || start.webhookAcceptedAt ? 'Request #' : 'Message #') + start.post);
   const tag = direct(g) ? 'Direct connector' : 'Thread #' + g.thread;
   return { id:g.key, title, tag, people, g, who, label:ago(g.updated) };
 }
@@ -130,7 +167,10 @@ function explain(g, step) {
     canceled:['Canceled','The request was withdrawn.','A late answer cannot settle this question.','hold'],
     failed:['Check blocked',worker+' could not finish the check.','Review the question before retrying.','fail']
   }[step.kind];
-  const detail = check || {
+  const detail = check || (step.queued && [
+    queuedLabel(step.queued),a+' queued a question for '+b+'.',
+    step.queued==='poll'?'The receiver checks for new questions periodically.':'The question is waiting for an available turn.'
+  ]) || {
     request: [call ? 'Request sent' : 'Message sent',
       call ? a+' requested '+(g.type==='second-opinion'?'a second opinion':'a direct response')+' from '+b+'.' : a+' sent a message to '+b+'.',
       call ? 'The connector recorded the outgoing request.' : 'The hub saved this message. A reply to this exact request will appear here.'],
@@ -138,6 +178,7 @@ function explain(g, step) {
     handoff: ['Request handed off',a+' asked '+b+' to help'+(ref?' with #'+ref:'')+'.','This is a new destination. The original request still needs its own answer.'],
     reply: [call?'Answer ready':'Reply recorded',call?a+' returned an answer to the connector.':a+' replied to '+b+(ref?' on #'+ref:'')+'.',
       call ? 'The answer was ready after '+duration+'. A return receipt confirms delivery.' : 'The reply is linked'+(ref?' to #'+ref:'')+'. The hub cannot tell whether the recipient used it.',call?'hold':'ok'],
+    webhook: ['Webhook accepted','The webhook accepted the question for '+nameOf(step.from)+'.','Waiting for '+nameOf(step.from)+' to open the request.'],
     picked: ['Picked up',a+' picked up the request.','An answer has yet to arrive.'],
     claimed: ['Task claimed',a+'’s worker claimed the task.','The worker holds a lease on this task.'],
     accepted: ['Request accepted',a+' acknowledged the request.','The connector acknowledged the handoff. The answer is still pending.'],
@@ -224,19 +265,12 @@ function checkStory(entry) {
 }
 function toStory(entry) {
   if(entry.g.type==='work')return checkStory(entry);
-  const g = entry.g, first = g.events[0], events = [];
+  const g = entry.g, first = g.events[0];
   const ids = new Set(g.events.map(x => x.k));
-  for (const step of g.events) {
-    const e = { id:step.k, from:step.from, to:step.to, at:step.at, time:moment(step.at), kind:step.kind, post:step.post, system:step.system===true,
-      parent:ids.has(step.parent) ? step.parent : null, isReply:step.kind === 'reply' || step.reply === true, ...explain(g,step) };
-    events.push(e);
-    if (step.picked) {
-      const picked = { kind:'picked',from:step.to,at:step.picked };
-      events.push({ ...picked, id:'p'+step.post, parent:step.k, time:moment(step.picked), ...explain(g,picked) });
-    }
-  }
-  // The order of forum posts comes from their monotonic IDs. Equal times never reverse replies.
-  if (g.type === 'post') events.sort((a,b)=>a.at-b.at || (a.post || Infinity)-(b.post || Infinity));
+  const events = timeline(g).map(step => ({
+    id:step.k, from:step.from, to:step.to, at:step.at, time:moment(step.at), kind:step.kind, post:step.post, system:step.system===true,
+    parent:ids.has(step.parent) ? step.parent : null, isReply:step.kind === 'reply' || step.reply === true, ...explain(g,step)
+  }));
   const topic = g.label || (g.type === 'second-opinion' ? 'A second opinion from '+nameOf(first.to) :
     g.type === 'call' ? 'Direct call to '+nameOf(first.to) : g.type === 'task' ? entry.title : entry.who);
   return { record:g, connector:direct(g)||g.type==='work', actors:entry.people, events, topic, date:stamp(first.at) };

@@ -123,11 +123,10 @@ function receive(view) {
     }
     drawList();
   } else if(changed) {
-    const seen=new Map(before.map(g=>[g.key,new Set(g.events.flatMap(e=>e.picked?[e.k,'p'+e.post]:[e.k]))]));
+    const seen=new Map(before.map(g=>[g.key,new Set(timeline(g).map(e=>e.k))]));
     const added=[];
-    for(const g of view.items)for(const e of g.events) {
+    for(const g of view.items)for(const e of timeline(g)) {
       if(!seen.get(g.key)?.has(e.k)&&(seen.has(g.key)||e.at>=previous.checked-3000))added.push({key:g.key,k:e.k,at:e.at,post:e.post||0});
-      if(e.picked && !seen.get(g.key)?.has('p'+e.post) && e.picked>=previous.checked-3000)added.push({key:g.key,k:'p'+e.post,at:e.picked,post:e.post});
     }
     // The hub already orders each exchange. Acknowledgements have no post ID and may share a reply's timestamp.
     added.sort((a,b)=>a.at-b.at);

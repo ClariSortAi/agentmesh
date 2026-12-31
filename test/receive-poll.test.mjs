@@ -7,6 +7,7 @@ import { MAX_HOPS, claimWake, nextMail, register } from '../src/core/forum.mjs';
 import { activeReceivers, expireLive, openLive } from '../src/core/live.mjs';
 import { messageRoute } from '../src/core/routing.mjs';
 import { defineCommunity } from '../src/core/scopes.mjs';
+import { conversations } from '../src/edges/conversations.mjs';
 import { digest } from '../src/core/work-routes.mjs';
 import { askCall } from '../src/protocols/ask.mjs';
 import { listening, serveHub } from '../src/protocols/http.mjs';
@@ -42,6 +43,10 @@ test('a private HTTP continuation reserves only one new question across calls', 
   assert.throws(() => sendAsk(db, caller, { ...question, expected: 'automatic' }), /queued/);
   const sent = sendAsk(db, third, { ...question, expected: 'queued' });
   assert.equal(sent.route.code, 'next_poll');
+  const queued = conversations(db, { includeOwner:true }).items.find(g=>g.key==='m'+sent.id);
+  assert.equal(queued.events[0].queued, 'poll');
+  assert.equal(queued.events[0].picked, undefined);
+  assert.equal(conversations(db).items.find(g=>g.key===queued.key).events[0].queued,undefined);
   assert.equal(sent.route.live.kind, 'receive');
   assert.equal(routeFor(db, caller, question).status, 'check-in');
   assert.equal(db.prepare('SELECT count(*) AS n FROM wakes').get().n, 0);

@@ -1,8 +1,3 @@
-// When directions are filtered, open the precise handoff that matched. A later
-// acknowledgement in the same thread must not point the arrow the other way.
-function matchingEvent(g,from,to,since) {
-  return g.events.findLast(x=>x.at>=since && ((!from && !to) || x.to) && (!from || x.from===from) && (!to || x.to===to));
-}
 function filteredEntries() {
   const q = $('query').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const from = $('source').value, to = $('target').value, age = Number($('age').value);
@@ -16,10 +11,11 @@ function filteredEntries() {
       if ($('outcome').value==='sources' && !sourceCount(g)) return false;
       if ($('outcome').value==='verified' && (g.type!=='work' || g.state!=='verified')) return false;
       const since = age ? frame.checked - age * 86400000 : 0;
-      if (!matchingEvent(g,from,to,since)) return false;
+      if (!matchingEvent(g,from,to,since,$('outcome').value)) return false;
     }
-    const index = [e.title,e.tag,e.label,...e.people,...e.people.map(nameOf),g.state,g.type,outcomes[g.state],
-      ...g.events.flatMap(m=>[m.post && '#'+m.post,m.kind,m.summary])].join(' ').toLowerCase();
+    if (!q.length) return true;
+    const index = [currentHost.search?.(g),e.title,e.tag,e.label,...e.people,...e.people.map(nameOf),g.state,g.type,progressLabel(g.state,g.events[0]),
+      ...timeline(g).flatMap(m=>[m.post && '#'+m.post,m.kind,m.summary])].join(' ').toLowerCase();
     return q.every(part=>index.includes(part));
   });
 }
@@ -45,9 +41,9 @@ function threadButton(e) {
   const bottom = span('bottomLine',saved.has(e.id)?ic('bookmark'):null,span('people', e.people.map(nameOf).join(' · ')));
   const b = btn('threadItem',line,el('strong','',e.title),bottom);
   const state = e.g.state;
-  const status = span('threadState'+(needs.has(state)||state==='ready'?' attention':ongoing(e.g)?' ongoing':returned.has(state)?' returned':''),outcomes[state]);
+  const status = span('threadState'+(needs.has(state)||state==='ready'?' attention':ongoing(e.g)?' ongoing':returned.has(state)?' returned':''),progressLabel(state,e.g.events[0]));
   const family=workFamily(e.g);
-  const steps=family.reduce((n,g)=>n+g.events.length,0);
+  const steps=family.reduce((n,g)=>n+timeline(g).length,0);
   if(sourceCount(e.g))status.append(span('steps',sourceLabel(e.g)));
   else if(steps>1)status.append(span('steps',steps+' events'));
   b.append(status);
@@ -98,7 +94,7 @@ function updateHead() {
   $('crumbName').textContent=selected?.title||'Get started';
   $('crumbLabel').textContent = tab==='history'?'History':tab==='saved'?'Saved':'Conversations';
   for (const id of ['mobileMap','toggleRight','save']) $(id).hidden = !story;
-  document.title=(selected?.title ? selected.title+' · ' : '')+(isRemoteViewer?'Remote viewer · ':'')+'AgentMesh';
+  document.title=viewerHome?'Remote viewer · AgentMesh':(selected?.title ? selected.title+' · ' : '')+(isRemoteViewer?'Remote viewer · ':'')+'AgentMesh';
   saveState();
 }
 function author(m) {

@@ -42,14 +42,12 @@ function messages(db, g) {
   };
   const [first] = g.events;
   const pairs = exchanges(g);
-  const direct = db.prepare(`SELECT json_extract(route,'$.status') AS status, json_extract(route,'$.live.kind') AS listener,
-      json_extract(route,'$.webhookAcceptedAt') AS webhookAcceptedAt
+  const direct = db.prepare(`SELECT json_extract(route,'$.status') AS status, json_extract(route,'$.live.kind') AS listener
     FROM direct_asks WHERE request=?`).get(first.post);
-  const at = direct?.webhookAcceptedAt;
   return {
     ...(direct && { route: { status:direct.status, ...(direct.listener && { listener:direct.listener }),
       ...(first.transport && { transport:first.transport }),
-      ...(Number.isSafeInteger(at) && at >= first.at && (!first.picked || at <= first.picked) && { webhookAcceptedAt:at }) } }),
+      ...(first.webhookAcceptedAt && { webhookAcceptedAt:first.webhookAcceptedAt }) } }),
     ...(first.kind === 'reply' && { standalone:note(first) }),
     pairs:pairs.slice(0,10).map(({request,answers}) => ({
       request:note(request), answers:answers.slice(-3).map(note), omitted:Math.max(0,answers.length-3)
