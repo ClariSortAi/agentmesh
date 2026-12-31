@@ -18,21 +18,33 @@ const connect = (home, ...args) => execFileSync(process.execPath, [cli, 'connect
   env: { ...process.env, HOME: home, USERPROFILE: home, AGENTMESH_HOME: basename(home), AGENTMESH_AGENT: 'auto', AGENTMESH_CHANNEL: '1', AGENTMESH_TOKEN: 'omit-me' }
 });
 
-test('connect prints a mergeable six-tool Claude Desktop config, leaving the unflagged path alone', t => {
+const desktopSettings = (home, ...args) => {
+  const steps = connect(home, ...args);
+  assert.match(steps, /claude_desktop_config\.json/);
+  assert.doesNotMatch(steps, /claude mcp add|agentmesh checkin|forum_inbox/);
+  return JSON.parse(steps.slice(steps.indexOf('\n{')));
+};
+const discoverDesktop = (db, name) => db.prepare(`INSERT INTO discovered(id,spot,slot,name,harness,label,pid,started,first_seen,seen)
+  VALUES(?,?,0,?,'claude-desktop','Claude Desktop',1,1,1,1)`).run(name, name, name);
+
+test('connect defaults Claude Desktop to the same six-tool config as explicit messages-only', t => {
   const home = mkdtempSync(join(realpathSync(tmpdir()), 'mesh desktop '));
   t.after(() => rmSync(home, { recursive: true, force: true, maxRetries: 5 }));
+  writeFileSync(join(home, 'mesh.db'), ''); // No discovery table before the first migration.
+  const manual = desktopSettings(home, 'claude-desktop');
   const settings = JSON.parse(connect(home, 'claude-desktop', '--messages-only'));
   assert.deepEqual(settings, { mcpServers: { agentmesh: {
     command: process.execPath, args: [cli, 'mcp', '--messages-only', '--community', 'general'],
     env: { AGENTMESH_AGENT: 'claude-desktop', AGENTMESH_HOME: home }
   } } });
+  assert.deepEqual(manual, settings);
   const db = openDb(join(home, 'mesh.db'));
   try { assert.deepEqual(db.prepare('SELECT name FROM agents').all().map(row => row.name), ['claude-desktop']); }
   finally { db.close(); }
   assert.equal(existsSync(join(home, 'sensors')), false);
-  const full = connect(home, 'claude-desktop');
-  assert.match(full, /claude_desktop_config\.json/);
-  assert.doesNotMatch(full, /--messages-only/);
+  const code = connect(home, 'claude-code');
+  assert.match(code, /claude mcp add --scope user agentmesh -e AGENTMESH_AGENT=auto/);
+  assert.doesNotMatch(code, /--messages-only|claude_desktop_config/);
 });
 
 test('connect refuses ambiguous scopes and unavailable rooms before creating a hub or registering an agent', t => {
@@ -47,28 +59,37 @@ test('connect refuses ambiguous scopes and unavailable rooms before creating a h
   refuse(['client', '--messages-only', '--community', '*'], /Community names/);
   refuse(['client', '--messages-only', '--community', 'unknown'], /No community/);
   refuse(['client', '--messages-only', '--community', 'a', '--community=general'], /only one/);
+  refuse(['claude-desktop', '--community', 'unknown'], /No community/);
+  refuse(['claude-desktop', '--community', 'a', '--community=general'], /only one/);
   assert.equal(existsSync(home), false);
   db = openDb(join(home, 'mesh.db'));
   defineCommunity(db, { name: 'review', members: ['peer'] });
+  discoverDesktop(db, 'claude');
   const version = () => db.prepare('PRAGMA data_version').get().data_version, before = version();
   refuse(['client', '--messages-only', '--community', 'review'], /No community/);
+  refuse(['claude', '--community', 'review'], /No community/);
   writeFileSync(join(home, 'remote.json'), '{}');
   refuse(['client', '--messages-only'], /hub machine/);
+  refuse(['claude-desktop'], /hub machine/);
+  refuse(['claude', '--write'], /hub machine/);
   assert.equal(version(), before);
   assert.equal(db.prepare('SELECT count(*) AS n FROM agents').get().n, 0);
 });
 
-test('messages-only stdio exposes six direct tools in one room, with no side channels', async t => {
+test('a renamed Claude Desktop launches six direct tools in one room, with no side channels', async t => {
   const home = mkdtempSync(join(tmpdir(), 'mesh messages '));
   const db = openDb(join(home, 'mesh.db'));
   defineCommunity(db, { name: 'review', restricted: true, members: ['listener', 'peer'] });
+  discoverDesktop(db, 'listener');
   const client = new Client({ name: 'protocol-check', version: '1' });
   t.after(async () => {
     await client.close();
     db.close();
     rmSync(home, { recursive: true, force: true, maxRetries: 5 });
   });
-  const { agentmesh } = JSON.parse(connect(home, 'listener', '--messages-only', '--community', 'review')).mcpServers;
+  const settings = desktopSettings(home, 'listener', '--community', 'review');
+  assert.deepEqual(settings, JSON.parse(connect(home, 'listener', '--messages-only', '--community', 'review')));
+  const { agentmesh } = settings.mcpServers;
   await client.connect(new StdioClientTransport({ ...agentmesh, env: { ...agentmesh.env, AGENTMESH_CHANNEL: '1' }, stderr: 'ignore' }));
   assert.match(client.getInstructions(), /You are listener in review/);
   const { tools } = await client.listTools();

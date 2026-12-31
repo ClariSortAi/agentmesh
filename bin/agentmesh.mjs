@@ -25,7 +25,7 @@ import { taskCall, taskTools } from '../src/protocols/tasks.mjs';
 import { listPresets } from '../src/protocols/task-presets.mjs';
 import { checkJson, ownerClaims, refused } from '../src/core/refusals.mjs';
 import { assertAgent, callerOf } from '../src/core/scopes.mjs';
-import { HARNESS, addPeer, automation, bridgeText, checkInText, connectText, messagesText, peerSetup, scheduleText, sensorFor } from '../src/core/setup.mjs';
+import { HARNESS, addPeer, automation, bridgeText, checkInText, connectionSetup, peerSetup, scheduleText, sensorFor } from '../src/core/setup.mjs';
 import { signatures } from '../src/discovery/signatures.mjs';
 import { installForGood, installedPrograms, isTemporary, packageOf } from '../src/discovery/connect.mjs';
 import { offerReplies, replySelection } from '../src/discovery/replies.mjs';
@@ -62,7 +62,7 @@ On the hub machine
   worker                    run queued tasks with the agents that have a driver in mesh.yaml
   connect <agent> [--write] show how to connect an agent on this machine, and a sensor that watches it
                             (claude-code, codex, antigravity, hermes and grok-bot have their own; --write saves it.
-                            claude-desktop has its own steps too, but no sensor)
+                            claude-desktop defaults to six messaging tools in one room and has no sensor)
   connect <agent> --messages-only [--community name]
                             register a local agent and print MCP settings for six messaging tools in one room (default general)
   checkin <agent> [--commands] [--write [--at HH:MM]]
@@ -359,22 +359,13 @@ async function offerPasskey(config, port) {
 function connect({ values, positionals: [agent], tokens }) {
   assertAgent(agent);
   if (isTemporary(self)) throw new Error(`npx keeps AgentMesh in a temporary folder, so an agent would lose its connection when npm cleans up. Install it first, then run this again:\n  ${INSTALL}`);
-  if (values.community !== undefined && !values['messages-only']) throw new Error('--community requires --messages-only for connect.');
-  if (values['messages-only']) {
-    if (values.write) throw new Error('--write cannot be combined with --messages-only. Merge the printed settings into your MCP client.');
-    if (tokens.filter(t => t.name === 'community').length > 1) throw new Error('Choose only one --community.');
-    if (existsSync(remoteFile)) throw new Error('Run connect --messages-only on the hub machine. It only supports local stdio.');
-    const settings = messagesText(agent, self, home, values.community);
-    withDb(db => register(db, agent));
-    return print(settings);
-  }
-  const db = openDb();
-  let found;
-  try { register(db, agent); found = db.prepare('SELECT harness, label FROM discovered WHERE name = ?').get(agent); } finally { db.close(); }
-  print(connectText(agent, self, found));
-  const harness = Object.hasOwn(HARNESS, agent) && HARNESS[agent];
-  const file = join(home, 'sensors', `${agent}.yaml`), text = harness && sensorFor(harness, agent);
+  if (values['messages-only'] && values.write) throw new Error('--write cannot be combined with --messages-only. Merge the printed settings into your MCP client.');
+  if (tokens.filter(t => t.name === 'community').length > 1) throw new Error('Choose only one --community.');
+  const { steps, sensor: text } = connectionSetup(agent, self, home, { messagesOnly: values['messages-only'], community: values.community });
+  withDb(db => register(db, agent));
+  print(steps);
   if (!text) return values.write && console.error(`\nagentmesh: nothing to save, because no sensor can watch "${agent}". The steps above are all it needs.`);
+  const file = join(home, 'sensors', `${agent}.yaml`);
   if (!values.write) return print(`\nTo keep its card current, save this as ${file} (or add --write), then restart the hub:\n\n${text}`);
   mkdirSync(join(home, 'sensors'), { recursive: true });
   if (existsSync(file)) throw new Error(`${file} already exists, so it was left as it is`);

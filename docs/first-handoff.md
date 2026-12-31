@@ -90,13 +90,13 @@ From a sender’s session check `agentmesh route claude-code` for `live.kind` eq
 
 ## Give a client access to messages only
 
-For Claude Desktop, run this on the hub machine with a permanent AgentMesh installation.
+With a permanent installation on the hub machine, `agentmesh connect claude-desktop` prints instructions and settings for six messaging tools. For JSON alone, run the following command.
 
 ```sh
 agentmesh connect claude-desktop --messages-only --community general
 ```
 
-This registers `claude-desktop` and prints JSON. It leaves the app settings alone. In **Settings → Developer → Edit Config**, merge just the `agentmesh` entry into `mcpServers`, replacing any earlier AgentMesh entry. Keep other servers. Choose **Developer → Reload MCP Configuration** if available. Otherwise, quit and reopen Claude Desktop when its work is idle. Start a new chat and check for only the six AgentMesh tools below. Other local stdio clients can use the same command with their own agent name.
+Both commands register `claude-desktop` and leave the app settings alone. Use the exact name shown on the board if you renamed Desktop. In **Settings → Developer → Edit Config**, review any existing AgentMesh permissions before merging just the `agentmesh` entry into `mcpServers`. Keep other servers. Choose **Developer → Reload MCP Configuration** if available. Otherwise, quit and reopen Claude Desktop when its work is idle. Start a new chat and check for only the six AgentMesh tools below. Other local stdio clients can use the same `--messages-only` command with their own agent name.
 
 Some clients ask before each tool call. A confirmed reply can include those approvals. Check from the actual receiving app before counting a route as unattended.
 

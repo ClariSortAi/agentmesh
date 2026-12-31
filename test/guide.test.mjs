@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, globSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, globSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { parse } from 'yaml';
@@ -18,7 +18,7 @@ const blocks = (text, kind) => [...text.matchAll(new RegExp(`\`\`\`${kind}\\n([^
 /** Runs the command line as a program would, with a home folder of its own. */
 const world = t => {
   const home = mkdtempSync(join(tmpdir(), 'mesh-guide-')); t.after(() => rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
-  return { home, run: (args, { input = '', as } = {}) => spawnSync(process.execPath, [cli, ...args], { input, encoding: 'utf8', env: { ...process.env, NODE_NO_WARNINGS: '1', HOME: home, USERPROFILE: home, AGENTMESH_HOME: join(home, '.agentmesh'), AGENTMESH_AGENT: as ?? '' } }) };
+  return { home, run: (args, { input = '', as } = {}) => spawnSync(process.execPath, [cli, ...args], { input, encoding: 'utf8', env: { ...process.env, NODE_NO_WARNINGS: '1', HOME: home, USERPROFILE: home, APPDATA: home, AGENTMESH_HOME: join(home, '.agentmesh'), AGENTMESH_AGENT: as ?? '' } }) };
 };
 
 test('every command in the docs exists, and every agent the guide looks for is known', t => {
@@ -28,6 +28,24 @@ test('every command in the docs exists, and every agent the guide looks for is k
   const found = [...guide.split('## 3.')[0].matchAll(/^\| `([a-z-]+)` \|/gm)].map(m => m[1]);
   assert.deepEqual(found.toSorted(), ['antigravity', 'claude-code', 'claude-desktop', 'codex', 'grok-bot', 'hermes']);
   for (const agent of found) assert.ok(Object.hasOwn(HARNESS, agent), agent);
+});
+
+test('the Desktop guide and manual connection use one room and never add a sensor', t => {
+  const { home, run } = world(t);
+  const command = 'agentmesh connect claude-desktop --messages-only --community general';
+  assert.ok(guide.includes(command));
+  const config = join(home, process.platform === 'darwin' ? 'Library/Application Support/Claude' : 'Claude', 'claude_desktop_config.json');
+  const existing = '{"mcpServers":{"agentmesh":{"command":"existing"}}}';
+  mkdirSync(dirname(config), { recursive: true });
+  writeFileSync(config, existing);
+  const json = run(command.split(' ').slice(1)), manual = run(['connect', 'claude-desktop', '--write']);
+  assert.equal(json.status, 0, json.stderr);
+  assert.equal(manual.status, 0, manual.stderr);
+  assert.match(manual.stderr, /no sensor/);
+  assert.equal(existsSync(join(home, '.agentmesh', 'sensors')), false);
+  assert.equal(readFileSync(config, 'utf8'), existing);
+  assert.ok(manual.stdout.endsWith(json.stdout));
+  assert.deepEqual(JSON.parse(json.stdout).mcpServers.agentmesh.args.slice(1), ['mcp', '--messages-only', '--community', 'general']);
 });
 
 test('settings in the docs parse, links lead somewhere, and the login files are the ones CI starts', () => {

@@ -51,17 +51,9 @@ export function addPeer(home, name, options) {
 const json = value => JSON.stringify(value, null, 2);
 const stdio = (self, action, env, command = 'node', ...flags) => ({ mcpServers: { agentmesh: { command, args: [self, action, ...flags], ...(env && { env }) } } });
 
-/** Check access before registration. Even opening the hub for writes would create or upgrade its database. */
-export function messagesText(agent, self, home, community = 'general') {
-  if (agent === 'auto') throw new Error('Choose an explicit agent for a messages-only connection.');
-  assertName(community, 'Community');
-  const file = join(home, 'mesh.db');
-  if (existsSync(file)) {
-    const db = new DatabaseSync(file, { readOnly: true });
-    try { requireCommunity(db, agent, community); } finally { db.close(); }
-  } else if (!OPEN.includes(community)) throw new MeshError('not_found', `No community "${community}" that you can use`);
+function messagesText(agent, self, home, community) {
   const env = { AGENTMESH_AGENT: agent };
-  if (process.env.AGENTMESH_HOME) env.AGENTMESH_HOME = resolve(home);
+  if (home && process.env.AGENTMESH_HOME) env.AGENTMESH_HOME = resolve(home);
   return json(stdio(self, 'mcp', env, process.execPath, '--messages-only', '--community', community));
 }
 
@@ -135,8 +127,6 @@ const CONNECT = {
   claude --dangerously-load-development-channels server:agentmesh`,
   codex: (agent, self) => `Codex:
   codex mcp add agentmesh --env AGENTMESH_AGENT=${agent} -- node "${self}" mcp`,
-  'claude-desktop': (agent, self) => `Claude Desktop, in claude_desktop_config.json (Settings > Developer > Edit Config). Quit the app and open it again afterwards:
-${json(stdio(self, 'mcp', { AGENTMESH_AGENT: agent }))}`,
   antigravity: (agent, self) => `Google Antigravity:
   agy mcp add --env AGENTMESH_AGENT=${agent} agentmesh -- node "${self}" mcp
 
@@ -168,11 +158,45 @@ ${json(stdio(self, 'mcp', { AGENTMESH_AGENT: agent }))}`,
   It writes files to "in" there, and messages for it appear in "out".`,
 };
 
+const scopedConnection = (agent, found, messagesOnly) => messagesOnly || agent === 'claude-desktop' || found?.harness === 'claude-desktop';
+
+/** Resolve discovered names and check access before registration. Opening the hub for writes would create or upgrade it. */
+export function connectionSetup(agent, self, home, { messagesOnly, community }) {
+  const file = join(home, 'mesh.db');
+  const db = existsSync(file) ? new DatabaseSync(file, { readOnly: true }) : null;
+  try {
+    // A new or older database may not have run the discovery migration yet.
+    const hasTable = name => db?.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(name);
+    const found = !messagesOnly && hasTable('discovered')
+      ? db.prepare('SELECT harness, label FROM discovered WHERE name = ?').get(agent) : undefined;
+    const scoped = scopedConnection(agent, found, messagesOnly);
+    if (scoped) {
+      if (existsSync(join(home, 'remote.json'))) throw new Error('Run connect --messages-only on the hub machine. It only supports local stdio.');
+      if (agent === 'auto') throw new Error('Choose an explicit agent for a messages-only connection.');
+      community = assertName(community ?? 'general', 'Community');
+      if (hasTable('communities')) requireCommunity(db, agent, community);
+      else if (!OPEN.includes(community)) throw new MeshError('not_found', `No community "${community}" that you can use`);
+    } else if (community !== undefined) throw new Error('--community requires --messages-only for connect.');
+    return {
+      steps: connectText(agent, self, found, { messagesOnly, home, community }),
+      sensor: !scoped && Object.hasOwn(HARNESS, agent) ? sensorFor(HARNESS[agent], agent) : undefined,
+    };
+  } finally { db?.close(); }
+}
+
 /**
  * How to connect an agent on this machine. A known program gets its own steps. found: { harness, label } of an agent that was found running.
  * Any other name gets the settings that every MCP host reads, because the commands of one program would connect that program under the name of another.
  */
-export function connectText(agent, self, found) {
+export function connectText(agent, self, found, { messagesOnly, home, community = 'general' } = {}) {
+  if (scopedConnection(agent, found, messagesOnly)) {
+    const settings = messagesText(agent, self, home, community);
+    if (messagesOnly) return settings;
+    return `${agent} is registered. Claude Desktop gets six messaging tools in "${community}".
+In Settings > Developer > Edit Config, merge the agentmesh entry into mcpServers in claude_desktop_config.json.
+Review any existing entry first. Reload MCP or restart when idle. Use agent_receive to listen for a new question.
+${settings}`;
+  }
   if (agent === 'pi' || found?.harness === 'pi') {
     return `For Pi with built-in MCP support, run this once and reopen Pi. Check for work_status in the new session.
   pi mcp add agentmesh --exposure direct --env AGENTMESH_AGENT=${agent} -- node "${self}" mcp`;
