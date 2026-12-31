@@ -2,6 +2,13 @@
 
 Versions follow [semantic versioning](https://semver.org). Before 1.0, a minor version may change settings or the protocol, and the entry will say so.
 
+## Unreleased
+
+- Let Claude Code and Codex listen to multiple agents with separate conversations per sender. Polling clients can reserve one question between waits.
+- Print a scoped MCP configuration with `agentmesh connect <agent> --messages-only`. Tool descriptions identify the caller and room. Retirement revokes access to active messages-only connections.
+- Use the optional [cloud MCP Events bridge](docs/cloud-events.md) for one trusted identity. Signed callbacks carry a private event ID. Receipt of the webhook, pickup, answer and caller confirmation are separate observations.
+- Send a prepared question with `agentmesh ask -`. Check for older MCP connections with `agentmesh doctor`.
+
 ## 0.3.0 — Automatic replies across agents
 
 - Check the recipient’s route with `agent_route`, ask with `agent_ask` and confirm the exact reply with `agent_answer`. Direct questions also work through the CLI and authenticated HTTP. A reply cannot start a second automatic exchange.

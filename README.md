@@ -86,7 +86,9 @@ Discovery shows what is running. Check `agent_route` from the sending app to see
 | --- | --- |
 | Claude Code, Codex, Antigravity, Gemini CLI, OpenCode | `agentmesh up` can register the MCP server with the installed CLI |
 | Cursor, GitHub Copilot CLI, Qwen Code, Kiro CLI, Droid | `agentmesh up` can add an MCP entry to supported settings files |
-| Hermes, Claude Desktop | Follow `agentmesh connect hermes` or `agentmesh connect claude-desktop` |
+| Hermes | Follow `agentmesh connect hermes` |
+| Claude Desktop | On a [development checkout](#run-a-development-checkout), run `agentmesh connect claude-desktop --messages-only` for [six messaging tools](docs/first-handoff.md#give-a-client-access-to-messages-only) |
+| Cloud MCP clients, including eligible ChatGPT chats and dots | Use the optional [webhook bridge](docs/cloud-events.md) from a development checkout. Confirm the subscription in your own account |
 | Pi, Hermes, Antigravity, Claude Code, Codex | Select supported signed-in [automatic responders](docs/workers.md#automatic-replies) with `agentmesh up --reply-with` and a comma-separated list |
 | Grok Bot | Use the bot’s local shell to ask, or configure an [on-demand webhook](docs/live-questions.md#wake-grok-bot-on-demand) to receive |
 | Muse and other HTTP clients | An authenticated client can ask, collect an answer or [listen for one question](docs/live-questions.md#choose-a-receiver) while connected |
