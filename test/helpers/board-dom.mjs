@@ -35,9 +35,10 @@ export async function boardDom(browser, flags, url) {
     }
     return value;
   }
-  const timer = setTimeout(() => {
-    output.destroy(new Error('Chromium timeout during ' + stage + '\n' + errors));
-  }, 22_000);
+  // A cold browser on a shared runner can take longer to launch than to render.
+  // Keep launch time separate from the board's own readiness deadline.
+  const timeout = () => output.destroy(new Error('Chromium timeout during ' + stage + '\n' + errors));
+  let timer = setTimeout(timeout, 35_000);
   async function send(method, params = {}, sessionId) {
     stage = method;
     const id = ++sequence;
@@ -51,11 +52,20 @@ export async function boardDom(browser, flags, url) {
     }
   }
   try {
-    const { targetId } = await send('Target.createTarget', { url:'about:blank' });
+    // Use the blank tab we launched. Creating a second renderer during startup
+    // can stall before Chromium even contacts the test server.
+    let targetId;
+    while (!targetId) {
+      const { targetInfos } = await send('Target.getTargets');
+      targetId = targetInfos.find(info => info.type === 'page' && info.url === 'about:blank')?.targetId;
+      if (!targetId) await sleep(50);
+    }
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
     const page = (method, params) => send(method, params, sessionId);
     await page('Page.enable');
     await page('Page.setLifecycleEventsEnabled', { enabled: true });
+    clearTimeout(timer);
+    timer = setTimeout(timeout, 22_000);
     const { errorText, loaderId } = await page('Page.navigate', { url });
     if (errorText || !loaderId) throw new Error('Board navigation failed: ' + (errorText ?? 'missing loader'));
     stage = 'board document';

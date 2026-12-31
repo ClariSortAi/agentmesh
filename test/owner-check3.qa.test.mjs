@@ -148,8 +148,8 @@ async function setup(t, { disk = false, enrolled = true, sockets = false, reserv
   c.task = waiting(c);
   return c;
 }
-function check(name, fn, options) {
-  test(name, { timeout: 35_000, concurrency: false }, async t => fn(await setup(t, options)));
+function check(name, fn, { timeout = 35_000, ...options } = {}) {
+  test(name, { timeout, concurrency: false }, async t => fn(await setup(t, options)));
 }
 
 async function signIn(c) {
@@ -951,4 +951,4 @@ check('Board XSS | Chromium filters invalid names and escapes display labels', a
   assert.equal((dom.match(/<qa-name\b/gi) ?? []).length, 0);
   assert.deepEqual(changed(before.rights, snapshot(c).rights), []);
   c.t.diagnostic('control | real Chromium DOM: 2 valid names, 2 filtered names, 2 escaped labels, one CSP-hashed script');
-});
+}, { timeout: 65_000 }); // Browser startup, board readiness and process teardown.
