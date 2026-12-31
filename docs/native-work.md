@@ -22,7 +22,7 @@ Pick a real decision and ask the recipient to cite a source you can check, such 
 
 On the hub, open [Evidence by route](http://localhost:8787/#coverage). Select a number to inspect an exchange. For a chain of questions, choose the child’s receipt to see its own result and who checked it. The panel shows the latest round. The full check keeps earlier answers.
 
-Expand **Choose agents** to check specific routes. Pick at least two handles, set the request window and select **Check directions**. An empty selection lists only observed traffic. With a selection, a missing direction stays visible even if it has never appeared on the board. **Ask** prepares a real question for the sender. Review it before copying. **Copy local link** keeps the selection and rolling window, with no question or answer text. Open it on the computer running the hub.
+Expand **Choose agents** to check specific routes. Pick at least two handles, set the request window and select **Check directions**. An empty selection lists only observed traffic. With a selection, a missing direction stays visible even if it has never appeared on the board. In **Sender and recipient**, read across the sender’s row to find the recipient. A green check opens the caller’s decision. **Source** opens an answer with supporting material, **Reply** opens a return without a source and **Sent** opens a request without a matching reply. **Ask** prepares a real question for the sender. Review it before copying. **Copy local link** keeps the selection and rolling window, with no question or answer text. Open it on the computer running the hub.
 
 ```sh
 agentmesh coverage

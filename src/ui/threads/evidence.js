@@ -161,6 +161,63 @@ function openCoverageRecord(id){
   $('main').scrollTo(0,0);
 }
 
+async function askForRoute(from,to,entry){
+  const pane=loading('Ask for evidence');
+  const back=btn('quiet','Back to directions');
+  back.onclick=()=>showCoverage(entry);
+  try{
+    const {agents}=await api('/api/agents');
+    if(!pane.isConnected)return;
+    if([from,to].every(n=>agents.some(a=>a.name===n))){
+      pane.replaceChildren(back,askInHarness(agents,{from,to}));
+      $('handoffBody').focus();
+    } else {
+      const connect=btn('plain','Connect agents');
+      connect.onclick=()=>roster();
+      pane.replaceChildren(back,p('Both agents need to join the board first.'),connect);
+    }
+  }catch(err){pane.replaceChildren(back,p(err.message));}
+}
+
+function coverageExample(row){
+  return row?.examples.verified||row?.examples.review||row?.examples.sourced||row?.examples.answered||row?.examples.requests;
+}
+
+function coverageGrid(data,entry){
+  if(!data.expect)return;
+  const {agents}=data.expect;
+  const rows=new Map(data.routes.map(r=>[r.from+'>'+r.to,r]));
+  const table=el('table','directionTable');
+  table.setAttribute('aria-label','Sender down the left, recipient across the top');
+  const top=el('tr','',el('th','','Sender ↓'));
+  for(const name of agents)top.append(el('th','',name));
+  table.append(el('thead','',top));
+  const body=el('tbody');
+  for(const from of agents){
+    const line=el('tr','',el('th','',from));
+    for(const to of agents){
+      if(from===to){line.append(el('td','sameAgent','–'));continue;}
+      const row=rows.get(from+'>'+to),key=coverageExample(row);
+      const [level,caption,description]=row?.verified?['confirmed','✓ '+key.slice(1),'Caller verified check #'+key.slice(1)]:
+        row?.sourced?['sourceGiven','Source','Inspect recorded evidence']:
+        row?.answered?['returned','Reply','Inspect a matching reply']:
+        row?['requested','Sent','Inspect a request without a matching reply']:
+        ['unseen','Ask','No request in this view. Prepare a question'];
+      const button=label(btn(level,caption),from+' to '+to+' · '+description);
+      button.onclick=()=>key?openCoverageRecord(key):askForRoute(from,to,entry);
+      line.append(el('td','',button));
+    }
+    body.append(line);
+  }
+  table.append(body);
+  const region=div('directionScroll',table);
+  region.tabIndex=0;
+  const grid=el('details','directionGrid',el('summary','','Sender and recipient'),
+    p('Read across each row. A green check opens the caller’s decision. Ask prepares a question without sending it.'),region);
+  grid.open=!phone.matches;
+  return grid;
+}
+
 function coverageGaps(data,entry){
   const missing=data.expect?.missing;
   if(!missing?.length)return;
@@ -169,24 +226,8 @@ function coverageGaps(data,entry){
     const row=data.routes.find(r=>r.from===from&&r.to===to);
     const why=!row?'No request in this view':row.sourced?'Source recorded':row.answered?'Reply only':'No matching reply';
     const start=label(btn('plain','Ask'), 'Ask '+from+' to request evidence from '+to);
-    start.onclick=async()=>{
-      const pane=loading('Ask for evidence');
-      const back=btn('quiet','Back to directions');
-      back.onclick=()=>showCoverage(entry);
-      try{
-        const {agents}=await api('/api/agents');
-        if(!pane.isConnected)return;
-        if([from,to].every(n=>agents.some(a=>a.name===n))){
-          pane.replaceChildren(back,askInHarness(agents,{from,to}));
-          $('handoffBody').focus();
-        } else {
-          const connect=btn('plain','Connect agents');
-          connect.onclick=()=>roster();
-          pane.replaceChildren(back,p('Both agents need to join the board first.'),connect);
-        }
-      }catch(err){pane.replaceChildren(back,p(err.message));}
-    };
-    const example=row?.examples.review||row?.examples.sourced||row?.examples.answered||row?.examples.requests;
+    start.onclick=()=>askForRoute(from,to,entry);
+    const example=coverageExample(row);
     const open=example?label(btn('quiet','Inspect'),'Inspect '+from+' to '+to):null;
     if(open)open.onclick=()=>openCoverageRecord(example);
     list.append(div('rosterRow',div('agentBlurb',el('b','',from+' → '+to),span('',why)),open,start));
@@ -236,12 +277,14 @@ function showCoverage(entry='#coverage'){
     if(review)review.onclick=()=>openCoverageRecord(pending);
     const heading=expect ? expect.verified+' of '+expect.required+' directions verified' :
       routes.filter(r=>r.verified).length+' of '+routes.length+' observed directions verified';
-    pane.replaceChildren(...[head(heading),coveragePicker(data),coverageGaps(data,entry),
+    pane.replaceChildren(...[head(heading),coveragePicker(data),
       p(total.requests+' requests · '+total.answered+' with a reply · '+total.sourced+' with evidence · '+total.received+' received by the caller · '+total.verified+' verified by the caller.'),
+      div('coverageTime','Checked '+checked,refresh,link),
+      coverageGrid(data,entry),coverageGaps(data,entry),
       data.gaps.receiptsOnly?p(data.gaps.receiptsOnly+(data.gaps.receiptsOnly===1?' direct return has':' direct returns have')+' a receipt but no saved source.'):null,
       review,
       data.gaps.waitingForInput?boardLink('Tasks waiting for input ('+data.gaps.waitingForInput+')','#/attention'):null,
-      div('coverageTime','Checked '+checked,refresh,link),
+      routes.length?head('Counts by direction'):null,
       routes.length?p('Select a number to inspect an example.'):null,routes.length?div('coverageScroll',table):null,
       p('Sourced counts answers with supporting material. Seen requires a receipt. Verified means the caller recorded a check. Open the number and read “Checked by” for corrections and limits.'),
       p('Open rooms and local direct calls. '+data.standalone+' standalone replies excluded. Direct calls cover up to seven days.'+(data.truncated?' History is limited.':'')),

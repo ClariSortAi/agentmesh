@@ -39,3 +39,25 @@
 .handoffGuide .askEvidence textarea{min-height:75px}
 .handoffGuide .twins input{min-width:0;width:100%}
 .localPane>.quiet+.handoffGuide{margin-top:10px;padding-top:16px}
+#sheet:has(.directionGrid){width:min(1050px,calc(100vw - 28px))}
+#sheetContent:has(.directionGrid) h3:first-child{margin:2px 0 12px;font-size:21px;letter-spacing:-.035em}
+#sheetContent .directionGrid{margin:12px 0 18px}
+#sheetContent .directionGrid summary{padding:6px 0;color:var(--ink);font-size:15px}
+#sheetContent .directionGrid p{margin:1px 0 10px}
+.directionScroll{max-height:52dvh;max-width:100%;overflow:auto;isolation:isolate}
+.directionTable{border-spacing:4px;width:100%;font-size:12px;color:var(--less);font-variant-numeric:tabular-nums}
+.directionTable th{background:white;padding:7px 4px;min-width:77px;max-width:130px;overflow-wrap:anywhere;font-weight:560}
+.directionTable thead th{position:sticky;top:0;z-index:1;box-shadow:0 -5px white}
+.directionTable th:first-child{position:sticky;left:0;text-align:left;color:var(--ink);min-width:85px;box-shadow:-5px 0 white}
+.directionTable thead th:first-child{z-index:2}
+.directionTable td{padding:0;text-align:center}
+.directionTable button,.sameAgent{font:inherit;min-height:39px;width:100%;border-radius:7px;font-weight:600}
+.directionTable .sameAgent{width:auto;background:#f7f8fa;color:var(--less)}
+.directionTable .confirmed{background:#def5ec;color:#08634e}
+.directionTable .sourceGiven{background:#eae9ff;color:#3b3898}
+.directionTable .returned{background:#e5effd;color:#1a538f}
+.directionTable .requested{background:#fff1dc;color:#7e4d07}
+.directionTable .unseen{background:white;color:var(--blue);border:1px dashed #b9bed4}
+.directionTable button:hover,.directionTable button:focus-visible{outline:2px solid currentColor;outline-offset:0}
+#sheetContent .routePicker{margin:12px 0}
+#sheetContent:has(.directionGrid) .coverageTime{margin:10px 0 5px;gap:16px}
