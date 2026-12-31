@@ -141,7 +141,10 @@ function receive(view) {
       if(backlog.length>10)backlog=backlog.slice(-10);
       if(!liveTimer)nextLiveStep();
     } else {
-      if(!following)incoming+=added.length;
+      // Keep a selected, pending request on its own newest receipt. Scrubbing
+      // away from the end still holds the chosen event in place.
+      const watch=!running&&story&&isEnd()&&currentHost.followReceipt?.(story.record);
+      if(!following)incoming+=added.filter(e=>!watch||e.key!==active).length;
       const record=list.find(t=>t.id===active);
       if(story && !record) {
         if(following&&list.length)selectTopic(rootKey(list[0].g),{keepLive:true,remember:false});
@@ -149,7 +152,7 @@ function receive(view) {
       } else if(record && storySignature(record.g)!==currentSignature) {
         const prior=curr().id,wasEnd=isEnd(),playing=running;
         const dest=toStory(record).events.findIndex(e=>e.id===prior);
-        selectTopic(active,{keepLive:following,remember:false,step:following&&wasEnd?undefined:Math.max(0,dest),scroll:false});
+        selectTopic(active,{keepLive:following,remember:false,step:(following||watch)&&wasEnd?undefined:Math.max(0,dest),scroll:false,animate:!!watch&&!document.hidden&&!reduce.matches});
         if(playing && !isEnd())go(idx,{play:true,animate:false});
       } else if(!story&&following&&list.length)selectTopic(rootKey(list[0].g),{keepLive:true,remember:false});
     }

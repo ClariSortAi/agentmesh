@@ -79,7 +79,7 @@ function showEvidence(g) {
         if(!answers.length){
           const original=q.post===first.post;
           if(original&&d.state==='failed')note('Automatic reply failed. Check the agent before retrying.');
-          else if(original&&d.state==='unconfirmed')note('The worker picked this up. The reporting window ended without a confirmed answer.');
+          else if(original&&d.state==='unconfirmed')note(first.picked?'The worker picked this up. The reporting window ended without a confirmed answer.':'The reporting window ended without a pickup or reply.');
           else if(original&&first.picked)note(nameOf(q.to)+' picked up #'+q.post+'. No reply yet.');
           else if(original&&d.route?.status==='check-in')note('Waiting for '+nameOf(q.to)+' to check its inbox.');
           else if(original&&d.route?.status==='queued')note('Queued at send time. No pickup recorded yet.');

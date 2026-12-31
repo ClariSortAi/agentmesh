@@ -31,7 +31,8 @@ async function refreshTitles(changed) {
     }
   }
 }
-const stateLabel={working:'Working',waiting:'Waiting',idle:'Idle',running:'Running',open:'Session open',silent:'Reports stopped',ended:'Closed',seen:'Last seen',said:'Last report',unknown:'No activity yet'};
+const stateLabel={working:'Working',waiting:'Waiting',idle:'Idle',running:'Running',open:'Session open',silent:'Reports stopped',ended:'Closed',seen:'Last seen',said:'Last report',unknown:'No activity yet',
+  replied:'Replied',answered:'Reply on board',delivered:'Return confirmed',unconfirmed:'Reply unconfirmed',failed:'Reply failed'};
 const activeState=s=>s==='working'||s==='waiting';
 const familyOf=a=>a.program?.harness==='codex-cli'?'codex':a.program?.harness==='agy'?'antigravity':a.program?.harness||a.name;
 const ownerStatus=a=>a.ownerRoute?.status||'blocked';
@@ -77,7 +78,7 @@ function refreshAgents(force=false) {
     data.agents=data.agents.filter(a=>a.name!=='owner'&&a.name!=='agentmesh');
     const first=!rosterAt;
     rosterData=data;rosterAt=Date.now();rosterFailed=false;noteHarnesses(data.agents);
-    if(first&&frame){drawList();if(meshOpen())drawMesh();}
+    if(first&&frame){drawList();if(meshOpen())drawMesh();else if(story)graph(false);}
     const digest=JSON.stringify([data.setup,data.agents.map(a=>[a.name,a.now,a.ownerRoute,a.program,a.lastSeen]),Math.floor(rosterAt/30000)]);
     if(force||digest!==rosterDigest){rosterDigest=digest;renderAgents();}
     $('agentSync').className='';
@@ -103,6 +104,22 @@ function isLiveRequest(g){
   // pickup overrides old idle metadata until a reply or terminal receipt.
   return frame.checked-g.updated<3600000&&(g.state==='working'||(g.type==='post'&&g.state==='picked'));
 }
+function lastReceipt(a,entry){
+  const g=entry?.g;
+  if(g?.type!=='post'||activeState(a.now?.state)||g.updated<=homeTime(a))return;
+  const first=g.events[0],sender=first.from===a.name;
+  if(!['answered','delivered','unconfirmed','failed'].includes(g.state))return;
+  const replied=returned.has(g.state),other=sender?first.to:first.from;
+  // Later comments on this thread are not evidence of another answer.
+  const answer=e=>e.kind==='reply'&&e.parent===first.k&&e.from===first.to&&e.to===first.from;
+  const receipt=sender&&g.state==='delivered'
+    ?g.events.findLast(e=>e.kind==='received'&&e.from===first.from&&g.events.some(r=>answer(r)&&r.k===e.parent))
+    :g.events.findLast(e=>replied?answer(e):e.kind===g.state&&e.parent===first.k);
+  if(!receipt||receipt.at<=homeTime(a))return;
+  const at=new Date(receipt.at).toISOString();
+  const direction=(sender===replied?'From ':'To ')+nameOf(other);
+  return {state:!sender&&replied?'replied':g.state,at,receipt:true,doing:direction+' · #'+first.post};
+}
 function activityFor(agents){
   const work=new Map(),latest=new Map();
   for(const entry of list){
@@ -118,7 +135,7 @@ function activityFor(agents){
   return agents.map(a=>{
     if(isClosed(a))return a;
     const next=work.get(a.name),entry=latest.get(a.name);
-    return {...a,now:next||a.now,exchange:next?.live||entry};
+    return {...a,now:next||lastReceipt(a,entry)||a.now,exchange:next?.live||entry};
   });
 }
 function deliveryNow(route){
@@ -148,7 +165,7 @@ function previewExchange(entry,firstUse){
     node.title=stamp(e.at)+' · '+moment(e.at);
     return node;
   };
-  const title=firstUse?'First request':isLiveRequest(g)?'In progress':'Latest exchange';
+  const title=firstUse?(needs.has(g.state)?'No reply confirmed':'Waiting for first reply'):isLiveRequest(g)?'In progress':'Latest exchange';
   const label=span('exchangeLabel',span('',ic('activity'),title,' · '+ago(g.updated)),el('b','',entry.title));
   const status=outcomes[g.state]||'Recorded';
   const out=returning?leg(request,request.picked?'Picked up':'Sent','outbound'):leg(last,status,'outbound');
@@ -163,10 +180,10 @@ function firstReply(agents,setup){
   const panel=$('firstReply');
   panel.hidden=!setup||!!setup.answered||rosterFailed;
   if(panel.hidden){panel.replaceChildren();return;}
-  const open=list.find(({g})=>g.type==='post'&&waiting.has(g.state)&&g.events[0].to&&g.events[0].kind==='request');
+  const open=list.find(({g})=>g.type==='post'&&(waiting.has(g.state)||needs.has(g.state))&&hasRoute(g.events[0])&&g.events[0].kind==='request');
   const available=agents.some(a=>ownerStatus(a)!=='blocked');
   const title=el('h2'),description=p(''),next=btn('solid');
-  title.id='firstTitle';next.id='welcomeAgents';
+  title.id='firstTitle';next.id='welcomeAgents';next.dataset.homeFocus='start';
   if(open){
     panel.hidden=true;panel.replaceChildren();return open;
   }else if(available&&setup.connected){
@@ -185,6 +202,7 @@ function agentRow(a,group=null) {
   const closed=isClosed(a),s=closed?'ended':a.now?.state||'unknown';
   const availability=closed?'blocked':ownerStatus(a);
   const identity=el('a','agentIdentity',avatar(a.name),span('agentAlias',el('b','',nameOf(a.name))));
+  identity.dataset.homeFocus='profile:'+a.name;
   identity.href='/board#/a/'+encodeURIComponent(a.name);
   identity.title='Details for '+a.name;
   if(a.program?.label&&a.program.label!==nameOf(a.name))identity.lastChild.append(span('',a.program.label));
@@ -204,7 +222,7 @@ function agentRow(a,group=null) {
     time.dateTime=new Date(at).toISOString();state.firstChild.append(time);
   }
   const doing=a.now?.doing;
-  if(doing&&!closed&&!a.now.live&&doing!=='Its program is running'&&doing!=='Its reports stopped'){
+  if(doing&&!closed&&!a.now.live&&!a.now.receipt&&doing!=='Its program is running'&&doing!=='Its reports stopped'){
     const line=el('p','currentWork',doing);line.title=doing;state.append(line);
   }
   // A request can be outstanding while the sender does other work. Keep
@@ -212,8 +230,9 @@ function agentRow(a,group=null) {
   if(entry&&!closed){
     const step=entry.g.events[0],sent=step.from===a.name;
     const pair=sent?'To '+nameOf(step.to):'From '+nameOf(step.from);
-    const line=a.now?.live?doing:pair+' · '+(outcomes[entry.g.state]||'Open')+' · '+ago(entry.g.updated);
-    const recent=btn('agentExchange',ic(sent?'arrow-up-right':'reply'),line);
+    const line=a.now?.live||a.now?.receipt?doing:pair+' · '+(outcomes[entry.g.state]||'Open')+' · '+ago(entry.g.updated);
+    const outbound=a.now?.receipt&&returned.has(entry.g.state)?!sent:sent;
+    const recent=btn('agentExchange',ic(outbound?'arrow-up-right':'reply'),line);
     recent.title=entry.title+' · '+ago(entry.g.updated);
     recent.dataset.homeFocus='thread:'+a.name;recent.onclick=()=>{if(selectTopic(entry.id))$('agentsHome').focus();};
     state.append(recent);

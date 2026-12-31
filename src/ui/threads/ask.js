@@ -10,21 +10,27 @@ function deliveryLabel(status) {
   const [text,icon]=delivery[status]||delivery.blocked;
   return span('delivery '+status,ic(icon),text);
 }
-function agentSelector(id,agents,name,owner) {
-  const menu=el('select');menu.id=id;
-  if(owner)menu.append(option('You · this board','owner'));
-  menu.append(option(owner?'Choose a sender':'Choose a recipient',''));
+function fillAgents(menu,agents,name,{sender=false,byRoute=false}={}) {
+  menu.replaceChildren();
+  if(sender)menu.append(option('You · this board','owner'));
+  menu.append(option(sender?'Choose a sender':'Choose a recipient',''));
+  const groups=new Map();
   for(const a of agents){
     const handle=nameOf(a.name);
     const text=handle.toLowerCase().replaceAll(' ','-')===a.name?handle:handle+' ('+a.name+')';
-    menu.append(option(text,a.name));
+    if(byRoute){
+      const status=ownerStatus(a);
+      if(!groups.has(status)){
+        const group=el('optgroup');group.label=delivery[status][0];groups.set(status,group);menu.append(group);
+      }
+      groups.get(status).append(option(text,a.name));
+    }else menu.append(option(text,a.name));
   }
   if(name&&![...menu.options].some(o=>o.value===name)){
     const unavailable=option(name+' · Unavailable',name);
     unavailable.disabled=true;menu.append(unavailable);
   }
   menu.value=name;
-  return menu;
 }
 function checkPrompt(sender,target,body,project,version,criterion,key) {
   const request={target,mode:'mailbox',community:'general',project,version,
@@ -46,7 +52,9 @@ function requestPrompt(sender,request) {
 }
 function askInHarness(agents,{from='owner',to='',re=null,check=false}={}) {
   const ranked=agents.filter(a=>!isClosed(a)&&a.name!=='owner'&&a.name!=='agentmesh').sort(orderAgents);
-  const caller=agentSelector('caller',ranked.filter(a=>ownerStatus(a)!=='blocked'),from,true),callee=agentSelector('callee',ranked,to,false);
+  const caller=el('select'),callee=el('select');caller.id='caller';callee.id='callee';
+  fillAgents(caller,ranked.filter(a=>ownerStatus(a)!=='blocked'),from,{sender:true});
+  fillAgents(callee,ranked,to,{byRoute:from==='owner'});
   const title=el('input'),draft=el('textarea'),kind=el('select'),project=el('input'),version=el('input'),criterion=el('textarea');
   title.id='newTitle';title.placeholder='Optional subject';
   draft.id='handoffBody';draft.rows=5;draft.placeholder=re?'Write your reply':'What should the agent do?';
@@ -131,6 +139,7 @@ function askInHarness(agents,{from='owner',to='',re=null,check=false}={}) {
   for(const x of fields){
     const change=()=>{
       key=crypto.randomUUID();notice.textContent='';
+      if(x===caller)fillAgents(callee,ranked,callee.value,{byRoute:owner()});
       if(x===caller||x===callee||x===kind)preview();else update();
     };
     if(x.tagName==='SELECT')x.onchange=change;else x.oninput=change;

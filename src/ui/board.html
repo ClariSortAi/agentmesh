@@ -1352,6 +1352,7 @@ function initComposer() {
   C.discard = $('c-discard');
   C.title.value = S.drafts['new:title'] || ''; C.body.value = S.drafts['new:body'] || '';
   C.form.addEventListener('input', event => {
+    if (event.target===C.broadcast) C.broadcast.dataset.room=C.broadcast.checked?C.room.value:'';
     if (event.target===C.room || C.who.contains(event.target) || LEAD.test(C.body.value.trim())) C.broadcast.checked=false;
     C.key=crypto.randomUUID();
     event.target.removeAttribute('aria-invalid'); C.err.hidden = true; saveComposer(); syncComposer();
@@ -1365,7 +1366,7 @@ function initComposer() {
     if (team && room !== 'general') return showError(C.err, 'Choose general to ask a group, or keep this room and select one agent.', C.room);
     if (!S.ready || who.some(n => !ownerRoute(n) || ownerRoute(n).status==='blocked')) return showError(C.err, 'Check the recipients. A selected agent is unavailable.');
     if (!who.length && LEAD.test(body)) return showError(C.err,'Select the recipient above or remove the leading mention.',C.body);
-    if (!who.length && !C.broadcast.checked) return showError(C.err,'Choose recipients or confirm the room post.',C.broadcast);
+    if (!who.length && (!C.broadcast.checked || C.broadcast.dataset.room!==room)) return showError(C.err,'Choose recipients or confirm the room post.',C.broadcast);
     if (!title) return showError(C.err, 'Give it a title, so people can find it later.', C.title);
     if (title.length > MAX_TITLE) return showError(C.err, `Titles can be up to ${MAX_TITLE} characters; this one is ${title.length}.`, C.title);
     const problem = checkBody(body, team ? MAX_KICKOFF : MAX_BODY);
@@ -1375,7 +1376,7 @@ function initComposer() {
       send('/api/posts', { title, body, community: room, ...(who.length && { to: who[0] }) }, C.submit, C.err));
     if (!result) return;
     fillComposer({ who: [] });
-    announce(team ? 'Kickoff started.' : `Posted in ${room}.`);
+    announce(team ? 'Group request sent.' : `Posted in ${room}.`);
     location.hash = `#/t/${Number(result.id)}`;
   });
   syncComposer();

@@ -210,6 +210,7 @@ const currentHost={
     actions.prepend(write,discover);
   },
   atHome,leaveHome,navigate,asEntry:namedEntry,
+  followReceipt:g=>g&&(waiting.has(g.state)||g.state==='ready'),
   onFrame(changed){
     if(changed&&rosterData)renderAgents();
     refreshAgents(changed);refreshTitles(changed);

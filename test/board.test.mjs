@@ -128,7 +128,7 @@ test('agents home and conversations share a strict policy and self-contained cli
   new Script(remote.js);
 });
 
-test('the local dashboard follows a real pickup and sends only a directed owner request', { timeout: 65000 }, async t => {
+test('the local dashboard follows a recorded pickup and sends only a directed owner request', { timeout: 65000 }, async t => {
   const browser = [process.env.AGENTMESH_QA_BROWSER,
     'C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
     '/usr/bin/chromium', '/usr/bin/google-chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',

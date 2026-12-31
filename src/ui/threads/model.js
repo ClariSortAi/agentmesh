@@ -162,7 +162,7 @@ function explain(g, step) {
       : ['Failed',call?'The direct call failed.':'The task ended with a failure.','No successful result was recorded for this attempt.','fail'],
     timeout: ['Timed out','The connector reported a timeout.','No successful return was recorded before the deadline.','fail'],
     unconfirmed: g.type==='post'
-      ? ['Reply unconfirmed',a+' picked up the request. No reply was confirmed.','The reporting window ended. Check the thread before resending.','hold']
+      ? ['Reply unconfirmed',first.picked?a+' picked up the request. No reply was confirmed.':'No pickup or reply was recorded.','The reporting window ended. Check the thread before resending.','hold']
       : ['Return unconfirmed','The reporting window ended without a confirmed return.','The record contains no final receipt. The work may have continued elsewhere.','hold'],
     received: g.type==='post'
       ? ['Return confirmed',a+' acknowledged the reply'+(ref?' #'+ref:'')+'.','The caller confirmed receipt. Verification is a separate step.','ok']
