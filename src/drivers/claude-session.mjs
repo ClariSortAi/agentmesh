@@ -1,14 +1,14 @@
 // One private Claude Code stream per peer. A live receiver has zero tools. Only
 // an explicit outgoing question gets the two in-process AgentMesh MCP tools.
 import { randomUUID } from 'node:crypto';
-import { createReadStream, existsSync, readdirSync, realpathSync } from 'node:fs';
+import { createReadStream, existsSync, lstatSync, readdirSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { findCommand, killTree, spawnTree } from '../core/process.mjs';
 import { openSessions } from './claude-code.mjs';
-import { loginReady } from './interface.mjs';
+import { cliOutput, signedIn } from './interface.mjs';
 import { runLiveSession } from './live-session.mjs';
 
 const instructions = 'You are Claude Code in a private AgentMesh conversation. Use only this conversation. '
@@ -19,6 +19,25 @@ const incompatible = () => new Error('Claude Code could not confirm an isolated 
 const stopped = () => new Error('The Claude Code session stopped before returning a confirmed answer.');
 const wrongThread = () => new Error('This Claude Code conversation is unavailable or already open. Use --new for a separate one.');
 const names = ['agent_ask', 'agent_answer'];
+
+// A plain listener uses Claude's existing login, but never creates a resumable
+// conversation. Durable transcripts require a separately signed-in profile.
+export function claudeStorage({ home, persistent, saved }) {
+  if (!persistent) {
+    if (saved) throw wrongThread();
+    return { flags: ['--no-session-persistence'], env: { CLAUDE_CODE_SKIP_PROMPT_HISTORY: '1' } };
+  }
+  const profile = join(realpathSync.native(home), 'claude-code-sessions', 'profile');
+  const ordinary = join(homedir(), '.claude');
+  if ((existsSync(ordinary) && realpathSync.native(ordinary) === profile)
+      || (existsSync(profile) && realpathSync.native(profile) !== profile)) throw incompatible();
+  for (const name of ['sessions', 'projects', '.credentials.json', '.claude.json']) {
+    const stat = lstatSync(join(profile, name), { throwIfNoEntry: false });
+    if (stat && (name.startsWith('.') ? !stat.isFile() || stat.nlink !== 1 : !stat.isDirectory())) throw incompatible();
+  }
+  if (process.env.CLAUDE_CODE_SKIP_PROMPT_HISTORY === '1') throw new Error('Prompt history is off. Omit --persistent.');
+  return { flags: [], env: { CLAUDE_CONFIG_DIR: profile } };
+}
 
 // A person can continue a native conversation while its listener is stopped.
 // Only resume a transcript whose last conversational event is the assistant
@@ -33,7 +52,8 @@ export async function verifyClaudeTip(profile, cwd, saved) {
     const files = folders.map(name => join(projects, name, saved.id + '.jsonl')).filter(existsSync);
     if (files.length !== 1) throw wrongThread();
     const [file] = files;
-    if (realpathSync.native(file) !== file) throw wrongThread();
+    const stat = lstatSync(file);
+    if (realpathSync.native(file) !== file || !stat.isFile() || stat.nlink !== 1) throw wrongThread();
     const input = createReadStream(file);
     try {
       for await (const line of createInterface({ input })) {
@@ -71,10 +91,17 @@ async function mcp(request, tools, current) {
   return { mcp_response: { jsonrpc, id, result } };
 }
 
-export async function openClaude({ cwd, saved, tools, outgoing = false }) {
+export async function openClaude({ cwd, home, persistent, saved, tools, outgoing = false }) {
   const id = saved?.id ?? randomUUID();
-  if (!await loginReady(['claude'], 'claude', ['auth', 'status', '--json'])) throw new Error('Sign in to Claude Code with "claude auth login".');
-  const profile = realpathSync.native(resolve(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')));
+  const storage = claudeStorage({ home, persistent, saved }), profile = storage.env.CLAUDE_CONFIG_DIR;
+  const login = new Error(persistent
+    ? 'For --persistent, sign in separately with "claude auth login" using CLAUDE_CONFIG_DIR set to ' + profile + '.'
+    : 'Sign in to Claude Code with "claude auth login".');
+  if (persistent && !existsSync(profile)) throw login;
+  try {
+    const status = await cliOutput(['claude'], ['auth', 'status', '--json'], { cwd, env: storage.env });
+    if (!signedIn('claude', status) || (persistent && JSON.parse(status).authMethod !== 'claude.ai')) throw login;
+  } catch { throw login; }
   if (saved) {
     const active = openSessions(join(profile, 'sessions'));
     if (!uuid(id) || active.unknown || active.ids.has(id)) throw wrongThread();
@@ -86,11 +113,12 @@ export async function openClaude({ cwd, saved, tools, outgoing = false }) {
     '--safe-mode', '--setting-sources', '', '--restricted', '--strict-mcp-config', '--disable-slash-commands', '--permission-mode', 'dontAsk', '--tools', '',
     '--settings', JSON.stringify({ crossSessionInbound: 'refuse', permissions: { deny: ['SendMessage', 'ListAgents'] } }),
     '--permission-prompts', 'none', '--max-turns', outgoing ? '8' : '2', '--effort', 'low', '--system-prompt', instructions,
-    ...(saved ? ['--resume', id, '--model', saved.model] : ['--session-id', id]), ...(outgoing ? ['--allowedTools', allowed.join(',')] : [])];
+    ...storage.flags, ...(saved ? ['--resume', id, '--model', saved.model] : ['--session-id', id]),
+    ...(outgoing ? ['--allowedTools', allowed.join(',')] : [])];
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
     !/^(?:CODEX_|MCP_|AGENTMESH_|CLAUDECODE$|CLAUDE_CODE_(?:SESSION|CHILD|ENTRYPOINT|EXECPATH|MESSAGING|BRIDGE|STARTER|PROJECT_DIR_NAME))/i.test(name)));
   const [executable, ...prefix] = findCommand('claude');
-  const child = spawnTree(executable, [...prefix, ...flags], { cwd, env: { ...env, CLAUDE_CONFIG_DIR: profile,
+  const child = spawnTree(executable, [...prefix, ...flags], { cwd, env: { ...env, ...storage.env,
     ENABLE_TOOL_SEARCH: 'false', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' }, stdio: 'pipe' });
   const init = randomUUID(), ready = Promise.withResolvers(), closed = Promise.withResolvers();
   let ended = false, broken = false, started = false, current, model = saved?.model;

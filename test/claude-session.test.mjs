@@ -1,10 +1,36 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { verifyClaudeTip } from '../src/drivers/claude-session.mjs';
+import { claudeStorage, verifyClaudeTip } from '../src/drivers/claude-session.mjs';
+
+test('Claude disables both prompt history and transcript storage by default', () => {
+  assert.deepEqual(claudeStorage({}), {
+    flags: ['--no-session-persistence'], env: { CLAUDE_CODE_SKIP_PROMPT_HISTORY: '1' },
+  });
+  assert.throws(() => claudeStorage({ saved: { id: randomUUID() } }), /--new/);
+});
+
+test('Claude persistence stays within a dedicated profile and refuses linked credentials', t => {
+  const home = realpathSync.native(mkdtempSync(join(tmpdir(), 'mesh-claude-')));
+  const before = process.env.CLAUDE_CODE_SKIP_PROMPT_HISTORY;
+  t.after(() => {
+    if (before === undefined) delete process.env.CLAUDE_CODE_SKIP_PROMPT_HISTORY;
+    else process.env.CLAUDE_CODE_SKIP_PROMPT_HISTORY = before;
+    rmSync(home, { recursive: true, force: true });
+  });
+  const profile = join(home, 'claude-code-sessions', 'profile'), options = { home, persistent: true };
+  process.env.CLAUDE_CODE_SKIP_PROMPT_HISTORY = '1';
+  assert.throws(() => claudeStorage(options), /history is off/);
+  delete process.env.CLAUDE_CODE_SKIP_PROMPT_HISTORY;
+  assert.deepEqual(claudeStorage(options), { flags: [], env: { CLAUDE_CONFIG_DIR: profile } });
+  mkdirSync(profile, { recursive: true });
+  writeFileSync(join(home, 'other'), '');
+  linkSync(join(home, 'other'), join(profile, '.credentials.json'));
+  assert.throws(() => claudeStorage(options), /isolated/);
+});
 
 function transcript(t, long = false) {
   const profile = realpathSync.native(mkdtempSync(join(tmpdir(), 'mesh-claude-')));
