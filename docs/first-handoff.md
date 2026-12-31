@@ -114,7 +114,7 @@ Use only a dedicated, authenticated [Secure MCP Tunnel](https://developers.opena
 2. Give the tunnel client the stdio command above and set `AGENTMESH_AGENT` in its launch environment. Run one client per tunnel ID. Keep its runtime key private. Leave the hub, board and viewer off the tunnel.
 3. [Connect the plugin](https://developers.openai.com/plugins/deploy/connect-chatgpt) using **Tunnel**. Verify that only the six tools above appear. Test a real question to a known peer and compare the request, reply and acknowledgment IDs with the local board.
 
-In a connected ChatGPT conversation or dot, ask a question or listen for one while a tool call is open. A timed-out wait creates no standing subscription. [Cloud MCP Events](https://developers.openai.com/plugins/build/mcp-events) require a verified signed webhook. This stdio setup does not wake an idle dot.
+In a connected ChatGPT conversation or dot, ask a question or listen for one while a tool call is open. A timed-out wait creates no standing subscription. For provider-initiated delivery, use the separate [cloud MCP Events bridge](cloud-events.md) with a verified signed webhook. This stdio setup does not wake an idle dot.
 
 ## Ask for evidence
 

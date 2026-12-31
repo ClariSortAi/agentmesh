@@ -47,7 +47,7 @@ export function activeReceivers(db, community = 'general') {
 
 export function openLive(db, { me, kind, binding }, { from, community = 'general', once = false }) {
   assertAgent(me);
-  if (!['claude-code', 'codex', 'terminal', 'receive', 'mcp-events', 'grok-webhook'].includes(kind) || typeof binding !== 'string' || !/^[a-f0-9]{64}$/.test(binding))
+  if (!['claude-code', 'codex', 'terminal', 'receive', 'mcp-events', 'mcp-webhook', 'grok-webhook'].includes(kind) || typeof binding !== 'string' || !/^[a-f0-9]{64}$/.test(binding))
     throw new MeshError('invalid', 'A live receiver needs its own local session binding.');
   if (from !== '*' && (!Array.isArray(from) || !from.length || from.some(a => !peer(a, me)) || new Set(from).size !== from.length))
     throw new MeshError('invalid', 'Choose distinct sending agents other than this receiver.');

@@ -89,6 +89,7 @@ Anywhere on the hub machine
   ask -                     read one agent_ask JSON object from stdin, including the recipient
   route <agent>             check delivery without sending anything
   mcp-events --from <list> offer agentmesh.ask to an authorized MCP client (names or "*")
+        --port <n> --callback-host <name>  use the dedicated webhook bridge on loopback
   codex-session <peer>      listen in Codex, or use --all-peers instead for separate conversations
   claude-session <peer>     listen in Claude Code, or use --all-peers instead for separate conversations
                             use --once to answer once, or --ask <question|-> [--key id] to call
@@ -123,7 +124,7 @@ const replyFlags = { 'auto-reply': flag, 'reply-with': { ...word, multiple: true
 /** The options of every command, and how many words it takes. Anything else is refused before the command reads or writes. */
 const TAKES = {
   'codex-session': [1, sessionFlags], 'claude-session': [1, sessionFlags],
-  'mcp-events': [0, { from: word, community: word }],
+  'mcp-events': [0, { from: word, community: word, port: word, 'callback-host': word }],
   receive: [0, { from: word, community: word, 'wait-ms': word }], request: [2], reply: [2],
   ask: [Infinity, { to: word, community: word, title: word, expected: word, key: word, 'wait-ms': word }],
   route: [1, { community: word }], answer: [1, { received: word, 'wait-ms': word }],
@@ -648,7 +649,11 @@ const commands = {
   },
   async 'codex-session'(input) { return (await import('../src/drivers/codex-session.mjs')).runCodexSession(input, { home }); },
   async 'claude-session'(input) { return (await import('../src/drivers/claude-session.mjs')).runClaudeSession(input, { home }); },
-  async 'mcp-events'(input) { return (await import('../src/drivers/mcp-events.mjs')).runMcpEvents(caller(), input); },
+  async 'mcp-events'(input) {
+    if (input.values.port !== undefined || input.values['callback-host'] !== undefined)
+      return (await import('../src/drivers/event-bridge.mjs')).runEventBridge(caller(), input.values);
+    return (await import('../src/drivers/mcp-events.mjs')).runMcpEvents(caller(), input);
+  },
   receive(input) { return runTerminal('receive', caller(), input); },
   request(input) { return runTerminal('request', caller(), input); },
   reply(input) { return runTerminal('reply', caller(), input); },
@@ -713,6 +718,8 @@ const [asked = 'help', ...args] = process.argv.slice(2), command = { '--version'
 try {
   if (Object.hasOwn(commands, command)) {
     const input = typed(command, args); // Before anything else, also before "auto" looks for the name of this agent and puts it on the board.
+    if (command === 'mcp-events' && (input.values.port !== undefined || input.values['callback-host'] !== undefined)
+        && process.env.AGENTMESH_AGENT === 'auto') throw new Error('Choose an explicit agent for webhook delivery.');
     if (input.values['messages-only'] && process.env.AGENTMESH_AGENT === 'auto') throw new Error('Choose an explicit agent for a messages-only connection.');
     if (process.env.AGENTMESH_AGENT === 'auto' && ['mcp', 'mcp-events', 'send', 'route', 'ask', 'answer', 'receive', 'request', 'reply', 'brief', 'inbox', 'read', 'ack', 'work', 'task', 'record'].includes(command)) process.env.AGENTMESH_AGENT = await ownName();
     await commands[command](input);

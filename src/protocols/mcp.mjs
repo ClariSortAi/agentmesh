@@ -138,13 +138,17 @@ export class StdioTransport extends StdioServerTransport {
 // A dedicated stdio connection may be shared by a client's entire channel.
 // Keep one principal, one room and no way to browse the rest of its mailbox.
 const messageTools = ['agent_route', 'agent_ask', 'agent_answer', 'agent_receive', 'agent_request', 'agent_reply'];
-function messages(db, community, tool, reads, writes) {
+function messages(db, me, community, tool, reads, writes) {
   for (const method of messageTools) {
     const spec = askTools[method];
     const scoped = Boolean(spec.schema.shape.community);
     const schema = scoped ? spec.schema.extend({ community: z.literal(community).optional() }) : spec.schema;
-    tool(method, spec.description, schema, spec.read ? reads : writes, (input, who, signal) =>
-      askCall(db, { ...who, sentVia: 'mcp-messages' }, method, scoped ? { ...input, community } : input, signal));
+    // Some clients show a tool's description without the server instructions.
+    const description = 'You are ' + me + ' in ' + community + '. ' + spec.description;
+    tool(method, description, schema, spec.read ? reads : writes, (input, who, signal) => {
+      const result = askCall(db, { ...who, sentVia: 'mcp-messages' }, method, scoped ? { ...input, community } : input, signal);
+      return method === 'agent_route' ? { ...result, from:me, to:input.to, community } : result;
+    });
   }
 }
 
@@ -204,7 +208,7 @@ export function meshServer({ db, repos = [], host = hostname(), channel = false,
   });
   const reads = { readOnlyHint: true }, writes = { readOnlyHint: false, destructiveHint: false };
   if (messagesOnly) {
-    messages(db, community, tool, reads, writes);
+    messages(db, me, community, tool, reads, writes);
     return server;
   }
 

@@ -24,7 +24,7 @@ const bridges = new Map(Object.entries({
   'codex-app':'Codex App Server', 'claude-sdk':'Claude Code SDK (MCP)'
 }));
 const listeners = new Map(Object.entries({
-  'grok-webhook':'Grok Bot webhook', 'mcp-events':'MCP Events', terminal:'Terminal',
+  'grok-webhook':'Grok Bot webhook', 'mcp-events':'MCP Events', 'mcp-webhook':'MCP Events webhook', terminal:'Terminal',
   receive:'Connected client', codex:'Codex App Server', 'claude-code':'Claude Code session'
 }));
 const workers = new Map(Object.entries({

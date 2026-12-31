@@ -111,7 +111,7 @@ export function printCoverage(report, { roundTrips = false } = {}) {
       report.expect.verified+' of '+report.expect.required+' directions with a caller-verified work check.',
       ...(roundTrips ? report.delivery.missing.map(r=>'No confirmed round trip for '+r.from+' → '+r.to)
         : report.expect.missing.map(r=>'No verified check for '+r.from+' → '+r.to))] : []),
-    'The latest round trip measures time from request to caller acknowledgment, including automatic pickup and reply.',
+    'Times include receiver pickup, reply and caller acknowledgment. Apps can require approval during a round trip.',
     report.standalone+' standalone replies excluded. Direct calls cover up to seven days.',
     report.gaps.receiptsOnly+' direct returns without a source. '+report.gaps.awaitingVerification+' sourced checks awaiting verification.',
     'A source is an attachment or statement. Only a check by its caller counts as verified.',

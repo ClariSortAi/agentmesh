@@ -6,9 +6,9 @@ const delivery={
   'check-in':['Check-in','inbox','Send for check-in'],
   blocked:['Blocked','circle-alert','Cannot send']
 };
-function deliveryLabel(status) {
+function deliveryLabel(status,live) {
   const [text,icon]=delivery[status]||delivery.blocked;
-  return span('delivery '+status,ic(icon),text);
+  return span('delivery '+status,ic(icon),status==='automatic'&&live?.kind==='receive'?'Listening':text);
 }
 function fillAgents(menu,agents,name,{sender=false,byRoute=false}={}) {
   menu.replaceChildren();
@@ -146,7 +146,7 @@ function askInHarness(agents,{from='owner',to='',re=null,check=false}={}) {
       const reason=mailbox?'The recipient must check its work inbox. Keep the sending session open.':
         owner()&&route.status==='check-in'&&listening(a)?hint({...a,ownerRoute:route}):
         route.reason+(route.retryAt?' Retry after '+moment(route.retryAt)+'.':'');
-      routeBox.replaceChildren(deliveryLabel(mailbox?'check-in':route.status),p(reason));
+      routeBox.replaceChildren(deliveryLabel(mailbox?'check-in':route.status,route.live),p(reason));
       if(route.status==='blocked')routeBox.append(connectionHelp(a));
     }catch(err){
       if(ticket!==serial||!pane.isConnected)return;

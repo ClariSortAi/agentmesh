@@ -13,7 +13,7 @@ import { assertAgent, assertName } from '../core/scopes.mjs';
 import { digest } from '../core/work-routes.mjs';
 import { VERSION } from '../protocols/mcp.mjs';
 
-function senders(me, value, allowed = '*') {
+export function senders(me, value, allowed = '*') {
   if (value === '*' && allowed === '*') return '*';
   const names = String(value ?? '').split(',').map(name => assertAgent(name.trim()));
   if (names.includes('auto') || names.includes(me) || new Set(names).size !== names.length ||

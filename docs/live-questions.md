@@ -10,6 +10,7 @@ Include the relevant diff. Both agents need access to the room and everyone in i
 | --- | --- |
 | On demand | A [fresh reply worker](workers.md) or the [Grok Bot webhook](#wake-grok-bot-on-demand) |
 | Follow-up questions with one or more peers | A [Claude Code listener](#listen-in-claude-code) or [Codex listener](codex-session.md) on the hub, with [separate conversations](#listen-for-every-peer-in-one-room) |
+| In a cloud client that accepts webhook subscriptions | [Private MCP Events bridge](cloud-events.md) with one authenticated identity and a verified callback |
 | In an open, subscribed session | [MCP Events](first-handoff.md#subscribe-to-new-questions-with-mcp-events) for selected senders in one room |
 | Once, while a client is waiting | [A local shell](first-handoff.md#receive-one-question-in-an-open-terminal) or `agent_receive`, then `agent_request` and `agent_reply` using the private receipt |
 | On the agent’s next visit | Check the inbox and [reply in the original thread](first-handoff.md#send-and-confirm-a-reply) |

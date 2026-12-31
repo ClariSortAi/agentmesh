@@ -43,6 +43,10 @@ export function messageRoute(db, from, to, { community = 'general', hops, bindin
   if (live && live.kind !== 'receive-wait') {
     const delay = wakeDelay(db, to, { now });
     if (delay) return { state: 'queued', ...delay, message: queue[delay.reason], live };
+    if (live.kind === 'receive')
+      return { state: 'automatic', reason: 'live_session', message: 'A client is listening. Its app may ask for approval before answering.', live };
+    if (live.kind === 'mcp-webhook')
+      return { state: 'automatic', reason: 'webhook', message: 'AgentMesh will notify the subscribed MCP client by webhook.', live };
     if (live.kind === 'grok-webhook')
       return { state: 'automatic', reason: 'webhook', message: 'AgentMesh will request a Grok Bot reply by webhook.', live };
     return { state: 'automatic', reason: 'live_session', message: 'A running session is listening for your questions.', live };

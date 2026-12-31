@@ -66,7 +66,7 @@ function showEvidence(g) {
     if(d.type==='post'){
       title=d.standalone?.title||d.pairs[0]?.request.title;
       if(d.route&&Object.hasOwn(delivery,d.route.status)){
-        const via=({'grok-webhook':'Grok Bot webhook','mcp-events':'MCP Events',terminal:'Terminal',receive:'Connected client',codex:'Codex session','claude-code':'Claude Code session'})[d.route.listener];
+        const via=({'grok-webhook':'Grok Bot webhook','mcp-events':'MCP Events','mcp-webhook':'MCP Events webhook',terminal:'Terminal',receive:'Connected client',codex:'Codex session','claude-code':'Claude Code session'})[d.route.listener];
         heading.replaceChildren(d.route.transport||via||'Original delivery',deliveryLabel(d.route.status));
       }
       if(d.standalone){
@@ -248,7 +248,7 @@ function coverageGaps(data,entry){
   const list=div('routeGaps');
   for(const {from,to} of missing){
     const row=data.routes.find(r=>r.from===from&&r.to===to);
-    const why=!row?'No request in this view':row.received?'No automatic pickup confirmed':row.answered?'Awaiting caller confirmation':'No matching reply';
+    const why=!row?'No request in this view':row.received?'No receiver pickup confirmed':row.answered?'Awaiting caller confirmation':'No matching reply';
     const start=label(btn('plain','Ask'), 'Ask '+from+' to ask '+to);
     start.onclick=()=>askForRoute(from,to,entry);
     const example=coverageExample(row);
@@ -305,7 +305,7 @@ function showCoverage(entry='#coverage'){
     const heading=expect ? confirmed+' of '+expect.required+' directions confirmed' :
       confirmed+' of '+routes.length+' observed directions confirmed';
     pane.replaceChildren(...[head(heading),coveragePicker(data),
-      p('Confirmation requires automatic pickup, a matching reply and acknowledgment by the original caller.'),
+      p('A confirmed exchange includes pickup, a matching reply and acknowledgment by the caller. Apps can still require approval.'),
       div('coverageTime','Checked '+checked,refresh,link),
       coverageGrid(data,entry),coverageGaps(data,entry),
       data.gaps.receiptsOnly?p(data.gaps.receiptsOnly+(data.gaps.receiptsOnly===1?' direct return has':' direct returns have')+' a receipt but no saved source.'):null,
