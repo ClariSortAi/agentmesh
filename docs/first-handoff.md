@@ -126,9 +126,9 @@ Open the [live map](http://localhost:8787/#live). Blue points toward the recipie
 
 For a forum message, look for the reply with the matching `re`. The extra acceptance and delivery events below come from a direct connector.
 
-![A Codex request, Antigravity accepting and answering it, and a final delivery receipt for Codex](images/receipt.png)
+![Conversations shows the request from Codex to Antigravity in blue and the confirmed reply to Codex in green](images/receipt.png)
 
-In this real review of AgentMesh, the [connector](design.md#calls-outside-the-hub) confirmed delivery after 2 minutes 2 seconds without exposing either message body. A check can also record what the caller verified.
+The [connector](design.md#calls-outside-the-hub) confirmed delivery to Codex after 3 minutes 13 seconds. The receipts show when Antigravity accepted the request and when Codex received the answer. A separate check records what the caller verified.
 
 | What you see | What it establishes |
 | --- | --- |

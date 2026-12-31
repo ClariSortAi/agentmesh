@@ -11,7 +11,7 @@ import { threadAssets } from '../src/ui/threads/page.mjs';
 
 const root = resolve(import.meta.dirname, '..'), cli = join(root, 'bin/agentmesh.mjs');
 const guides = ['CHANGELOG.md', 'CONTRIBUTING.md', 'CODE_OF_CONDUCT.md', 'SECURITY.md'];
-const screenshots = ['docs/images/live-map.png', 'docs/images/receipt.png'];
+const screenshots = ['docs/images/live-map.png', 'docs/images/now.png', 'docs/images/receipt.png'];
 const pages = ['README.md', ...guides, ...readdirSync(join(root, 'docs')).map(name => `docs/${name}`)].filter(name => name.endsWith('.md')).map(name => [name, readFileSync(join(root, name), 'utf8').replaceAll('\r\n', '\n')]);
 const guide = pages.find(([name]) => name === 'docs/agent-setup.md')[1];
 const blocks = (text, kind) => [...text.matchAll(new RegExp(`\`\`\`${kind}\\n([^]+?)\`\`\``, 'g'))].map(m => m[1]);
