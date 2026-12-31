@@ -194,7 +194,7 @@ function localThread(g) {
       if(!pane.isConnected)return;
       const ids=new Set(g.events.map(m=>m.post).filter(Boolean));
       const messages=thread.messages.filter(m=>ids.has(m.id));
-      pane.replaceChildren(p('Original messages stay on this computer. Remote viewer shows routes, task progress and outcomes.'));
+      pane.replaceChildren(p('The built-in viewer shows routes, task progress and outcomes. It leaves out message text.'));
       if(g.type==='work')pane.append(boardLink('Review evidence and actions','#/work/'+g.thread));
       for(const m of messages) {
         const r=btn('quiet',ic('reply'),'Reply');

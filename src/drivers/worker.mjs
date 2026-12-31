@@ -237,7 +237,9 @@ export function startWorker(db, agents, { host = hostname(), pollMs = 1000, leas
         const replyOnly = known[name]?.replyOnly;
         if (checking.has(name) || !known[name]?.ok || agent.driver.replyAvailable && !replyOnly) continue;
         const minutes = Math.min(MAIL_MINUTES, agent.settings.minutes ?? MAIL_MINUTES);
-        const picked = claimMail(db, name, { confined: replyOnly || agent.driver.confined, wakeSince: agent.settings.wakeSince,
+        // Generic CLI drivers are user-named and can share a native harness's name.
+        const picked = claimMail(db, name, { harness: replyOnly ? agent.driver.harness : 'worker',
+          confined: replyOnly || agent.driver.confined, wakeSince: agent.settings.wakeSince,
           runMs: minutes * 60_000, advertisedAt: advertised.get(name) ?? null });
         if (!picked) continue;
         busy.add(name);

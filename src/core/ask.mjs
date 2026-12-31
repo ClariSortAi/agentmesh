@@ -9,6 +9,14 @@ import { messageRoute } from './routing.mjs';
 import { OWNER, assertAgent, requireCommunity, shownTrust, visible } from './scopes.mjs';
 import { digest } from './work-routes.mjs';
 
+// The bridge supplies this independently of the sender's name, binding and request body.
+const senderTransports = new Set(['cli', 'mcp', 'mcp-messages', 'rest', 'board', 'codex-app', 'claude-sdk']);
+
+function publicRoute(raw) {
+  const { sentVia, pickedVia, ...route } = JSON.parse(raw);
+  return route;
+}
+
 export function routeFor(db, { me, binding }, { to, community = 'general' }) {
   if (me !== OWNER) assertAgent(me);
   requireCommunity(db, me, community);
@@ -27,7 +35,7 @@ function stableBinding(who) {
 }
 
 export function sendAsk(db, who, { to, body, title, community = 'general', key, expected }) {
-  const { me, binding, proven = false } = who;
+  const { me, binding, proven = false, sentVia } = who;
   assertOwner(db, me, proven);
   if (me !== OWNER) assertAgent(me);
   assertAgent(to);
@@ -42,7 +50,7 @@ export function sendAsk(db, who, { to, body, title, community = 'general', key, 
       const prior = db.prepare('SELECT * FROM direct_asks WHERE sender=? AND retry_key=?').get(me, key);
       if (prior) {
         if (prior.fingerprint !== fingerprint) throw new MeshError('conflict', 'That key already identifies a different question or session.');
-        return { id: prior.request, thread: prior.request, community, route: JSON.parse(prior.route), reused: true };
+        return { id: prior.request, thread: prior.request, community, route: publicRoute(prior.route), reused: true };
       }
     }
     const route = routeFor(db, who, { to, community });
@@ -50,8 +58,9 @@ export function sendAsk(db, who, { to, body, title, community = 'general', key, 
     if (expected && route.status !== expected)
       throw new MeshError('conflict', 'Delivery changed to ' + route.status + '. ' + route.reason + ' Check the route before sending.');
     const sent = post(db, me, { to, body, title, community, proven }, binding);
+    const record = senderTransports.has(sentVia) ? { ...route, sentVia } : route;
     db.prepare('INSERT INTO direct_asks(request,sender,retry_key,fingerprint,route,live_id) VALUES(?,?,?,?,?,?)')
-      .run(sent.id, me, key ?? null, fingerprint, JSON.stringify(route), route.live?.id ?? null);
+      .run(sent.id, me, key ?? null, fingerprint, JSON.stringify(record), route.live?.id ?? null);
     if (session) db.prepare('INSERT INTO message_sessions(post,binding) VALUES(?,?)').run(sent.id, session);
     return { ...sent, route };
   });
@@ -84,7 +93,7 @@ function lookup(db, who, id) {
     ORDER BY a.id LIMIT 1`).get({ me: who.me, id, now: Date.now() });
   if (!row || ((row.binding || who.kind === 'messages-only') && row.binding !== stableBinding(who)))
     throw new MeshError('not_found', 'No question with that id for this caller.');
-  const route = JSON.parse(row.route);
+  const route = publicRoute(row.route);
   const stop = !row.id && unfinished({ ...row, automatic:['automatic','queued'].includes(route.status) });
   const result = { id, thread: id, to: row.recipient, community: row.community, route,
     state: row.received_at ? 'received' : row.id ? 'answered' : stop ? stop.state : row.picked ? 'picked' : 'sent',

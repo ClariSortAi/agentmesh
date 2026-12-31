@@ -17,6 +17,26 @@ const short = id => createHash('sha256').update(id).digest('hex').slice(0, 24);
 export const taskKey = id => 't' + short(id);
 const index = (k, from, to, at, kind, more = {}) => ({ k, from, ...(to && { to }), at, kind, ...more });
 
+// The sender bridge is fixed at submission. A worker is identified only at
+// pickup. App names, current registrations and unrecognized values prove neither.
+const bridges = new Map(Object.entries({
+  cli:'AgentMesh CLI', mcp:'MCP stdio', 'mcp-messages':'Messages-only MCP', rest:'REST', board:'Board',
+  'codex-app':'Codex App Server', 'claude-sdk':'Claude Code SDK (MCP)'
+}));
+const listeners = new Map(Object.entries({
+  'grok-webhook':'Grok Bot webhook', 'mcp-events':'MCP Events', terminal:'Terminal',
+  receive:'Connected client', codex:'Codex App Server', 'claude-code':'Claude Code session'
+}));
+const workers = new Map(Object.entries({
+  codex:'Codex exec', 'claude-code':'Claude Code --print', pi:'Pi --print',
+  hermes:'Hermes chat --oneshot', 'native-antigravity':'Antigravity CLI'
+}));
+function transport(m) {
+  const receiver = m.listener ? listeners.get(m.listener) ?? 'Live listener'
+    : workers.get(m.pickedVia) ?? 'Automatic worker';
+  return [bridges.get(m.sentVia), receiver].filter(Boolean).join(' → ');
+}
+
 /** Project post links and publisher milestones without returning payloads or release identifiers. */
 function tasks(db, allowed, groups, omitted, byId) {
   const rows = db.prepare(`SELECT t.id,t.thread_id,t.requester,t.target,t.created_at,t.updated_at,t.state,t.community,t.revision,t.target_mode,
@@ -143,6 +163,7 @@ export function conversations(db, { home, now = Date.now(), includeOwner = false
   const receipts = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='direct_asks'").get();
   const rows = db.prepare(`SELECT m.id,m.at,m.sender,m.recipient,m.re,m.thread,m.community,m.trust_level,k.at AS picked
     ${receipts ? ",d.received_at AS received,q.failed_at,w.started,w.agent AS responder,w.ended,w.until,json_extract(q.route,'$.status') IN ('automatic','queued') AS automatic" : ''}
+    ${receipts && includeRegistered ? ",json_extract(q.route,'$.live.kind') AS listener,json_extract(q.route,'$.sentVia') AS sentVia,json_extract(q.route,'$.pickedVia') AS pickedVia" : ''}
     FROM messages m JOIN communities c ON c.name=m.community AND c.restricted=0
     LEFT JOIN ingested_keys k ON k.key='wake:'||m.recipient||':'||m.id
     ${receipts ? 'LEFT JOIN direct_asks d ON d.request=m.re AND d.answer=m.id AND d.sender=m.recipient LEFT JOIN direct_asks q ON q.request=m.id LEFT JOIN wakes w ON w.id=q.wake_id' : ''}
@@ -171,7 +192,10 @@ export function conversations(db, { home, now = Date.now(), includeOwner = false
     // Coverage needs an actual reservation by this recipient. A route prediction or
     // an inbox read is insufficient. Keep dispatcher data out of viewer feeds.
     if (includeRegistered && m.automatic && m.responder === to && number(m.started)
-        && m.started >= m.at && m.started <= step.picked && !m.failed_at) step.dispatched = m.started;
+        && m.started >= m.at && m.started <= step.picked && !m.failed_at) {
+      step.dispatched = m.started;
+      step.transport = transport(m);
+    }
     if (related) step.parent = previous.step.k;
     else if (parent && reply) step.inReplyTo = parent.id;
     const group = related ? previous.group : { key: step.k, type: 'post', thread: m.thread, events: [], updated: m.at };

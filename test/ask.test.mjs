@@ -106,6 +106,9 @@ test('an automatic question and its return cannot start an echo, including after
   assert.equal(report.expect.verified, 0, 'delivery does not prove answer quality');
   assert.equal(trip.request, q.id);
   assert.equal(trip.answer, sent.id);
+  assert.equal(trip.transport, 'Automatic worker');
+  assert.equal(screenFrame(local()).items[0].events[0].transport, undefined);
+  assert.equal(conversations(db).items[0].events[0].transport, undefined);
   assert.ok(0 <= trip.wakeMs && trip.wakeMs <= trip.pickupMs && trip.pickupMs <= trip.answerMs && trip.answerMs <= trip.confirmedMs);
   assert.match(printCoverage(report, {roundTrips:true}), /No confirmed round trip for beta → alpha/);
   assert.equal(screenFrame(local()).items[0].events[0].dispatched, undefined);

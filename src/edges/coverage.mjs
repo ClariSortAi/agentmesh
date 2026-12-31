@@ -34,6 +34,7 @@ function roundTrip(g, request, answers, received) {
   const answer = answers.find(a => a.k === received.parent);
   if (!answer || answer.at < request.picked) return;
   return { key:g.key, request:request.post, answer:answer.post, at:request.at,
+    ...(request.transport && { transport:request.transport }),
     wakeMs:request.dispatched-request.at, pickupMs:request.picked-request.at,
     answerMs:answer.at-request.at, confirmedMs:received.at-request.at };
 }
@@ -99,8 +100,9 @@ export function coverage(view, {expect,hours} = {}) {
 export function printCoverage(report, { roundTrips = false } = {}) {
   const rows = report.routes.map(r => [r.from+' → '+r.to, r.requests, r.answered, r.sourced, r.received, r.verified,
     r.roundTrip ? (r.roundTrip.confirmedMs/1000).toFixed(1)+'s' : '–',
-    r.roundTrip?.key || r.examples.verified || r.examples.sourced || r.examples.received || r.examples.answered || r.examples.requests]);
-  const table = [['Route','Requests','Replies','Sourced','Received','Verified','Round trip','Example'], ...rows];
+    r.roundTrip?.key || r.examples.verified || r.examples.sourced || r.examples.received || r.examples.answered || r.examples.requests,
+    ...(roundTrips ? [r.roundTrip?.transport ?? '–'] : [])]);
+  const table = [['Route','Requests','Replies','Sourced','Received','Verified','Round trip','Example',...(roundTrips ? ['Transport'] : [])], ...rows];
   const widths = table[0].map((_,i) => Math.max(...table.map(r => String(r[i]).length)));
   return [report.truncated ? 'Partial history of open rooms and direct calls' : 'Available history of open rooms and direct calls',
     ...(report.since ? ['Requests since '+new Date(report.since).toISOString()] : []),

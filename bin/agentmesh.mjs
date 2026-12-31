@@ -544,7 +544,7 @@ const caller = () => callerOf(process.env.AGENTMESH_AGENT, process.stdin.isTTY);
 async function question(method, input) {
   const me = caller(), source = me === 'owner' ? { kind:'owner', binding:null } : nativeCaller({ cli:true });
   const db = openDb();
-  try { print(JSON.stringify(await askCall(db, { me, ...source }, 'agent_' + method, input), null, 2)); }
+  try { print(JSON.stringify(await askCall(db, { me, ...source, sentVia: 'cli' }, 'agent_' + method, input), null, 2)); }
   finally { db.close(); }
 }
 const commands = {

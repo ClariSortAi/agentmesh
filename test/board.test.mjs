@@ -172,7 +172,7 @@ test('the local roster separates peer listeners from the owner route and withhol
 
 test('direction timing opens the exact receipt, with no reverse call inferred from a reply',dashboardOptions,async t=>{
   const {db,dir,base}=await board(t);
-  const caller={me:'beta'}, receiver={...connection(),me:'alpha',kind:'mcp-events'};
+  const caller={me:'beta',sentVia:'rest'}, receiver={...connection(),me:'alpha',kind:'mcp-events'};
   const slot=openLive(db,receiver,{from:'*'}).id;
   const {id}=sendAsk(db,caller,{to:'alpha',body:'Confirm pickup',expected:'automatic'});
   claimLive(db,receiver,slot);
@@ -201,7 +201,7 @@ test('direction timing opens the exact receipt, with no reverse call inferred fr
   assert.equal(view.rows[0],'Ask');
   assert.match(view.rows[1],/^[0-9.]+s$/);
   assert.match(view.detail,new RegExp('Request #'+id+'.*Reply #'+reply.id));
-  assert.match(view.route,/MCP Events/);
+  for (const text of [view.heading,view.detail,view.route]) assert.match(text,/REST → MCP Events/);
 });
 
 test('Now and Connections explain peer listening and Ask checks delivery for the chosen sender',dashboardOptions,async t=>{

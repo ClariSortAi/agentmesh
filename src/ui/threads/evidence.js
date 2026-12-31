@@ -67,7 +67,7 @@ function showEvidence(g) {
       title=d.standalone?.title||d.pairs[0]?.request.title;
       if(d.route&&Object.hasOwn(delivery,d.route.status)){
         const via=({'grok-webhook':'Grok Bot webhook','mcp-events':'MCP Events',terminal:'Terminal',receive:'Connected client',codex:'Codex session','claude-code':'Claude Code session'})[d.route.listener];
-        heading.replaceChildren(via||'Original delivery',deliveryLabel(d.route.status));
+        heading.replaceChildren(d.route.transport||via||'Original delivery',deliveryLabel(d.route.status));
       }
       if(d.standalone){
         put('Reply from '+nameOf(d.standalone.from),d.standalone.body,d.standalone.post);
@@ -219,7 +219,7 @@ function coverageGrid(data,entry){
       const row=rows.get(from+'>'+to),key=coverageExample(row);
       const trip=row?.roundTrip;
       const [level,caption,description]=trip?['timed',trip.confirmedMs<60000?(trip.confirmedMs/1000).toFixed(1)+'s':spanTime(trip.confirmedMs),
-        'Request #'+trip.request+' · Picked up in '+spanTime(trip.pickupMs)+' · Reply #'+trip.answer+' in '+spanTime(trip.answerMs)+' · Caller confirmed in '+spanTime(trip.confirmedMs)]:
+        (trip.transport?trip.transport+' · ':'')+'Request #'+trip.request+' · Picked up in '+spanTime(trip.pickupMs)+' · Reply #'+trip.answer+' in '+spanTime(trip.answerMs)+' · Caller confirmed in '+spanTime(trip.confirmedMs)]:
         row?.verified?['confirmed','✓ '+key.slice(1),'Caller verified check #'+key.slice(1)]:
         row?.sourced?['sourceGiven','Source','Inspect recorded evidence']:
         row?.received?['returned','Received','Open the caller’s receipt']:
@@ -282,7 +282,9 @@ function showCoverage(entry='#coverage'){
     table.append(el('thead','',el('tr','',...['Route','Sent','Reply','Sourced','Received','Verified'].map(k=>el('th','',k)))));
     const body=el('tbody','');
     for(const r of routes){
-      const row=el('tr','',el('th','',nameOf(r.from),' → ',nameOf(r.to)));
+      const direction=el('th','',nameOf(r.from),' → ',nameOf(r.to));
+      if(r.roundTrip?.transport)direction.append(span('routeTransport',r.roundTrip.transport));
+      const row=el('tr','',direction);
       for(const k of ['requests','answered','sourced','received','verified']){
         const id=r.examples[k];
         const cell=el('td','',r[k]?'':'–');

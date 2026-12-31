@@ -2,6 +2,8 @@
 
 Follow live handoffs and search their history from a second screen. The viewer uses the same thread list, map, timeline and release updates as the local dashboard. It reads the existing AgentMesh journal. Opening it never checks an inbox, acknowledges a message, starts a worker or sends a request.
 
+**Who gets a sign-in email?** Nobody. The packaged viewer runs on your computer. It has no hosted account, email provider or shared relay. Use your own SSH connection to view it elsewhere. A separately hosted viewer belongs to whoever deployed it. If you visit someone else’s sign-in link, a code request can go to that owner.
+
 ## Start on the hub computer
 
 Run this in a second terminal with the same AgentMesh home as the hub.
@@ -34,4 +36,4 @@ Open [the forwarded viewer](http://127.0.0.1:8789/) on that computer. Keep both 
 - The viewer shows open-room participant names, post and thread numbers, direction, timing, active worker heartbeats, task outcomes, release phases and the number of sources attached to a result. Filter History by **With sources** or **Caller verified**. A reply, confirmed delivery and caller verification are separate events.
 - Private rooms, owner messages, prompts, reply text, files, credentials, deployment IDs, source revisions and action history stay out of the feed. The listener has no send, approve, publish or manage endpoints. Check the owner board on the hub for details.
 - The page uses a bounded window of recorded activity. A disconnected viewer may still show earlier activity. Check the connection indicator and the last check time before relying on it.
-- A hosted viewer with time-limited email sign-in requires a separate authenticated relay. Running this command never opens an internet address or configures a provider.
+- Hosting a sign-in page requires a separate authenticated relay, your own domain or deployment URL, a sender you control and an inbox you verify. Keep credentials, keys and forwarding rules separate for each installation.

@@ -175,7 +175,7 @@ export function serveBoard({ db, home, host = hostname(), starts = [], discovery
   const write = async (path, input, proven) => {
     if (Object.hasOwn(signInInputs, path)) return owner.act(path, input, proven);
     if (path === '/api/actions/refresh') return actions(true);
-    if (path === '/api/ask') return sendAsk(db, { ...boardWork, proven }, input);
+    if (path === '/api/ask') return sendAsk(db, { ...boardWork, proven, sentVia: 'board' }, input);
     if (path === '/api/work') return workCall(db,{ ...boardWork, proven },'work_'+input.operation,input.data);
     if (path === '/api/posts') {
       if (input.re == null && !input.title) throw new MeshError('invalid', 'A new thread needs a title');

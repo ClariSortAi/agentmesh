@@ -62,7 +62,7 @@ export function messageRoute(db, from, to, { community = 'general', hops, bindin
 
 /** No other worker can take the request between selection, reservation and pickup. In addition to the
  * advertised policy, enforce the limits of the actual local driver, even during a rolling restart. */
-export function claimMail(db, name, { confined, wakeSince, runMs, advertisedAt }) {
+export function claimMail(db, name, { confined, wakeSince, runMs, advertisedAt, harness }) {
   const options = { trustedOnly: !confined, wakeSince };
   if (!nextMail(db, name, options)) return null; // Avoid taking a write lock on empty polls.
   return tx(db, () => {
@@ -76,7 +76,10 @@ export function claimMail(db, name, { confined, wakeSince, runMs, advertisedAt }
       const wakeId = claimWake(db, name, { hops: mail.hops + 1, runMs });
       if (!wakeId) return null;
       markMail(db, name, mail.id);
-      db.prepare('UPDATE direct_asks SET wake_id=? WHERE request=?').run(wakeId, mail.id);
+      const pickedVia = harness === 'antigravity' ? 'native-antigravity'
+        : ['codex', 'claude-code', 'native-antigravity', 'pi', 'hermes'].includes(harness) ? harness : 'worker';
+      db.prepare("UPDATE direct_asks SET wake_id=?, route=json_set(route,'$.pickedVia',?) WHERE request=?")
+        .run(wakeId, pickedVia, mail.id);
       return { mail, wakeId };
     }
     return null;

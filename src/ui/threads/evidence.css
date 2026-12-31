@@ -23,6 +23,7 @@
 .coverageTable th{text-align:center;font-weight:550}
 .coverageTable th:first-child{text-align:left;min-width:100px;overflow-wrap:anywhere}
 .coverageTable tbody th{color:var(--ink)}
+.routeTransport{display:block;color:var(--less);font-size:12px;font-weight:400;line-height:1.4;margin-top:3px}
 .coverageTable button.quiet{color:var(--blue);font-size:13px;min-width:32px;min-height:33px;padding:0 3px;justify-content:center}
 .recordNote{flex-wrap:wrap;row-gap:3px}
 .routePicker{margin:12px 0;font-size:14px}

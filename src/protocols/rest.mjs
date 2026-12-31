@@ -47,7 +47,7 @@ async function route(db, me, { method, path, query, body, signal }) {
     const key = 'agent_' + direct[1];
     const input = checkJson(askTools[key].schema, await body());
     touch(db, me);
-    return { status: 200, data: await askCall(db, { me, ...mailbox }, key, input, signal) };
+    return { status: 200, data: await askCall(db, { me, ...mailbox, sentVia: 'rest' }, key, input, signal) };
   }
   const work = /^\/v1\/work\/([a-z]+)$/.exec(path);
   if (work && method === 'POST' && Object.hasOwn(workTools, 'work_' + work[1])) {

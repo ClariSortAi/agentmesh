@@ -144,7 +144,7 @@ function messages(db, community, tool, reads, writes) {
     const scoped = Boolean(spec.schema.shape.community);
     const schema = scoped ? spec.schema.extend({ community: z.literal(community).optional() }) : spec.schema;
     tool(method, spec.description, schema, spec.read ? reads : writes, (input, who, signal) =>
-      askCall(db, who, method, scoped ? { ...input, community } : input, signal));
+      askCall(db, { ...who, sentVia: 'mcp-messages' }, method, scoped ? { ...input, community } : input, signal));
   }
 }
 
@@ -205,7 +205,8 @@ export function meshServer({ db, repos = [], host = hostname(), channel = false,
   }
 
   for (const [method, spec] of Object.entries(askTools))
-    tool(method, spec.description, spec.schema, spec.read ? reads : writes, (a, who, signal) => askCall(db, who, method, a, signal));
+    tool(method, spec.description, spec.schema, spec.read ? reads : writes, (a, who, signal) =>
+      askCall(db, { ...who, sentVia: 'mcp' }, method, a, signal));
 
   for (const [method, spec] of Object.entries(workTools))
     tool(method, spec.description, spec.schema, spec.read ? reads : writes, (a, who, signal) => workCall(db, who, method, a, signal));

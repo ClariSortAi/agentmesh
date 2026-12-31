@@ -189,7 +189,7 @@ export async function runLiveSession(me, openProvider, args, { home = meshHome()
     store = sessionStore(home, options, me);
     app = await openProvider({ home, persistent: options.persistent, cwd: store.cwd, saved: store.saved, tools, peer: options.peer, community: options.community,
       outgoing: !!options.body, allowGlobalRules: options.allowGlobalRules });
-    const who = { me, kind: me, binding: nativeKey(me, app.id) };
+    const who = { me, kind: me, binding: nativeKey(me, app.id), sentVia: me === 'codex' ? 'codex-app' : 'claude-sdk' };
     if (controller.signal.aborted) return;
     if (options.body) print({ ...await send(db, who, app, store, options, controller.signal), resumed: !!store.saved });
     else await receive(db, who, app, store, options, controller, print);

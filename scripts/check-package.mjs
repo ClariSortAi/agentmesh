@@ -62,9 +62,16 @@ test('a fresh install serves the dashboard, full board and an empty read-only vi
   assert.match(await (await get(board)).text(), /id="toMesh"/);
   assert.match(await (await get(board + 'board')).text(), /href="#\/work"/);
   const viewer = await start('viewer', /^Remote viewer .* (http:\/\/127\.0\.0\.1:\d+\/)/);
-  const page = await (await get(viewer)).text();
+  const screen = await get(viewer);
+  assert.match(screen.headers.get('content-security-policy'), /(?:^|;\s*)connect-src 'self';/);
+  const page = await screen.text();
   assert.match(page, /Live map/);
-  assert.doesNotMatch(page, /forum_send|\/api\/posts|x-agentmesh-session/);
+  assert.doesNotMatch(page, /forum_send|\/api\/(?:posts|screen|display)|x-agentmesh-session|email me a code/i);
+  // The installed viewer has no hosted pairing or mail gateway.
+  for (const path of ['api/screen', 'api/display']) {
+    const response = await fetch(viewer + path, { method:'POST', redirect:'error', signal:AbortSignal.timeout(5000) });
+    assert.equal(response.status, 403);
+  }
   const feed = await get(viewer + 'api/viewer');
   assert.equal(feed.headers.get('cache-control'), 'no-store');
   assert.deepEqual((await feed.json()).items, []);
