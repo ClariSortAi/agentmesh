@@ -9,10 +9,12 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inspect, promisify } from 'node:util';
 import { blindSpots } from '../src/core/blindspots.mjs';
+import { routeFor } from '../src/core/ask.mjs';
 import { agentBrief, listAgents } from '../src/core/brief.mjs';
 import { TEMPLATE, applyConfig, parseConfig } from '../src/core/config.mjs';
 import { openDb } from '../src/core/db.mjs';
 import { inbox, post, readThread, status, touch } from '../src/core/forum.mjs';
+import { openLive } from '../src/core/live.mjs';
 import { agentNow } from '../src/core/now.mjs';
 import { commandLines, listProcesses, parsePs, withoutSecrets } from '../src/core/process.mjs';
 import { ignoreFound, programs, retireStopped, rosterView, syncRoster } from '../src/core/roster.mjs';
@@ -20,6 +22,7 @@ import { OWNER, canSee, defineCommunity, grantTier, maxTier } from '../src/core/
 import { listSessions, saveSessions } from '../src/core/sessions.mjs';
 import { connectText } from '../src/core/setup.mjs';
 import { claim, delegate, finish } from '../src/core/tasks.mjs';
+import { connection } from '../src/core/work-routes.mjs';
 import { installedPrograms, isTemporary } from '../src/discovery/connect.mjs';
 import { lastChange, parsePorts } from '../src/discovery/evidence.mjs';
 import { findAgents, lineOf } from '../src/discovery/harnesses.mjs';
@@ -610,6 +613,41 @@ test('connect gives a program its own steps, and never the commands of another o
   for (const text of [claude, found]) assert.match(text, /claude mcp add --scope user agentmesh -e AGENTMESH_AGENT=auto /);
   assert.ok(cursor.indexOf('"mcpServers"') > 0 && !/--scope user/.test(cursor));
   assert.match(connectText('opencode', '/x/agentmesh.mjs', { harness: 'opencode', label: 'OpenCode' }), /Add this MCP server to OpenCode:/);
+});
+
+test('Grok Bot can make its first directed CLI ask before it appears as an available sender', async t => {
+  const { db, home } = mesh(t), bot = 'grok-bot';
+  syncRoster(db, [agent(81, { harness:bot, label:'Grok Bot', base:[bot] })], { all:true });
+  const env = { ...process.env, AGENTMESH_HOME:home, AGENTMESH_AGENT:bot, AGENTMESH_SELF:'',
+    CLAUDE_CODE_SESSION_ID:'', CODEX_THREAD_ID:'', NODE_NO_WARNINGS:'1' };
+  const run = (args, input) => {
+    const result = promisify(execFile)(process.execPath, [CLI, ...args], { env });
+    result.child.stdin.end(input);
+    return result.then(r => r.stdout);
+  };
+  const steps = await run(['connect',bot]);
+  assert.match(steps, /AGENTMESH_AGENT=grok-bot[^]+agentmesh route claude-code[^]+agentmesh ask -[^]+--received <reply-id>[^]+sender in Ask/);
+  const status = () => routeFor(db, { me:OWNER }, { to:bot }).status;
+  await run(['brief']);
+  openLive(db, { ...connection(), me:'recipient', kind:'mcp-events' }, { from:[bot] });
+  assert.equal(JSON.parse(await run(['route','recipient'])).status, 'automatic');
+  assert.equal(programs(db).get(bot).connected, false);
+  assert.equal(status(), 'blocked');
+  const payload = { to:'recipient', body:'Which receipt confirms pickup?', expected:'automatic', key:'first', wait_ms:0 };
+  const saved = JSON.parse(await run(['ask','-'], JSON.stringify(payload)));
+  assert.equal(db.prepare('SELECT sender FROM direct_asks WHERE request=?').get(saved.id).sender, bot);
+  assert.equal(programs(db).get(bot).connected, true);
+  assert.equal(status(), 'check-in');
+  assert.equal(db.prepare('SELECT count(*) AS n FROM wakes').get().n, 0);
+});
+
+test('Muse setup distinguishes active polling from optional cloud webhook delivery', () => {
+  for (const handle of ['muse','muse-2']) {
+    const setup = connectText(handle, '/x/agentmesh.mjs', handle === 'muse' ? undefined : { harness:'muse', label:'Muse' });
+    assert.ok(setup.includes(handle));
+    assert.match(setup, /authenticated MCP over HTTPS[^]+agent_receive[^]+webhook[^]+live-questions\.md#connect-muse/);
+    assert.doesNotMatch(setup, /mcpServers|agentmesh\.mjs|peer add/);
+  }
 });
 
 test('Pi adds one local MCP server and its setup command is excluded from sessions', () => {

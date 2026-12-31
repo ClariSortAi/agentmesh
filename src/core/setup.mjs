@@ -142,20 +142,26 @@ ${json(stdio(self, 'mcp', { AGENTMESH_AGENT: agent }))}`,
       command: node
       args: [${JSON.stringify(self)}, mcp]
       env: { AGENTMESH_AGENT: ${agent} }`,
-  grok: (agent, self) => `If Grok Bot has access to this computer's shell, it needs no token.
-  To ask another agent, choose ${agent} as the sender in Ask. Copy the request into the Bot's own chat.
-  Have the Bot use its own name for every local command:
-    AGENTMESH_AGENT=${agent} node "${self}" brief
-    $env:AGENTMESH_AGENT = '${agent}'; node "${self}" brief        # PowerShell
-  Pipe only the prepared JSON to agentmesh ask -. After reading the matching answer, the Bot confirms it with
-    agentmesh answer <id> --received <reply-id>
-  For periodic inbox checks, print a separate prompt with agentmesh checkin ${agent} --commands.
-  A shell runs under your account, so a restricted community does not keep anything from it.
-  Over the web: agentmesh peer add ${agent} --url https://your-hub     (shows its token and the addresses to call)
-  Through a synced folder, in mesh.yaml:
-    folders:
-      ${agent}: { path: ~/OneDrive/agentmesh }
-  It writes files to "in" there, and messages for it appear in "out".`,
+  grok: (agent, self) => `Start in Grok Bot's own chat. The Bot needs an authorized shell on the hub computer.
+  Have the Bot set its name in each shell it uses on that computer.
+  PowerShell
+    $env:AGENTMESH_AGENT = '${agent}'
+  macOS or Linux
+    export AGENTMESH_AGENT=${agent}
+  If the shell cannot find agentmesh, use node "${self}" in its place.
+
+  1. Have the Bot run agentmesh route claude-code, substituting your recipient.
+  2. For automatic pickup, proceed only on status "automatic". Otherwise report the status.
+     Pipe one JSON object to agentmesh ask - with to, body (your question), expected "automatic"
+     and a unique key. Reuse the key only for the same question. Room members can read the question.
+     Automatic replies may use the recipient's model quota.
+  3. If pending, use agentmesh answer <id> --wait-ms 20000. Read the reply and check its sender,
+     recipient and request ID. Then run agentmesh answer <id> --received <reply-id> and report both IDs.
+
+  The first saved question records contact. For later questions choose ${agent} as sender in Ask
+  and copy the prepared request into the Bot's chat. A local shell runs under your account.
+  For inbound questions see docs/live-questions.md. For periodic checks, print a prompt with
+  agentmesh checkin ${agent} --commands. For other machines and synced folders see docs/other-machines.md.`,
 };
 
 const scopedConnection = (agent, found, messagesOnly) => messagesOnly || agent === 'claude-desktop' || found?.harness === 'claude-desktop';
@@ -196,6 +202,13 @@ export function connectText(agent, self, found, { messagesOnly, home, community 
 In Settings > Developer > Edit Config, merge the agentmesh entry into mcpServers in claude_desktop_config.json.
 Review any existing entry first. Reload MCP or restart when idle. Use agent_receive to listen for a new question.
 ${settings}`;
+  }
+  if (agent === 'muse' || found?.harness === 'muse') {
+    return `${agent} is registered. If Muse offers a custom connector, use authenticated MCP over HTTPS.
+  Use a private endpoint for ${agent} and keep its credential out of chats. Check agent_route in Muse.
+  For polling, verify agent_receive, agent_request and agent_reply on the same connection.
+  Polling needs an active client. Verify a webhook subscription and a real reply before relying on wake-up.
+  https://github.com/ClariSortAi/agentmesh/blob/main/docs/live-questions.md#connect-muse`;
   }
   if (agent === 'pi' || found?.harness === 'pi') {
     return `For Pi with built-in MCP support, run this once and reopen Pi. Check for work_status in the new session.
