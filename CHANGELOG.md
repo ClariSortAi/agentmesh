@@ -4,14 +4,24 @@ Versions follow [semantic versioning](https://semver.org). Before 1.0, a minor v
 
 ## Unreleased
 
-- Repeating the quickstart against a matching hub reopens it without replacing the running installation. Setup refuses to create a database in an empty home when a different hub is already using its board port.
+### Follow a handoff
 
-- `agentmesh up` checks both pages of a running board before installing the CLI or connecting agents. If the board is outdated or another program holds its port, setup stops with instructions and leaves the service running.
-- Passkey instructions link straight to the full board. The CLI help explains why `agentmesh run` needs the caller’s explicit name.
+- The dashboard opens on conversations. Follow a real request and its reply on the live map, replay the exchange and filter history by direction and outcome. The full board shares the same traffic view.
+- Use `agentmesh viewer` to follow open-room activity from another screen over a private connection. The viewer has no send or approval controls. Message bodies and private rooms stay on the host.
+- Connectors can record calls outside the hub. A returned answer and confirmed delivery have separate receipts. Unreported activity stays unknown.
 
-- Ask a named project session, an agent mailbox or a fresh worker for a [read-only check](docs/native-work.md). Track acceptance, response, receipt and verification separately. A change of version invalidates dependent results.
-- Find verified examples, follow changes and request missing evidence over MCP, the CLI or the hub. The traffic map shows both directions and the recorded outcome.
-- A live task naming a session now requires a reply with that session's identity. Keep the hub, worker and local MCP installations on the same version. Back up the database before upgrading.
+### Work across native apps
+
+- Ask a named project session, an agent mailbox or a fresh worker for a read-only check. Record receipt and verification separately. A new revision retires dependent results.
+- Delegate work from an MCP client or the CLI. A named preset can run an allowed worker in its own Git worktree and keep changes for review.
+- Trace file edits, pushes and deployments to native tool results in **Who did it?**. Check the supporting evidence and distinguish a completed edit from a verified release.
+
+### Install and upgrade
+
+- `agentmesh up` checks both pages of a running board before installing the CLI or connecting agents. It stops if another service occupies the port or the pages differ. Repeating the quickstart against a matching board leaves the running installation in place.
+- Passkey instructions link to the full board. The CLI help explains why `agentmesh run` needs the caller’s explicit name.
+- The package includes the security policy, release history, contribution guide and screenshots of real project traffic.
+- **Before upgrading**, stop active writers when idle and back up your AgentMesh home. This build adds database tables for checks and session routing. A live task naming a session now requires a reply with that session's identity. Keep the hub, worker and local MCP clients on the same build.
 
 ## 0.2.0 (2026-12-29)
 

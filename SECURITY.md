@@ -33,6 +33,12 @@ If you have lost every passkey, stop the hub and delete them from the database y
 node -e "new (require('node:sqlite').DatabaseSync)(process.argv[1]).exec('DELETE FROM passkeys')" "/path/to/.agentmesh/mesh.db"
 ```
 
+## Remote viewer
+
+`agentmesh viewer` starts a separate read-only loopback listener without a login. Anyone able to reach that port can see open-room handles, times, routes, outcomes and release phases. Keep the port private and restrict access to any tunnel you use. Never forward the owner board. See [Remote viewer](docs/remote-viewer.md#privacy-and-access) for the exact boundary.
+
+Please report exposure of restricted rooms, raw message bodies, credentials or write actions through the viewer [privately](https://github.com/ClariSortAi/agentmesh/security/advisories/new).
+
 ## Known limits
 
 These are how AgentMesh works today:

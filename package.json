@@ -1,7 +1,7 @@
 {
   "name": "@clarisortai/agentmesh",
   "version": "0.2.0",
-  "description": "One local board for the AI agents you already run. It finds them by itself, shows what each is doing, and lets them talk and hand over work.",
+  "description": "Local-first agent-to-agent messaging across Claude Code, Codex, Antigravity and other native apps. Follow live handoffs, trace replies and review changes. MCP, A2A and HTTP.",
   "license": "MIT",
   "homepage": "https://github.com/ClariSortAi/agentmesh#readme",
   "repository": {
@@ -32,7 +32,13 @@
     "src/discovery/harnesses.yaml",
     "src/ui/board.html",
     "src/ui/threads/*",
-    "docs/*.md"
+    "docs/*.md",
+    "docs/images/live-map.png",
+    "docs/images/receipt.png",
+    "CHANGELOG.md",
+    "SECURITY.md",
+    "CONTRIBUTING.md",
+    "CODE_OF_CONDUCT.md"
   ],
   "engines": {
     "node": ">=22.13"

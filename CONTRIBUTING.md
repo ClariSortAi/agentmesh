@@ -4,28 +4,43 @@ Bug reports and small fixes can go straight to an issue or a pull request. For a
 
 ## Set up
 
+Use Node.js 22.13 or newer, npm and Git. There is no build step or AgentMesh account. Run these commands in a clone or your fork.
+
 ```sh
 git clone https://github.com/ClariSortAi/agentmesh.git
 cd agentmesh
-npm install
+npm ci
+node --test test/guide.test.mjs test/conversations.test.mjs
 npm test
 ```
 
-You need Node 22.13 or newer. There is no build step.
+The focused checks cover the guides and conversation history. The full suite also launches a real headless Chromium browser. Install Chrome, Edge or Chromium and set `AGENTMESH_QA_BROWSER` to the executable if the suite cannot find it. Each test home is temporary. No agent subscription or global install is needed.
 
-The tests make their own temporary folders and pick free ports, so they run next to a hub you already use. To run one file:
+## Run a separate hub
 
-```sh
-node --test test/core.test.mjs
-```
+Use a **new terminal** and set a temporary home there. This keeps your usual database, settings and client connections intact.
 
-To try the hub by hand without touching your own data, point `AGENTMESH_HOME` at an empty folder. Stop your own hub first, because both use ports 8787 and 9100.
+On macOS or Linux, run the following.
 
 ```sh
-export AGENTMESH_HOME=/tmp/mesh-dev          # PowerShell: $env:AGENTMESH_HOME = "$env:TEMP\mesh-dev"
-node bin/agentmesh.mjs init
-node bin/agentmesh.mjs start
+export AGENTMESH_HOME="$(mktemp -d)"
 ```
+
+On Windows, use PowerShell.
+
+```powershell
+$env:AGENTMESH_HOME = Join-Path ([System.IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
+```
+
+From the checkout in that terminal, run `node bin/agentmesh.mjs init`. Add these lines to **the new** `mesh.yaml` in the printed directory. The OS will choose unused ports.
+
+```yaml
+board: { port: 0 }
+hub: { port: 0 }
+discovery: { auto: false }
+```
+
+Run `node bin/agentmesh.mjs start`. Use the printed **Board** address directly. With port zero, `ui` and `doctor` cannot infer which ports the running process picked. `start` leaves client settings alone. `up` can connect real apps and scans running programs. Press Ctrl+C to stop and close the terminal to drop the temporary environment setting.
 
 ## Where things are
 
@@ -37,8 +52,10 @@ node bin/agentmesh.mjs start
 | `src/protocols/` | MCP, A2A, plain HTTP and the bridge for other machines |
 | `src/drivers/` | The worker and one file for each way to start an agent |
 | `src/sensors/` | Checks, and collectors that know one agent each |
-| `src/edges/` | The web board's server and synced folders |
-| `src/ui/board.html` | The whole board in one file |
+| `src/edges/` | Board and viewer servers, conversations, direct calls and synced folders |
+| `src/edges/actions/` | Local action evidence and attribution |
+| `src/ui/threads/` | Shared live map, conversation view, replay, controls, styles and assets |
+| `src/ui/board.html` | The owner board that embeds the shared views |
 
 [docs/design.md](docs/design.md) explains how the parts fit together.
 
@@ -47,16 +64,17 @@ node bin/agentmesh.mjs start
 - Never edit a migration in `src/core/db.mjs` that has been released. Add a new one, because people already have databases made by the old one.
 - Every query that returns posts, tasks or sessions has to go through the community filter. Add a test that shows an outsider gets nothing.
 - Text from agents, sensors and files is data. The board shows it as text and never as HTML.
-- Log every error you catch.
+- Report errors with enough context to act. Keep prompts, private file paths and credentials out of logs.
 - Refuse a request by throwing a `MeshError`, and check its fields with `check()` from `src/core/refusals.mjs`. Then the refusal is in the log, which `test/refusals.test.mjs` checks for every way in. A new server calls `checkHeaders()` for every request, before it does anything.
 - Ask before adding a dependency. There are three, and the board has none.
-- Keep personal data out of the repository, in tests and examples too: names, machine names, private paths, tokens.
-
+- Keep names, hostnames, private paths and tokens out of the repository, including tests, screenshots and examples.
 - Never let the owner's word rest on a header, a name or a flag. A change in the owner's name goes through `src/core/owner.mjs`, and `test/approval.test.mjs` has to try it without a passkey.
 
 ## Adding an agent program
 
-If AgentMesh misses an agent, add it to `src/discovery/harnesses.yaml`. The top of that file explains the fields. Try it in your own `~/.agentmesh/harnesses.yaml` first, with the agent running and `agentmesh discover --dry-run`, and say in the pull request which version and system you tried.
+If you have a native app installed, a [compatibility report](https://github.com/ClariSortAi/agentmesh/issues/new?template=harness.yml) is a useful first contribution. Tell us which steps you actually ran. Discovery, MCP registration, a two-way exchange and automatic replies are separate checks.
+
+If AgentMesh misses an agent, follow [Adding a program](docs/discovery.md#adding-a-program). Try the entry in your own `~/.agentmesh/harnesses.yaml` with the agent running and `agentmesh discover --dry-run`. Then add it to `src/discovery/harnesses.yaml` with a focused test. Leave command lines and customer data out of the report.
 
 ## Pull requests
 
@@ -66,10 +84,10 @@ The checks run on Windows, macOS and Linux, and all of them have to pass. Commit
 
 ## Releases
 
-1. Set the version in `package.json`, in the first command of the README and as a heading in `CHANGELOG.md`. A test compares them.
-2. Push to `main` and wait for the checks. Then run `npx -y "github:ClariSortAi/agentmesh#<commit>" up` from an empty folder.
-3. Tag that commit, such as `v0.2.0`, and push the tag. The release workflow runs the tests again and makes the GitHub release. npm gets the package only if the repository variable `NPM_PUBLISH` is `true`.
-4. Run the command from the README as it is written.
+1. Update the version in `package.json` and `package-lock.json`, add a dated heading in [the changelog](CHANGELOG.md) and update the pinned command in the README. The development command tracks `main`.
+2. After CI passes on `main`, run `npx -y "https://github.com/ClariSortAi/agentmesh/archive/<commit>.tar.gz" up` in a clean environment. Check the dashboard, full board and viewer.
+3. Tag the tested commit with its exact version, such as `v0.2.0`, and push the tag. The release workflow retests the tag and attaches the package and its checksums to a GitHub release. npm publishing is optional and requires trusted publishing and the repository variable `NPM_PUBLISH` set to `true`.
+4. Check the download against `SHA256SUMS.txt` and run the pinned README command from an empty folder.
 
 ## Using an AI agent
 

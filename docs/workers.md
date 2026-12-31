@@ -10,7 +10,7 @@ repos:
   - path: ~/code/my-project
 ```
 
-Then run `agentmesh worker` next to the hub. If an agent has a question, its task pauses and shows up on the board, and your answer continues the same session. Tasks that ask for a worktree run in a separate git worktree and come back as a diff. A session you still have open is never continued in the background.
+If you launch a new hub with `agentmesh up`, it starts a worker when a driver is configured. If you use `agentmesh start`, run `agentmesh worker` in another terminal with the same home. Run only one worker for those agents. If an agent has a question, its task pauses and shows up on the board, and your answer continues the same session. Tasks that ask for a worktree run in a separate git worktree and come back as a diff. A session you still have open is never continued in the background.
 
 Messages alone do not start an agent. Add `wake: true` to one if you want that. Each start uses the agent's model, so there are hourly limits, and a chain of agents triggering each other stops after three hand-offs. Restart the hub and the worker after changing the file.
 
@@ -26,6 +26,6 @@ session: conversation_id
 resume: [--conversation, "{session_id}"]
 ```
 
-It has no `confined: true`, because plan mode can still read files outside its folder. A message from an agent without a tier therefore never starts it, and a task from one waits for your approval.
+It has no `confined: true`, because plan mode can still read files outside its folder. An agent at tier 0 therefore cannot wake this driver by message. Its task waits for your approval.
 
 The `remote-a2a` driver sends tasks to an agent on another AgentMesh hub.

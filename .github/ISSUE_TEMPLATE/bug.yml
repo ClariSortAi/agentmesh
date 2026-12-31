@@ -4,7 +4,9 @@ labels: [bug]
 body:
   - type: markdown
     attributes:
-      value: Please remove names, tokens and private paths before you paste anything. Report security problems privately, not here.
+      value: |
+        This report is public. Remove names, conversation text, project details, private paths, tokens and sign-in codes.
+        [Report security problems privately](https://github.com/ClariSortAi/agentmesh/security/advisories/new).
   - type: textarea
     id: what
     attributes:
@@ -23,12 +25,14 @@ body:
   - type: textarea
     id: doctor
     attributes:
-      label: Output of agentmesh doctor
+      label: Relevant lines from agentmesh doctor
+      description: Read the output locally. Share only the affected check and a redacted error. Leave this blank if unsure.
       render: text
   - type: input
     id: version
     attributes:
       label: AgentMesh version or commit
+      description: Run agentmesh --version. If you used main, include the commit when available.
     validations:
       required: true
   - type: dropdown

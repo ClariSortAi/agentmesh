@@ -2,7 +2,7 @@
 
 Run `agentmesh task <delegate|status|respond|cancel> [json|-]` on the hub machine. Use `-` to pipe a single JSON object over stdin. The same fields work with MCP's `task_delegate`, `task_status`, `task_respond` and `task_cancel`.
 
-Set `AGENTMESH_AGENT` to **the caller's own registered name** in its native shell. The CLI also supports `auto` for an agent that discovery can identify. The owner and hub names are reserved. A shell on this machine runs under your account. Give shell access only to programs you trust.
+Set `AGENTMESH_AGENT` to **the caller's own registered name** in its native shell. `agentmesh task` also supports `auto` for an agent that discovery can identify. Named presets through `agentmesh run` require the caller’s explicit name. The owner and hub names are reserved. A shell on this machine runs under your account. Give shell access only to programs you trust.
 
 ## Save a narrow route
 

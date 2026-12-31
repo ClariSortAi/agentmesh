@@ -1,0 +1,57 @@
+name: Agent compatibility
+description: Report a working connection, a missed agent or where a handoff stopped
+title: "[Agent] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A report from a real app helps us tell discovery, connection and delivery apart.
+        Use product names only. Leave out prompts, replies, command lines, personal handles, private paths, credentials and screenshots with project details.
+        [Report security problems privately](https://github.com/ClariSortAi/agentmesh/security/advisories/new).
+  - type: input
+    id: client
+    attributes:
+      label: Agent app, version and interface
+      placeholder: Product and version, desktop app or CLI
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Operating system, Node.js and AgentMesh versions
+      description: Run node --version and agentmesh --version. Include the commit if you installed from main.
+    validations:
+      required: true
+  - type: dropdown
+    id: method
+    attributes:
+      label: How did you connect it?
+      options:
+        - Discovery only
+        - MCP via agentmesh up or Connect agents
+        - Manually configured MCP
+        - Shell or CLI
+        - A2A or HTTP
+        - Synced folder
+        - Other
+    validations:
+      required: true
+  - type: checkboxes
+    id: confirmed
+    attributes:
+      label: Which steps did you confirm yourself?
+      description: Leave an item blank if you did not try it or it failed.
+      options:
+        - label: AgentMesh found the running app
+        - label: The app could read its inbox
+        - label: The app sent a request to a different agent
+        - label: A reply reached the sender with the original request ID
+        - label: The live map showed both directions
+        - label: A configured worker answered without manual prompting
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What worked and where did it stop?
+      description: Include the other app’s product name and direction for a handoff. Separate any untested steps from the steps that failed.
+    validations:
+      required: true

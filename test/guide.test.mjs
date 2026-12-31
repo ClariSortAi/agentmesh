@@ -10,7 +10,9 @@ import { HARNESS } from '../src/core/setup.mjs';
 import { threadAssets } from '../src/ui/threads/page.mjs';
 
 const root = resolve(import.meta.dirname, '..'), cli = join(root, 'bin/agentmesh.mjs');
-const pages = ['README.md', ...readdirSync(join(root, 'docs')).map(name => `docs/${name}`)].filter(name => name.endsWith('.md')).map(name => [name, readFileSync(join(root, name), 'utf8').replaceAll('\r\n', '\n')]);
+const guides = ['CHANGELOG.md', 'CONTRIBUTING.md', 'CODE_OF_CONDUCT.md', 'SECURITY.md'];
+const screenshots = ['docs/images/live-map.png', 'docs/images/receipt.png'];
+const pages = ['README.md', ...guides, ...readdirSync(join(root, 'docs')).map(name => `docs/${name}`)].filter(name => name.endsWith('.md')).map(name => [name, readFileSync(join(root, name), 'utf8').replaceAll('\r\n', '\n')]);
 const guide = pages.find(([name]) => name === 'docs/agent-setup.md')[1];
 const blocks = (text, kind) => [...text.matchAll(new RegExp(`\`\`\`${kind}\\n([^]+?)\`\`\``, 'g'))].map(m => m[1]);
 /** Runs the command line as a program would, with a home folder of its own. */
@@ -31,7 +33,14 @@ test('every command in the docs exists, and every agent the guide looks for is k
 test('settings in the docs parse, links lead somewhere, and the login files are the ones CI starts', () => {
   for (const [name, text] of pages) {
     for (const block of blocks(text, 'yaml')) assert.doesNotThrow(() => parse(block), `${name}: ${block}`);
-    for (const [, target] of text.matchAll(/\]\((?!https?:|#)([^)#]+)/g)) assert.ok(existsSync(join(root, dirname(name), target)), `${name}: ${target}`);
+    for (const [, link] of text.matchAll(/\]\((?!https?:)([^)]+)\)/g)) {
+      const [path, anchor] = link.split('#'), file = path ? join(root, dirname(name), path) : join(root, name);
+      assert.ok(existsSync(file), `${name}: ${link}`);
+      if (anchor) {
+        const headings = [...readFileSync(file, 'utf8').matchAll(/^#{1,6} +(.+)$/gm)];
+        assert.ok(headings.some(([, title]) => title.trim().toLowerCase().replace(/[^\w -]/g, '').replaceAll(' ', '-') === anchor), `${name}: ${link}`);
+      }
+    }
   }
   assert.deepEqual([blocks(guide, 'xml').length, blocks(guide, 'ini').length], [1, 1]);
   for (const block of [...blocks(guide, 'xml'), ...blocks(guide, 'ini')]) assert.doesNotMatch(block.replaceAll(/\/full\/path\/to\/(?:node|agentmesh|home)(?=[/<\s])/g, ''), /full\/path/, 'autostart.yml fills in these three');
@@ -59,14 +68,17 @@ test('checkin --write saves the prompt, and for Antigravity a schedule that stay
 
 test('the version is the same everywhere, and the package has every file that runs', t => {
   const about = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')), readme = pages.find(([name]) => name === 'README.md')[1], { run } = world(t);
-  assert.equal(blocks(readme, 'sh')[0].trim(), 'npx -y "github:ClariSortAi/agentmesh#main" up', 'the quickstart installs the dashboard shown here');
-  assert.ok(readme.includes(`npx -y "github:ClariSortAi/agentmesh#v${about.version}" up`), 'the tagged release remains available separately');
+  assert.equal(blocks(readme, 'sh')[0].trim(), 'npx -y "https://github.com/ClariSortAi/agentmesh/archive/refs/heads/main.tar.gz" up', 'the quickstart installs the dashboard shown here');
+  assert.ok(readme.includes(`npx -y "https://github.com/ClariSortAi/agentmesh/releases/download/v${about.version}/clarisortai-agentmesh-${about.version}.tgz" up`), 'the tagged release remains available separately');
   assert.match(readFileSync(join(root, 'CHANGELOG.md'), 'utf8'), new RegExp(`^## ${about.version.replaceAll('.', '\\.')} `, 'm'));
   assert.equal(run(['--version']).stdout.trim(), about.version);
   const packed = about.files.flatMap(pattern => globSync(pattern, { cwd: root })).map(file => file.replaceAll('\\', '/')), source = globSync('{bin,src}/**/*.*', { cwd: root }).map(file => file.replaceAll('\\', '/'));
   assert.deepEqual(source.filter(file => !packed.includes(file)), [], 'a new kind of file has to be added to "files"');
-  assert.deepEqual(packed.filter(file => !/^(?:bin|src)\/.+\.(?:mjs|yaml|html)$|^src\/ui\/threads\/(?:[\w-]+\.(?:js|css)|assets\.json|CREDITS\.txt)$|^docs\/[\w-]+\.md$/.test(file)), [], 'only source files, UI assets and Markdown guides belong in the package');
-  for (const page of ['#connect','#history','board']) assert.ok(readme.includes(`](http://localhost:8787/${page})`), `missing direct link to ${page}`);
+  const extras = [...guides, ...screenshots];
+  for (const file of extras) assert.ok(packed.includes(file), `missing from package: ${file}`);
+  assert.deepEqual(packed.filter(file => !extras.includes(file) && !/^(?:bin|src)\/.+\.(?:mjs|yaml|html)$|^src\/ui\/threads\/(?:[\w-]+\.(?:js|css)|assets\.json|CREDITS\.txt)$|^docs\/[\w-]+\.md$/.test(file)), [], 'unexpected file in package');
+  for (const [name] of pages) if (name.startsWith('docs/')) assert.ok(readme.includes(`(${name})`), `missing guide in README: ${name}`);
+  for (const page of ['#connect','#live','#history','board','board#/actions','board#/passkey']) assert.ok(readme.includes(`](http://localhost:8787/${page})`), `missing direct link to ${page}`);
 });
 
 test('the packaged thread views follow recorded exchanges and keep sending local', () => {
