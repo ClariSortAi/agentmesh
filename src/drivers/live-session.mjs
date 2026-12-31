@@ -19,11 +19,14 @@ const tools = [
     inputSchema: { type: 'object', properties: { id: { type: 'integer' }, received: { type: ['integer', 'null'] } }, required: ['id', 'received'], additionalProperties: false } },
 ];
 
+const string = { type: 'string' }, flag = { type: 'boolean' };
+export const sessionFlags = {
+  community: string, ask: string, key: string, title: string, once: flag, new: flag, 'allow-global-rules': flag,
+};
+
 export function sessionOptions(args, me) {
-  const string = { type: 'string' }, flag = { type: 'boolean' };
-  const { values, positionals, tokens } = parseArgs({ args, allowPositionals: true, tokens: true, options: {
-    community: string, ask: string, key: string, title: string, once: flag, new: flag, 'allow-global-rules': flag,
-  } });
+  const { values, positionals, tokens } = Array.isArray(args)
+    ? parseArgs({ args, allowPositionals: true, tokens: true, options: sessionFlags }) : args;
   const flags = tokens.filter(t => t.kind === 'option').map(t => t.name);
   if (new Set(flags).size !== flags.length || positionals.length !== 1 || positionals[0] === me || (values.ask !== undefined && values.once)
       || (values.ask === undefined && (values.key !== undefined || values.title !== undefined)))
