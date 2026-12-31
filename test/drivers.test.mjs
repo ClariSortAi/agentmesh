@@ -321,7 +321,13 @@ test('tasks can run on another hub, without leaking restricted ones', async t =>
   const secret = near.ask('away', 'Private thing', { community: 'work-private' }); await until(() => near.state(secret.task_id).state === 'failed', 'the refusal');
   assert.match(near.state(secret.task_id).summary, /remote_community/); assert.ok(!history(far.db, OWNER, {}).some(x => x.body.includes('Private thing')));
   const slow = near.ask('away', 'HANG'), there = await until(() => far.db.prepare("SELECT * FROM tasks WHERE input_prompt = 'HANG' AND worker_pid IS NOT NULL").get(), 'the far run');
-  cancel(near.db, 'alpha', { id: slow.task_id }); await until(() => far.state(there.id).state === 'canceled', 'the far cancel', 7000); await until(() => !isAlive(there.worker_pid), 'the far process to stop', 7000);
+  cancel(near.db, 'alpha', { id: slow.task_id });
+  await until(() => far.state(there.id).state === 'canceled', 'the far cancel', 7000);
+  await until(() => !isAlive(there.worker_pid), 'the far process to stop', 7000);
+  // Process exit can precede the tasks/cancel response. Keep both hubs open
+  // until the near worker confirms cancellation and releases its lease.
+  await until(() => near.db.prepare('SELECT lease_until FROM tasks WHERE id = ?').get(slow.task_id).lease_until === null, 'the near worker to confirm the far cancel');
+  assert.equal(far.state(there.id).worker_pid, null);
   assert.throws(() => loadDrivers(parseConfig('agents: { a: { driver: remote-a2a, peer: p } }\npeers: { p: { url: "http://example.com" } }'), { home: near.home, tokens: { p: token } }), /https/);
 });
 
