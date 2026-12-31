@@ -42,7 +42,9 @@ function messages(db, g) {
   };
   const [first] = g.events;
   const pairs = exchanges(g);
+  const direct = db.prepare('SELECT route FROM direct_asks WHERE request=?').get(first.post);
   return {
+    ...(direct && { route: JSON.parse(direct.route) }),
     ...(first.kind === 'reply' && { standalone:note(first) }),
     pairs:pairs.slice(0,10).map(({request,answers}) => ({
       request:note(request), answers:answers.slice(-3).map(note), omitted:Math.max(0,answers.length-3)

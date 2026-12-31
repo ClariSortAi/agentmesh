@@ -72,7 +72,7 @@ export function joinWork(db, who, { community = 'general', project, label, skill
 
 export function workerAvailable(db, from, agent) {
   const row = db.prepare(`SELECT w.confined FROM work_workers w JOIN agent_cards c ON c.name=w.agent
-    WHERE w.agent=? AND w.at>? AND c.health='ok' AND c.last_heartbeat>?`).get(agent, Date.now()-60000, Date.now()-60000);
+    WHERE w.agent=? AND w.replies_only=0 AND w.at>? AND c.health='ok' AND c.last_heartbeat>?`).get(agent, Date.now()-60000, Date.now()-60000);
   return !!row && (!!row.confined || maxTier(db, from) > 0);
 }
 

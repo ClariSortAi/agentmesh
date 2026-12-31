@@ -39,6 +39,7 @@
 .realInfo .readRoute{font-size:13px;margin-top:10px;gap:6px}
 .ending{overflow-wrap:anywhere}
 .avatar.unknown,.avatar.owner{font-size:13px;font-weight:620;color:#5148bc;background:#eeedff}
+.avatar[data-initials]:before{content:attr(data-initials)}
 .avatar.unknown.mini,.avatar.owner.mini{font-size:10px}
 .orb.unknown,.orb.owner{font-size:18px}
 #graph .stationName{max-width:36cqw;text-overflow:ellipsis;overflow:hidden}

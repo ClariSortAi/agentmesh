@@ -25,19 +25,29 @@ const pressed = (node, on) => node.setAttribute('aria-pressed', String(on));
 const option = (text, value) => new Option(text, value);
 const compact = matchMedia('(max-width:1159px)'), phone = matchMedia('(max-width:970px)');
 const reduce = matchMedia('(prefers-reduced-motion:reduce)');
-const names = { grok:'Grok',muse:'Muse',hermes:'Hermes',instagram:'Instagram',opencode:'OpenCode',gemini:'Gemini',chatgpt:'ChatGPT',claude:'Claude',codex:'Codex',bot:'Grok Bot',agy:'Antigravity',owner:'You' };
+const names = { grok:'Grok',muse:'Muse',hermes:'Hermes',instagram:'Instagram',opencode:'OpenCode',gemini:'Gemini',chatgpt:'ChatGPT',claude:'Claude',codex:'Codex',bot:'Grok Bot',agy:'Antigravity',owner:'You',copilot:'Copilot',pi:'Pi','claude-desktop':'Claude Desktop' };
 const brands = new Map([['claude-code','claude'],['grok-bot','bot'],['antigravity','agy']]);
 const brand = k => brands.get(k) || k;
 const nameOf = a => a==='claude-code' ? 'Claude Code' : Object.hasOwn(names,brand(a)) ? names[brand(a)] : String(a);
+// A session has its own address even when it shares an app icon. Only use a
+// known harness here. A name prefix alone doesn't establish its identity.
+const harnesses = new Map();
+function noteHarnesses(agents) {
+  harnesses.clear();
+  for(const a of agents){
+    const app=a.program?.harness || a.harness;
+    if(app)harnesses.set(a.name,app==='codex-cli'?'codex':app);
+  }
+}
 function avatar(a, size='') {
-  const key = brand(a);
+  const app=harnesses.get(a)||a;
+  const key = brand(app==='claude-desktop'?'claude':app);
   const face = span('avatar ' + (Object.hasOwn(names,key) ? key : 'unknown') + ' ' + size);
   face.setAttribute('aria-hidden', 'true');
   if (Object.hasOwn(marks,key)) {
     const img = el('img'); img.src = marks[key]; img.alt = ''; face.append(img);
   } else {
-    const parts = String(a).split('-').filter(Boolean);
-    face.textContent = (parts.length > 1 ? parts[0][0] + parts.at(-1)[0] : String(a).slice(0,2)).toUpperCase();
+    face.dataset.initials = a==='owner'?'Y':String(a).slice(0,2).toUpperCase();
   }
   return face;
 }
@@ -147,10 +157,16 @@ function explain(g, step) {
     declined: ['Declined','The request was declined.','This action was not approved.','hold'],
     completed: ['Task completed',worker+' completed the task.','Completion was recorded after '+duration+'. The original session has not confirmed receipt.','ok'],
     canceled: ['Canceled','The task was canceled.','Any later result cannot replace this state.','hold'],
-    failed: ['Failed',call?'The direct call failed.':'The task ended with a failure.','No successful result was recorded for this attempt.','fail'],
+    failed: g.type==='post'
+      ? ['Automatic reply failed',a+' could not return an automatic reply.','The worker stopped without an answer. Check the agent before retrying.','fail']
+      : ['Failed',call?'The direct call failed.':'The task ended with a failure.','No successful result was recorded for this attempt.','fail'],
     timeout: ['Timed out','The connector reported a timeout.','No successful return was recorded before the deadline.','fail'],
-    unconfirmed: ['Return unconfirmed','The reporting window ended without a confirmed return.','The record contains no final receipt. The work may have continued elsewhere.','hold'],
-    received: ['Return confirmed',author+' received the answer from '+worker+'.','The connector confirmed delivery after '+duration+'. How the answer was used is unknown.','ok']
+    unconfirmed: g.type==='post'
+      ? ['Reply unconfirmed',a+' picked up the request. No reply was confirmed.','The reporting window ended. Check the thread before resending.','hold']
+      : ['Return unconfirmed','The reporting window ended without a confirmed return.','The record contains no final receipt. The work may have continued elsewhere.','hold'],
+    received: g.type==='post'
+      ? ['Return confirmed',a+' acknowledged the reply'+(ref?' #'+ref:'')+'.','The caller confirmed receipt. Verification is a separate step.','ok']
+      : ['Return confirmed',author+' received the answer from '+worker+'.','The connector confirmed delivery after '+duration+'. How the answer was used is unknown.','ok']
   }[step.kind];
   if(!detail)return { headline:'Status update',body:'A new step was recorded.',meaning:'Update the viewer for more detail.',tone:'open' };
   return { headline:detail[0], body:step.summary || detail[1], meaning:detail[2], tone:detail[3] || 'open' };

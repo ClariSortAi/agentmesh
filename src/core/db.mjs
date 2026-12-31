@@ -120,6 +120,17 @@ const MIGRATIONS = [`
   );
   CREATE TABLE work_workers (agent TEXT PRIMARY KEY, at INTEGER NOT NULL, confined INTEGER NOT NULL);
   CREATE TABLE message_sessions (post INTEGER PRIMARY KEY REFERENCES messages(id), binding TEXT NOT NULL);
+`, `
+  ALTER TABLE work_workers ADD COLUMN reply_confined INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE work_workers ADD COLUMN replies_only INTEGER NOT NULL DEFAULT 0;
+  CREATE INDEX messages_mail ON messages(recipient,at);
+  CREATE INDEX wakes_started ON wakes(started);
+  CREATE TABLE direct_asks (
+    request INTEGER PRIMARY KEY REFERENCES messages(id), sender TEXT NOT NULL, retry_key TEXT,
+    fingerprint TEXT NOT NULL, route TEXT NOT NULL, answer INTEGER REFERENCES messages(id), received_at INTEGER,
+    wake_id INTEGER UNIQUE REFERENCES wakes(id), failed_at INTEGER,
+    UNIQUE(sender, retry_key)
+  );
 `];
 
 const open = new WeakSet(); // Connections with a transaction in progress, so helpers can be called inside one.

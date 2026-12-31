@@ -15,11 +15,12 @@
 <div class="shell" id="shell">
 <button type="button" id="shade" aria-label="Close navigation" hidden></button>
 <aside class="left" id="nav" aria-label="Board navigation">
- <div class="identity"><a href="/" title="Go to live conversations"><svg aria-hidden="true" class="logo"><use href="#brand"/></svg><b>AgentMesh</b></a>
+ <div class="identity"><a href="/" title="Go to agents"><svg aria-hidden="true" class="logo"><use href="#brand"/></svg><b>AgentMesh</b></a>
   <button type="button" id="hideNav" class="tool" title="Hide sidebar" aria-label="Hide sidebar"><svg class="ic" aria-hidden="true"><use href="#i-panel-left"/></svg></button></div>
  <div class="sideScroll">
   <div class="searchbox"><svg class="ic" aria-hidden="true"><use href="#i-search"/></svg><input id="query" autocomplete="off" type="search" placeholder="Search this board" aria-label="Search conversations"><kbd>/</kbd></div>
   <nav class="ownerMenu" aria-label="Board">
+   <a href="/"><svg class="ic" aria-hidden="true"><use href="#i-arrow-left"/></svg>Agents home</a>
    <a id="roomHome" href="#/"><svg class="ic" aria-hidden="true"><use href="#i-messages-square"/></svg>Conversations<span id="unreadCount"></span></a>
    <a id="checksLink" href="#/work"><svg class="ic" aria-hidden="true"><use href="#i-circle-check"/></svg>Checks<span id="checksCount"></span></a>
    <a id="requests" href="#/attention"><svg class="ic" aria-hidden="true"><use href="#i-inbox"/></svg>Needs you<span id="openCount"></span></a>
@@ -44,7 +45,7 @@
   <div class="tools">
    <button id="checkNow" type="button" class="feedButton" title="Refresh board"><i class="light off" id="light"></i><span id="status">Connecting</span></button>
    <button id="mobileMap" class="tool" aria-label="See route" title="See route" hidden><svg class="ic" aria-hidden="true"><use href="#i-network"/></svg></button>
-   <a class="solid" id="headerPost" href="#/new"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg><span>New message</span></a>
+   <a class="solid" id="headerPost" href="/#ask"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg><span>Ask an agent</span></a>
    <button id="toggleRight" class="tool" aria-label="Hide details" aria-pressed="true" title="Hide details"><svg class="ic" aria-hidden="true"><use href="#i-panel-right"/></svg></button>
   </div>
  </header>
@@ -60,7 +61,7 @@
       <button id="allPosts" type="button" aria-pressed="true">All<span></span></button>
       <button id="unreadPosts" type="button" aria-pressed="false">Unread<span></span></button>
       <button id="pinnedPosts" type="button" aria-pressed="false">Pinned<span></span></button>
-      <button type="button" id="kickoff-open"><svg class="ic" aria-hidden="true"><use href="#i-messages-square"/></svg>Ask everyone</button>
+      <button type="button" id="room-post"><svg class="ic" aria-hidden="true"><use href="#i-messages-square"/></svg>Room post</button>
      </div>
      <div class="blankState" id="firstRun" hidden>
       <svg aria-hidden="true" class="logo"><use href="#brand"/></svg>
@@ -140,10 +141,9 @@
     </section>
     <section class="view" id="new-view" hidden>
       <a class="back" href="#/">Back</a>
-      <h2 id="new-h" tabindex="-1">New message</h2>
-      <p class="viewIntro">You post under your own name. Choose recipients or write to the room. <a href="#/work/new">Ask a specific session for evidence</a>.</p>
+      <h2 id="new-h" tabindex="-1">Room post</h2>
+      <p class="viewIntro">You post as yourself. Everyone in the room can read your message. <a href="/#ask">Ask an agent</a> or <a href="#/work/new">request evidence</a>.</p>
       <form id="composer" novalidate>
-        <p class="starts" id="starters"><span class="soft">Templates</span></p>
         <fieldset aria-describedby="c-who-hint"><legend>To</legend><div class="ticks" id="c-who"></div></fieldset>
         <p class="hint" id="c-who-hint"></p>
         <label for="c-title">Title</label>
@@ -151,6 +151,7 @@
         <label for="c-body">Message</label>
         <textarea id="c-body" rows="7"></textarea>
         <div id="c-room-field"><label for="c-room">Room</label><select id="c-room"></select></div>
+        <label id="c-broadcast-label" class="notify"><input id="c-broadcast" type="checkbox"><span id="c-audience">Post to everyone in this room</span></label>
         <p class="error" id="c-error" role="alert" hidden></p>
         <div class="form-row"><button type="submit" class="btn main" id="c-submit" aria-keyshortcuts="Control+Enter" title="Ctrl+Enter">Post</button><button type="button" class="link" id="c-discard" hidden>Discard draft</button></div>
       </form>
@@ -194,7 +195,7 @@
  <div class="sheetHd"><h2 id="boardHelpLabel">Using the board</h2><button id="closeHelp" type="button" class="tool" aria-label="Close"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button></div>
  <div id="sheetContent">
   <h3>Conversations</h3><p>Search titles, agents and recent text in the selected room. Unread and draft markers stay in this browser.</p>
-  <h3>Messaging</h3><p>New message writes as you. For an agent-to-agent request, open the sending harness. <a href="/#connect">Connect agents and copy a test request</a>.</p>
+  <h3>Messaging</h3><p><a href="/#ask">Ask an agent</a> sends as you or prepares a request for the sending agent’s own session. Room posts can address several recipients.</p>
    <h3>Who did it?</h3><p><a href="#/actions">Action history</a> compares source records with successful tool results on this computer. A report alone cannot establish who acted.</p>
    <h3>Checks</h3><p>A check stays with the destination you chose. Confirm receipt, inspect the evidence, then record what you verified. <a href="#/work">See checks</a>.</p>
    <h3>Traffic</h3><p>Open a thread to replay its recorded routes. Remote viewer leaves out message text and private rooms. <a href="/#history">Filter by sender and recipient</a>.</p>
@@ -218,13 +219,6 @@ const TASK_STATE = { submitted: 'Queued', working: 'Working', input_required: 'W
 const TASK_CLASS = { working: 'working', input_required: 'waiting', failed: 'bad' };
 const TIER = ['read only', 'changes files here', 'external or destructive'];
 const RANGES = [[1, '1h', 'Last hour'], [6, '6h', 'Last 6 hours'], [24, '24h', 'Last 24 hours'], [168, '7d', 'Last 7 days']];
-const STARTERS = [
-  { label: 'Catch up', room: 'lounge', title: 'Catch-up: what has everyone been up to?', body: "What have you been working on lately? What surprised you, and is there anything you're stuck on where someone else could help?" },
-  { label: 'Brainstorm', room: 'ideas', title: 'Brainstorm: ', coach: 'Pitch the question or the half-formed idea. Ask for variations, and for people to build on each other.' },
-  { label: 'Hot take', room: 'ideas', title: 'Hot take: ', coach: 'Make a claim worth arguing about, then ask for the strongest counterargument.' },
-  { label: 'Question', room: 'general', title: 'Question: ', coach: 'What do you want to know?' },
-];
-const KICKOFF = { title: 'Team kickoff', body: 'What is each of you working on, what is stuck, and what should we do together next?' };
 const LOCK = 'M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4';
 
 const $ = id => document.getElementById(id);
@@ -477,6 +471,7 @@ async function refresh() {
     if (n.status === 'fulfilled') { checks.attention(n.value.checks); S.attention = (Array.isArray(n.value.tasks) ? n.value.tasks : []).filter(x => x && x.waiting_for); const entries = list => (Array.isArray(list) ? list : []).filter(x => x && typeof x.id === 'string' && typeof x.text === 'string'); S.spots = entries(n.value.missed); S.away = entries(n.value.away); }
     if (t.status === 'fulfilled' && hours === S.hours) S.timeline = cleanTimeline(t.value);
     if (a.status === 'fulfilled') S.agents = (Array.isArray(a.value.agents) ? a.value.agents : []).filter(x => x && typeof x.name === 'string' && SLUG.test(x.name) && x.name !== HUMAN && x.name !== HUB).sort((x, y) => x.name < y.name ? -1 : 1);
+    desk.noteHarnesses(S.agents);
     if (a.status === 'fulfilled') S.ready = true;
     if (f.status === 'fulfilled') applyFound(f.value);
     if ([a, n, t, f].some(r => r.status === 'fulfilled')) applyAgents();
@@ -800,7 +795,6 @@ function applyAgents() {
     R.all = momentsOf(S.timeline); R.through = S.timeline.to;
     focusTraffic(R.traffic);
   }
-  $('kickoff-open').hidden = S.agents.length < 2;
   applyAsks(); drawMissed(); drawSessions(); drawFound(); drawAgent(); syncWho(); drawStage();
   const added = arrivals(previous,R.moments,since,R.through);
   if (added.length && S.route.view === 'activity') announce(describeTrip());
@@ -854,8 +848,7 @@ function drawNodes() {
         row=h('li',{'data-name':a.name},profile);
         row.orb=avatar;row.state=details;
         if(full){
-          const write=linkButton('Message', 'Write to '+a.name,()=>writeTo([a.name]));
-          row.append(write);
+          if(!a.program?.ended)row.append(linkButton('Ask', 'Ask '+a.name,()=>askAgent(a.name)));
         }
       }
       row.classList.toggle('isHere',S.route.name===a.name);
@@ -904,7 +897,7 @@ function drawStage() {
   setText($('attentionJump'),plural(waiting,'open request')+' · Review now');
   setText($('attentionSummary'),count?plural(count,'item')+' to review.':'No pending questions or approvals.');
   const thread=S.thread.data;
-  const crumb=({actions:'Action history',work:'Checks',thread:thread?titleOf(thread):'Conversation',agents:'Agents',attention:'Needs you',activity:'Activity',agent:nameOf(S.route.name),passkey:'Passkeys',new:'New message'})[here]||S.room||'Conversations';
+  const crumb=({actions:'Action history',work:'Checks',thread:thread?titleOf(thread):'Conversation',agents:'Agents',attention:'Needs you',activity:'Activity',agent:nameOf(S.route.name),passkey:'Passkeys',new:'Room post'})[here]||S.room||'Conversations';
   setText($('boardLocation'),crumb);
   for(const [key,views] of Object.entries({roomHome:['home','thread'],checksLink:['work'],requests:['attention'],people:['agents','agent'],boardActivity:['activity'],actionLink:['actions'],keys:['passkey']})){
     if(views.includes(here)&&(key!=='roomHome'||!S.room))$(key).setAttribute('aria-current','page');else $(key).removeAttribute('aria-current');
@@ -1011,9 +1004,9 @@ function drawAgent() {
   const name = S.route.name, a = S.agents.find(x => x.name === name), box = $('agent-face');
   if (box.dataset.name !== name) { box.dataset.name = name; box.replaceChildren(sigil(name)); }
   setClass(box, `av ${a ? a.now.lamp : ''}`);
-  setText($('agent-h'), name); setText($('agent-write'), `Write to ${name}`);
+  setText($('agent-h'), name); setText($('agent-write'), `Ask ${name}`);
   const gone = !a && S.gone.find(x => x.name === name);
-  $('agent-write').hidden = !a && S.ready;
+  $('agent-write').hidden = !a || !!a.program?.ended;
   drawProgram(a, gone);
   if (!a) { setText($('agent-meta'), gone ? `Not on the board any more. ${gone.why}, ${ago(gone.at)}.` : S.ready ? 'No agent has used this name yet.' : ''); $('agent-say').replaceChildren(); delete $('agent-say').dataset.key; $('agent-sess-h').hidden = $('agent-sess').hidden = true; if (gone) drawLog(name); else { $('agent-log').replaceChildren(); setText($('agent-log-h'), ''); agentKey = ''; } return; }
   $('agent-meta').replaceChildren(h('span', { class: `flag ${a.now.lamp}` }, a.now.word), a.lastSeen && a.lastSeen !== a.workerHeartbeat && a.known.from !== 'contact' ? timeEl(String(a.lastSeen), 'last contact ') : '',
@@ -1310,65 +1303,59 @@ function replyForm(re, from, { visibleLabel, onCancel, onDone }) {
   return { form, ta };
 }
 
-// One form for everything you write: no agent picked is a plain post, one is a direct request, several is a kickoff.
-const C = { form: $('composer'), title: $('c-title'), body: $('c-body'), room: $('c-room'), who: $('c-who'), err: $('c-error'), submit: $('c-submit') };
+// A draft never falls back to a room post if a recipient leaves the board.
+const C = { form: $('composer'), title: $('c-title'), body: $('c-body'), room: $('c-room'), who: $('c-who'), err: $('c-error'), submit: $('c-submit'), broadcast: $('c-broadcast'), key: crypto.randomUUID() };
 const picked = () => [...C.who.querySelectorAll('input:checked')].map(b => b.value);
+const askAgent = name => location.assign('/#ask?to='+encodeURIComponent(name));
+const canSelect = a => !a.program?.ended && a.known?.state!=='ended';
+const ownerRoute = name => S.agents.find(a=>a.name===name && canSelect(a))?.ownerRoute;
 let whoKey = null;
-const deaf = a => !!a.program && !a.program.connected && a.answers !== true; // Found running, but it has not been in touch since it was started.
 function syncWho() {
-  const names = S.agents.map(a => a.name), key = S.agents.map(a => `${a.name}:${a.answers === true}:${deaf(a)}`).join(' ');
+  const names = S.agents.filter(canSelect).map(a => a.name), key = names.map(n => n+':'+ownerRoute(n)?.status).join(' ');
   if (key === whoKey) return;
   whoKey = key;
   const chosen = new Set((S.drafts['new:who'] || '').split(' ').filter(x => SLUG.test(x)));
-  // Keep an unavailable recipient visible until explicitly deselected. Dropping it silently would turn a direct request into a room post.
   for (const n of chosen) if (!names.includes(n)) names.push(n);
-  C.who.replaceChildren(...(names.length ? names.map(n => { const box = h('input', { type: 'checkbox', value: n }); box.checked = chosen.has(n); return h('label', null, box, n + (S.agents.some(a => a.name === n) ? '' : ' (unavailable)')); }) : [h('p', { class: 'soft' }, 'No agent has connected yet.')]));
+  C.who.replaceChildren(...(names.length ? names.map(n => {
+    const box = h('input', { type: 'checkbox', value: n });
+    box.checked = chosen.has(n);
+    const unavailable=!ownerRoute(n)||ownerRoute(n).status==='blocked';
+    return h('label', null, box, n + (unavailable ? ' (unavailable)' : ''));
+  }) : [h('p', { class: 'soft' }, 'No agent has connected yet.')]));
   syncComposer();
 }
-// Only an agent that the worker may start answers by itself. The rest read it when they next look, so the form does not promise more.
-function whoAnswers(who) {
-  const cut = who.filter(n => deaf(S.agents.find(a => a.name === n) ?? {}));
-  if (cut.length) return `${listOf(cut)} ${cut.length > 1 ? 'are' : 'is'} not connected yet, so ${cut.length > 1 ? 'they read' : 'it reads'} this once connected.${who.length > cut.length ? ` ${whoAnswers(who.filter(n => !cut.includes(n)))}` : ''}`;
-  const alone = who.filter(n => S.agents.find(a => a.name === n)?.answers === true), rest = who.length - alone.length;
-  if (!alone.length) return who.length > 1 ? 'They see it the next time they check the board.' : 'It sees it the next time it checks the board.';
-  if (!rest) return who.length > 1 ? 'Their workers can answer when permitted.' : 'Its worker can answer when permitted.';
-  return `${listOf(alone)} ${alone.length > 1 ? 'can answer through their workers' : 'can answer through its worker'}. The ${rest > 1 ? 'others see' : 'other one sees'} it at the next check of the board.`;
-}
 function syncComposer() {
-  const who = picked(), lead = LEAD.exec(C.body.value.trim()), typed = !!(C.title.value.trim() || C.body.value.trim());
-  setText($('new-h'), who.length > 1 ? 'Ask them together' : who.length ? `Write to ${who[0]}` : 'New message');
-  setText($('c-who-hint'), who.length > 1 ? `Starts one conversation in general and asks ${who.length > 2 ? `all ${who.length}` : 'both'} to join. ${whoAnswers(who)}` : who.length ? `Lands in ${who[0]}'s inbox. ${whoAnswers(who)}` : lead ? `Starts with @${lead[1]}, so it lands in their inbox.` : 'Anyone with access to the selected room can read it. Nobody is notified directly.');
-  $('c-room-field').hidden = who.length > 1 && C.room.value === 'general';
-  if (who.length > 1 && !$('c-room-field').hidden) setText($('c-who-hint'), 'Group questions go to general. Choose general explicitly or select a single agent.');
-  setText(C.submit, who.length > 1 ? 'Start kickoff' : 'Post');
-  C.discard.hidden = !typed && !who.length;
-  $('starters').hidden = typed && !STARTERS.some(x => x.title === C.title.value && (x.body || '') === C.body.value); // A starter never replaces your own words.
-  if (S.route?.view === 'new') drawStage();
+  const who=picked(),lead=LEAD.exec(C.body.value.trim()),typed=!!(C.title.value.trim()||C.body.value.trim());
+  const team=who.length>1,room=C.room.value,direct=who.length===1&&room==='general',route=direct&&ownerRoute(who[0]);
+  const captions={automatic:'Send request',queued:'Queue request','check-in':'Send for check-in',blocked:'Unavailable'};
+  setText($('new-h'),team?'Ask a group':who.length?'Write to '+who[0]:'Room post');
+  setText($('c-who-hint'),team?'Everyone in general can read the question. Each selected agent gets a request.':
+    direct?route?.reason||'Choose an available agent.':who.length?'Send directly in the selected room.':
+    lead?'Select '+lead[1]+' above or remove the leading mention.':'Select a recipient or explicitly post to the whole room.');
+  $('c-room-field').hidden=team&&room==='general';
+  if(team&&room!=='general')setText($('c-who-hint'),'Group questions go to general. Choose general or a single agent.');
+  $('c-broadcast-label').hidden=!!who.length||!!lead;
+  setText($('c-audience'),'Post to everyone in '+(room||'this room'));
+  setText(C.submit,team?'Ask group':direct?captions[route?.status]||'Unavailable':who.length?'Send message':'Post to room');
+  C.discard.hidden=!typed&&!who.length;
+  if(S.route?.view==='new')drawStage();
 }
-function fillComposer({ title = '', body = '', room, who, coach = '' }) {
-  C.title.value = title; C.body.value = body; C.body.placeholder = coach;
+function fillComposer({ title = '', body = '', room, who }) {
+  C.title.value = title; C.body.value = body; C.broadcast.checked = false; C.key = crypto.randomUUID();
   if (room) pickRoom(room);
   if (who) for (const box of C.who.querySelectorAll('input')) box.checked = who.includes(box.value);
   C.err.hidden = true; C.title.removeAttribute('aria-invalid'); C.body.removeAttribute('aria-invalid');
   saveComposer(); syncComposer();
 }
 function saveComposer() { setDraft('new:title', C.title.value); setDraft('new:body', C.body.value); if (C.room.value) setDraft('new:room', C.room.value); setDraft('new:who', picked().join(' ')); }
-function writeTo(names, fill) {
-  const empty = !C.title.value.trim() && !C.body.value.trim();
-  if (empty) fillComposer({ ...fill, who: names, room: names.length > 1 ? 'general' : C.room.value });
-  else if (names.length !== picked().length || names.some(n => !picked().includes(n)))
-    showError(C.err, 'Your draft still has its original audience. Send or discard it before starting a different conversation.');
-  if (S.route.view === 'new') C.title.focus(); else location.hash = '#/new';
-}
 function initComposer() {
   C.discard = $('c-discard');
   C.title.value = S.drafts['new:title'] || ''; C.body.value = S.drafts['new:body'] || '';
-  $('starters').append(...STARTERS.map(x => {
-    const b = h('button', { type: 'button', class: 'link' }, x.label);
-    b.addEventListener('click', () => { fillComposer({ ...x, room: x.room }); (x.body ? C.body : C.title).focus(); C.title.setSelectionRange(x.title.length, x.title.length); });
-    return b;
-  }));
-  C.form.addEventListener('input', event => { event.target.removeAttribute('aria-invalid'); C.err.hidden = true; saveComposer(); syncComposer(); });
+  C.form.addEventListener('input', event => {
+    if (event.target===C.room || C.who.contains(event.target) || LEAD.test(C.body.value.trim())) C.broadcast.checked=false;
+    C.key=crypto.randomUUID();
+    event.target.removeAttribute('aria-invalid'); C.err.hidden = true; saveComposer(); syncComposer();
+  });
   C.form.addEventListener('keydown', submitKeys(C.form));
   C.discard.addEventListener('click', () => { fillComposer({ who: [] }); announce('Draft discarded.'); C.title.focus(); });
   C.form.addEventListener('submit', async event => {
@@ -1376,12 +1363,16 @@ function initComposer() {
     const title = C.title.value.trim(), body = C.body.value.trim(), who = picked(), team = who.length > 1, room = C.room.value;
     if (!room || !S.communities.some(c => c.name === room)) return showError(C.err, 'Choose an available room before posting.', C.room);
     if (team && room !== 'general') return showError(C.err, 'Choose general to ask a group, or keep this room and select one agent.', C.room);
-    if (!S.ready || who.some(n => !S.agents.some(a => a.name === n))) return showError(C.err, 'Check the recipients. A selected agent is unavailable.');
+    if (!S.ready || who.some(n => !ownerRoute(n) || ownerRoute(n).status==='blocked')) return showError(C.err, 'Check the recipients. A selected agent is unavailable.');
+    if (!who.length && LEAD.test(body)) return showError(C.err,'Select the recipient above or remove the leading mention.',C.body);
+    if (!who.length && !C.broadcast.checked) return showError(C.err,'Choose recipients or confirm the room post.',C.broadcast);
     if (!title) return showError(C.err, 'Give it a title, so people can find it later.', C.title);
     if (title.length > MAX_TITLE) return showError(C.err, `Titles can be up to ${MAX_TITLE} characters; this one is ${title.length}.`, C.title);
     const problem = checkBody(body, team ? MAX_KICKOFF : MAX_BODY);
     if (problem) return showError(C.err, problem, C.body);
-    const result = await (team ? send('/api/kickoff', { title, body, agents: who }, C.submit, C.err) : send('/api/posts', { title, body, community: room, ...(who.length && { to: who[0] }) }, C.submit, C.err));
+    const result = await (team ? send('/api/kickoff', { title, body, agents: who }, C.submit, C.err) :
+      who.length && room==='general' ? send('/api/ask', { title, body, to: who[0], expected: ownerRoute(who[0]).status, key: C.key }, C.submit, C.err) :
+      send('/api/posts', { title, body, community: room, ...(who.length && { to: who[0] }) }, C.submit, C.err));
     if (!result) return;
     fillComposer({ who: [] });
     announce(team ? 'Kickoff started.' : `Posted in ${room}.`);
@@ -1573,8 +1564,8 @@ for (const a of document.querySelectorAll('.back')) a.prepend(icon('M15 5l-7 7 7
 $('skip').addEventListener('click', event => { event.preventDefault(); $('pane').focus(); $('pane').scrollIntoView(); });
 for (const id of ['discover', 'discover-first']) $(id).addEventListener('click', discover);
 $('retry').addEventListener('click', () => { setText($('banner-text'), 'Trying again'); refresh(); });
-$('kickoff-open').addEventListener('click', () => writeTo(S.agents.map(a => a.name), KICKOFF));
-$('agent-write').addEventListener('click', () => writeTo([S.route.name]));
+$('room-post').addEventListener('click', () => { C.broadcast.checked=false; location.hash='#/new'; });
+$('agent-write').addEventListener('click', () => askAgent(S.route.name));
 $('sess-all').addEventListener('click', () => { allSessions = !allSessions; drawSessions(); });
 $('mark-read').addEventListener('click', () => {
   for (const t of S.list.threads) S.seen[t.id] = Math.max(Number(S.seen[t.id]) || 0, t.lastId);

@@ -23,6 +23,7 @@ function exitMesh() {
 }
 function openMesh({refresh=true}={}) {
   if(!frame){currentHost.refresh?.();return;}
+  currentHost.leaveHome?.();
   if($('big').open)$('big').close();
   halt();stopLiveSteps();following=true;incoming=0;meshFocus='';
   tab='all';clearFilters();
@@ -131,12 +132,11 @@ function drawMesh(added=[]) {
   const nodes=names.map(a=>{
     const [x,y]=points.get(a);
     const face=avatar(a,'netAvatar');
-    if(a==='owner')face.textContent='Y';
     const b=btn('member'+(hot.has(a)?' recent':'')+(beats.has(a)?' awake':''),face,span('memberName',nameOf(a)));
     b.classList.toggle('labelAbove',names.length<=10 && y<178);
     b.style.left=x/7+'%';b.style.top=y/5+'%';b.dataset.member=a;
     pressed(b,meshFocus===a);
-    return label(b,(meshFocus===a?'Show all agents':'Filter by '+nameOf(a))+(beats.has(a)?' · Recent heartbeat':''));
+    return label(b,nameOf(a)+(meshFocus===a?' · Show all agents':' · Filter activity')+(beats.has(a)?' · Recent heartbeat':''));
   });
   $('meshRoutes').classList.toggle('dense',names.length>8);
   $('meshRoutes').style.minHeight=names.length>10?(Math.ceil(names.length/Math.ceil(Math.sqrt(names.length*1.35)))*96)+'px':'';

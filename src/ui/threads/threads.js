@@ -160,6 +160,7 @@ function comment(m,depth=0) {
 function drawReplies() {
   const start=story.events[0].id;
   const roots=story.events.slice(1).filter(m=>!m.parent||m.parent===start);
+  $('replies').parentElement.hidden=!roots.length&&story.record.type==='post'&&!!currentHost.thread;
   $('messages').replaceChildren(...roots.map(x=>comment(x)));
   const parents=story.events.slice(1).filter(m=>childrenOf(m.id).length);
   $('foldAll').hidden=!parents.length;

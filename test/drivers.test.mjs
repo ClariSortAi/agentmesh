@@ -9,12 +9,15 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { applyConfig, parseConfig } from '../src/core/config.mjs';
+import { sendAsk } from '../src/core/ask.mjs';
 import { openDb } from '../src/core/db.mjs';
 import { history, inbox, markMail, nextMail, post } from '../src/core/forum.mjs';
 import { findCommand, isAlive } from '../src/core/process.mjs';
+import { messageRoute } from '../src/core/routing.mjs';
 import { OWNER, SYSTEM } from '../src/core/scopes.mjs';
 import { cancel, delegate, getTask, respond } from '../src/core/tasks.mjs';
 import { parseDriver } from '../src/drivers/generic-cli.mjs';
+import { codexReplyAvailable } from '../src/drivers/codex.mjs';
 import { readAnswer } from '../src/drivers/interface.mjs';
 import { loadDrivers, startWorker } from '../src/drivers/worker.mjs';
 import { listening, serveHub } from '../src/protocols/http.mjs';
@@ -29,7 +32,10 @@ const FAKE = `
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, writeFileSync } from 'node:fs';
 const args = process.argv.slice(2), harness = args.shift();
-if (args.includes('--version')) { console.log(harness + ' 1.2.3'); process.exit(0); }
+if (args.includes('--version')) { console.log(harness === 'codex-ready' ? 'codex-cli 0.165.0' : harness + ' 1.2.3'); process.exit(0); }
+if (args.includes('--help')) { console.log('--restricted --strict-mcp-config --tools --permission-mode --disable-slash-commands --no-session-persistence'); process.exit(0); }
+if (args[0] === 'login') { console.error('Logged in using ChatGPT'); process.exit(0); }
+if (args[0] === 'auth') { console.log(JSON.stringify({ loggedIn: harness !== 'signed-out' })); process.exit(0); }
 let input = ''; for await (const chunk of process.stdin) input += chunk;
 const all = input + ' ' + args.join(' ');
 appendFileSync(new URL('./runs.jsonl', import.meta.url), JSON.stringify({ harness, args, input, cwd: process.cwd(), pid: process.pid, env: Object.keys(process.env) }) + '\\n');
@@ -39,7 +45,7 @@ const text = all.includes('id="') && /<answer/.test(all) ? 'Resumed and done' : 
 const session = args[args.indexOf('--session-id') + 1] || 'x', resumed = args[args.indexOf('--resume') + 1];
 if (all.includes('CRASH')) { console.error('secret local detail'); process.exit(3); }
 if (harness === 'claude') { console.log('{"type":"system"}'); console.log(JSON.stringify({ type: 'result', is_error: false, result: text, session_id: args.includes('--resume') ? resumed : session })); }
-else if (harness === 'codex') { console.log(JSON.stringify({ type: 'thread.started', thread_id: randomUUID() })); console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text } })); console.log(JSON.stringify({ type: 'turn.completed' })); }
+else if (harness === 'codex' || harness === 'codex-ready') { console.log(JSON.stringify({ type: 'thread.started', thread_id: randomUUID() })); console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text } })); console.log(JSON.stringify({ type: 'turn.completed' })); }
 else if (harness === 'json') console.log(JSON.stringify({ answer: { parts: [{ text }] }, sid: randomUUID() }));
 else console.log(text);
 `;
@@ -208,6 +214,67 @@ test('mail starts an agent only if it opted in, once per message, with that thre
   assert.equal(nextMail(m.db, 'cl'), undefined, 'the message is handled');
   assert.ok(inbox(m.db, 'cl').some(x => x.id === mail.id), 'an open session still sees the message');
   post(m.db, OWNER, { to: 'cl', body: 'STAY_QUIET' }); const last = nextMail(m.db, 'cl'); assert.ok(last); markMail(m.db, 'cl', last.id); assert.equal(nextMail(m.db, 'cl'), undefined);
+});
+
+test('reply-only workers answer across harnesses in fresh folders and leave tasks queued', async t => {
+  const reply = { wake: true, repliesOnly: true, wakeSince: Date.now() };
+  const m = mesh(t, { cl: { driver: 'claude-code', fake: 'claude', ...reply }, cx: { driver: 'codex', fake: 'codex-ready', ...reply } });
+  const task = m.ask('cx', 'This job requires separate permission');
+  const routes = () => ['cl', 'cx'].map(to => messageRoute(m.db, 'guest', to).state);
+  await until(() => routes().every(state => state === 'automatic'), 'healthy reply workers');
+  const questions = [['cl', 'cx'], ['cx', 'cl']].map(([me, to]) => sendAsk(m.db, { me }, { to, body: 'Review this' }));
+  inbox(m.db, 'cx');
+  inbox(m.db, 'cl');
+  await until(() => m.db.prepare('SELECT count(*) AS n FROM wakes WHERE ended IS NOT NULL').get().n === 2, 'both final replies');
+  assert.equal(m.state(task.task_id).state, 'submitted');
+  for (const { id } of questions) {
+    const [request, answer] = history(m.db, OWNER, { thread: id });
+    assert.deepEqual([answer.re, answer.from, answer.to], [id, request.to, request.from]);
+    assert.equal(nextMail(m.db, request.from), undefined);
+  }
+  const runs = m.runs();
+  assert.equal(runs.length, 2);
+  for (const run of runs) {
+    assert.ok(!existsSync(run.cwd), 'each isolated folder is removed');
+    assert.ok(!run.env.some(key => /^(AGENTMESH_TOKEN|CODEX_(THREAD_ID|APP_TOOLS_PIPE_PATH|MCP_PARENT_BINDING))$/.test(key)));
+  }
+  const codex = runs.find(r => r.harness === 'codex-ready').args;
+  for (const arg of ['--ephemeral', '--strict-config', '--ignore-user-config', '--ignore-rules',
+    'permissions.agentmesh.filesystem={":workspace_roots"="read"}', 'permissions.agentmesh.network.enabled=false',
+    'approval_policy="never"', 'web_search="disabled"', 'skills.include_instructions=false']) assert.ok(codex.includes(arg), arg);
+  assert.ok(!codex.some(arg => /sandbox_mode|--sandbox/.test(arg)), 'legacy sandbox options would supersede the narrow profile');
+  for (const name of ['shell_tool', 'view_image', 'apps', 'plugins', 'hooks', 'memories', 'unified_exec'])
+    assert.equal(codex[codex.indexOf(name) - 1], '--disable');
+  const claude = runs.find(r => r.harness === 'claude').args;
+  assert.ok(has(claude, '--tools', '') && has(claude, '--permission-mode', 'dontAsk'));
+  for (const arg of ['--restricted', '--strict-mcp-config', '--no-session-persistence', '--disable-slash-commands']) assert.ok(claude.includes(arg), arg);
+  assert.equal(m.db.prepare("SELECT confined FROM work_workers WHERE agent='cx'").get().confined, 0, 'file-capable task runs retain their original policy');
+});
+
+test('old, signed-out and task-only clients never advertise automatic replies', async t => {
+  assert.equal(await codexReplyAvailable(['codex'], 'codex-cli 0.164.0'), false);
+  assert.equal(await codexReplyAvailable(['codex', '--config', 'x=y'], 'codex-cli 0.169.0'), false);
+  const m = mesh(t, { old: { driver: 'codex', fake: 'codex', wake: true },
+    out: { driver: 'claude-code', fake: 'signed-out', wake: true }, tasks: { driver: 'claude-code', fake: 'claude', wake: false } });
+  await until(() => m.db.prepare("SELECT count(*) AS n FROM agent_cards WHERE health IN ('ok','error')").get().n === 3, 'all client health checks');
+  for (const to of ['old', 'out', 'tasks']) {
+    assert.ok(['blocked', 'mailbox'].includes(messageRoute(m.db, 'guest', to).state));
+    post(m.db, 'guest', { to, body: 'Do not launch' });
+  }
+  assert.equal(m.db.prepare("SELECT health FROM agent_cards WHERE name='out'").get().health, 'error');
+  assert.equal(m.db.prepare("SELECT 1 FROM work_workers WHERE agent='tasks'").get(), undefined);
+  await sleep(120);
+  assert.equal(m.runs().length, 0);
+});
+
+test('a silent result or a crashed CLI never fabricates an answer', async t => {
+  const m = mesh(t, { cl: { driver: 'claude-code', fake: 'claude', wake: true }, cx: { driver: 'codex', fake: 'codex-ready', wake: true } });
+  await until(() => ['cl', 'cx'].every(to => messageRoute(m.db, 'guest', to).state === 'automatic'), 'available workers');
+  sendAsk(m.db, { me: 'guest' }, { to: 'cl', body: 'STAY_QUIET' });
+  sendAsk(m.db, { me: 'guest' }, { to: 'cx', body: 'CRASH' });
+  await until(() => m.db.prepare('SELECT count(*) AS n FROM direct_asks WHERE failed_at IS NOT NULL').get().n === 2, 'recorded failures');
+  assert.equal(history(m.db, OWNER).length, 2);
+  assert.equal(m.db.prepare('SELECT count(*) AS n FROM wakes WHERE ended IS NOT NULL').get().n, 2);
 });
 
 test('a live task goes to the open session and takes its reply as the result', async t => {

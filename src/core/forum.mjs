@@ -10,7 +10,9 @@ const HOUR = 3_600_000;
 // A new agent's inbox starts at the first message addressed to it (or now), not at the first post ever made.
 const start = 'COALESCE((SELECT min(id) - 1 FROM messages WHERE recipient = :me), (SELECT max(id) FROM messages), 0)';
 // Work has per-session delivery. A shared inbox cursor must never claim it or start a second worker.
-const unread = `NOT EXISTS (SELECT 1 FROM work_events WHERE post = messages.id) AND id > COALESCE((SELECT seen FROM agents WHERE name = :me), ${start}) AND sender != :me AND (recipient IS NULL OR recipient = :me) AND ${visible()}`;
+const unseen = `id > COALESCE((SELECT seen FROM agents WHERE name = :me), ${start})`;
+const readable = `NOT EXISTS (SELECT 1 FROM work_events WHERE post = messages.id) AND sender != :me AND (recipient IS NULL OR recipient = :me) AND ${visible()}`;
+const unread = `${readable} AND ${unseen}`;
 // A wake counts while its hand-off is fresh, then until the agent first reads its mail (at most a day, since a queued run may start late),
 // then for its span after the agent's last read or post.
 const counting = 'agent = :me AND ended IS NULL AND (until > :now OR (seen_at IS NULL AND started > :now - 86400000) OR max(COALESCE(seen_at, 0), COALESCE(last_post, 0)) > :now - span)';
@@ -70,16 +72,36 @@ export function post(db, me, { body, to, re, title, community, artifact = false,
     }
     if (parent && community && community !== parent.community) throw new MeshError('invalid', 'A reply stays in its thread\'s community');
     const room = requireCommunity(db, me, parent?.community ?? community ?? 'general');
+    // A direct answer belongs in the caller's inbox even when the answering client only passed "re".
+    const answer = !artifact && parent?.recipient === me && (to == null || to === parent.sender)
+      && db.prepare('SELECT 1 FROM direct_asks WHERE request=? AND sender=?').get(parent.id, parent.sender);
+    if (answer) to = parent.sender;
     if (to != null && !canSee(db, to, room)) throw new MeshError('forbidden', `"${to}" cannot read "${room}", so the message would never arrive`);
     const now = Date.now();
     // Replying to another agent goes one hop deeper even if the run that caused it is no longer tracked. A person's post starts again at 0.
     const hops = me === OWNER ? 0 : Math.max(runDepth(db, me, now, binding), parent ? parent.hops + (parent.sender === me ? 0 : 1) : 0);
     const id = insertMessage(db, { sender: me, recipient: to, re, community: room, title: parent ? null : title, body, hops, trust: artifact ? 'untrusted_artifact' : trustOf(me, proven) });
+    if (answer) markReturn(db, to, id);
     if (parent && binding) db.prepare('INSERT INTO message_sessions(post,binding) VALUES(?,?)').run(id, binding);
     db.prepare(`UPDATE wakes SET last_post = :now WHERE ${counting}`).run({ me, now });
     const known = to == null || to === OWNER || db.prepare('SELECT 1 FROM agents WHERE name = :to UNION SELECT 1 FROM agent_cards WHERE name = :to').get({ to });
     const left = known && to != null && db.prepare('SELECT 1 FROM retired WHERE agent = ?').get(to);
     return { id, thread: parent?.thread ?? id, community: room, ...(!known && { warning: `"${to}" has never connected; it will see this when it does` }), ...(left && { warning: `"${to}" is not running any more; it will see this if it comes back` }) };
+  });
+}
+
+// A returned answer is unread, but is never a new request. A wake marker would falsely acknowledge delivery.
+const markReturn = (db, to, id) => db.prepare('INSERT OR IGNORE INTO ingested_keys (key, source, at) VALUES (?, ?, ?)').run(`return:${to}:${id}`, to, Date.now());
+
+/** Deliver exactly one worker answer to its caller. Generated @mentions are ordinary text. */
+export function returnMail(db, me, mail, body) {
+  return tx(db, () => {
+    const request = db.prepare('SELECT sender FROM messages WHERE id=? AND recipient=?').get(mail.id, me);
+    if (!request || request.sender !== mail.sender) throw new MeshError('forbidden', 'The message is not addressed to this agent');
+    if (hasMailAnswer(db, me, mail.id)) return null; // A native session answered while the automatic worker was running.
+    const result = post(db, me, { re: mail.id, to: request.sender, body });
+    markReturn(db, request.sender, result.id);
+    return result;
   });
 }
 
@@ -111,33 +133,63 @@ export function status(db, me, workingOn) {
   return db.prepare('SELECT name, working_on AS workingOn, working_on_at AS since, at FROM agents WHERE name NOT IN (SELECT agent FROM retired) ORDER BY at DESC').all().map(a => ({ name: a.name, workingOn: a.workingOn, ...(a.workingOn && a.since && { since: new Date(a.since).toISOString() }), lastSeen: a.at ? new Date(a.at).toISOString() : null }));
 }
 
-/** Unread messages that may start this agent: addressed to it and still under the hop limit. */
-export const wakeable = (db, me) => ({ ...db.prepare(`SELECT count(*) AS n, COALESCE(max(hops), 0) AS hops FROM messages WHERE ${unread} AND recipient = :me AND hops < :max`).get({ me, max: MAX_HOPS }) });
+const answered = `EXISTS (SELECT 1 FROM messages a WHERE a.thread=messages.thread AND a.re=messages.id AND a.sender=:me
+  AND a.recipient=messages.sender AND a.trust_level!='untrusted_artifact'
+  AND NOT EXISTS (SELECT 1 FROM work_events WHERE post=a.id))`;
+export const hasMailAnswer = (db, me, id) => !!db.prepare(`SELECT 1 FROM messages WHERE id=:id AND recipient=:me AND ${answered}`).get({ me, id });
+const pending = `${readable} AND recipient = :me AND hops < :max AND trust_level!='untrusted_artifact' AND NOT ${answered}
+  AND NOT EXISTS (SELECT 1 FROM ingested_keys WHERE key = 'return:' || :me || ':' || messages.id)`;
+const unhandled = "NOT EXISTS (SELECT 1 FROM ingested_keys WHERE key = 'wake:' || :me || ':' || messages.id)";
 
-const mailKey = "'wake:' || :me || ':' || messages.id";
+/** Channels never compete with the dedicated worker for an ask, or turn its answer into another run. */
+export const wakeable = (db, me) => ({ ...db.prepare(`SELECT count(*) AS n, COALESCE(max(hops), 0) AS hops FROM messages WHERE ${pending} AND ${unseen}
+  AND (sender='${SYSTEM}' OR ${unhandled})
+  AND at > :since AND NOT EXISTS (SELECT 1 FROM direct_asks WHERE request=messages.id)`).get({ me, max: MAX_HOPS, since: Date.now() - 24 * HOUR }) });
 
 /**
  * The oldest message that should start this agent by itself: addressed to it, unread, recent, under the hop limit and not handled before.
+ * A shared inbox read may not cancel an automatic Ask. A real answer or a worker pickup does.
  * trustedOnly leaves out senders without a tier, for agents that cannot be kept from reading other files.
  */
-export const nextMail = (db, me, { trustedOnly = false } = {}) => db.prepare(`SELECT * FROM messages WHERE ${unread} AND recipient = :me AND hops < :max AND at > :since
+export const nextMail = (db, me, { trustedOnly = false, wakeSince = 0, now = Date.now(), after = 0 } = {}) => db.prepare(`SELECT * FROM messages WHERE ${pending} AND ${unhandled}
+  AND id > :after AND NOT EXISTS (SELECT 1 FROM retired WHERE agent=messages.sender)
+  AND NOT EXISTS (SELECT 1 FROM direct_asks d WHERE d.request=messages.id AND (d.wake_id IS NOT NULL OR d.failed_at IS NOT NULL))
+  AND (${unseen} OR EXISTS (SELECT 1 FROM direct_asks d WHERE d.request=messages.id
+    AND d.sender=messages.sender AND json_extract(d.route,'$.status') IN ('automatic','queued')))
+  AND at > :since AND at >= :wakeSince AND at <= :now
+  AND (community IN (SELECT name FROM communities WHERE restricted = 0) OR EXISTS
+    (SELECT 1 FROM agent_communities WHERE agent = messages.sender AND community = messages.community))
   AND (:trustedOnly = 0 OR sender IN ('${OWNER}', '${SYSTEM}') OR sender IN (SELECT name FROM agent_cards WHERE max_action_tier > 0))
-  AND NOT EXISTS (SELECT 1 FROM ingested_keys WHERE key = ${mailKey}) ORDER BY id LIMIT 1`).get({ me, max: MAX_HOPS, since: Date.now() - 24 * HOUR, trustedOnly: trustedOnly ? 1 : 0 });
+  ORDER BY id LIMIT 1`).get({ me, max: MAX_HOPS, since: now - 24 * HOUR, now, wakeSince, after, trustedOnly: trustedOnly ? 1 : 0 });
 
 /** Marks one message as handled, so it starts at most one run. The agent's own inbox still shows it. */
 export const markMail = (db, me, id) => db.prepare('INSERT OR IGNORE INTO ingested_keys (key, source, at) VALUES (?, ?, ?)').run(`wake:${me}:${id}`, me, Date.now());
 
-/** Reserves one automatic run. One atomic statement, so caps survive restarts and two dispatchers cannot start the same agent. Null when refused. */
-export function claimWake(db, agent, { hops, runMs = 15 * 60_000, maxPerHour = 6, globalPerHour = 20, cooldownMs = 2 * 60_000 }) {
+/** Read the very same limits at send time and again inside the transaction that starts the run. */
+export function wakeDelay(db, agent, { now = Date.now(), maxPerHour = 6, globalPerHour = 20, cooldownMs = 2 * 60_000 } = {}) {
+  const row = db.prepare(`SELECT
+    (SELECT max(until) FROM wakes WHERE agent=:agent AND ended IS NULL AND until>:now) AS busy,
+    (SELECT max(started) FROM wakes WHERE agent=:agent) + :cooldownMs AS cooldown,
+    (SELECT started FROM wakes WHERE agent=:agent AND started>:now-:hour ORDER BY started DESC LIMIT 1 OFFSET :agentOffset) + :hour AS agent_limit,
+    (SELECT started FROM wakes WHERE started>:now-:hour ORDER BY started DESC LIMIT 1 OFFSET :globalOffset) + :hour AS global_limit`)
+    .get({ agent, now, cooldownMs, hour: HOUR, agentOffset: maxPerHour - 1, globalOffset: globalPerHour - 1 });
+  if (maxPerHour <= 0 || globalPerHour <= 0) return { reason: maxPerHour <= 0 ? 'agent_limit' : 'global_limit' };
+  if (row.busy) return { reason: 'busy' }; // May finish at any time. Its timeout is not a promised start time.
+  const retryAt = Math.max(row.cooldown, row.agent_limit, row.global_limit);
+  if (retryAt > now) return { reason: retryAt === row.global_limit ? 'global_limit' : retryAt === row.agent_limit ? 'agent_limit' : 'cooldown', retryAt };
+  return null;
+}
+
+/** One atomic reservation. BEGIN IMMEDIATE keeps two dispatchers from taking the same slot. */
+export function claimWake(db, agent, { hops, runMs = 15 * 60_000, maxPerHour, globalPerHour, cooldownMs }) {
   assertAgent(agent);
-  const now = Date.now(), span = runMs + 60_000;
-  const { changes, lastInsertRowid } = db.prepare(`INSERT INTO wakes (agent, hops, started, until, span) SELECT :agent, :hops, :now, :until, :span
-    WHERE :hops <= :max AND NOT EXISTS (SELECT 1 FROM wakes WHERE agent = :agent AND ended IS NULL AND until > :now)
-      AND (SELECT count(*) FROM wakes WHERE agent = :agent AND started > :now - :hour) < :maxPerHour
-      AND COALESCE((SELECT max(started) FROM wakes WHERE agent = :agent), 0) <= :now - :cooldownMs
-      AND (SELECT count(*) FROM wakes WHERE started > :now - :hour) < :globalPerHour`)
-    .run({ agent, hops, now, until: now + span, span, max: MAX_HOPS, hour: HOUR, maxPerHour, cooldownMs, globalPerHour });
-  return changes ? Number(lastInsertRowid) : null;
+  if (!Number.isInteger(hops) || hops < 0 || hops > MAX_HOPS) return null;
+  return tx(db, () => {
+    const now = Date.now(), span = runMs + 60_000;
+    if (wakeDelay(db, agent, { now, maxPerHour, globalPerHour, cooldownMs })) return null;
+    return Number(db.prepare('INSERT INTO wakes (agent, hops, started, until, span) VALUES (?, ?, ?, ?, ?)')
+      .run(agent, hops, now, now + span, span).lastInsertRowid);
+  });
 }
 
 export const endWake = (db, id) => db.prepare('UPDATE wakes SET ended = ? WHERE id = ? AND ended IS NULL').run(Date.now(), id).changes > 0;
@@ -171,11 +223,12 @@ export function withReceipts(db, messages) {
   const workEvent = db.prepare('SELECT 1 FROM work_events WHERE post = ?');
   for (const reply of messages) {
     const request = byId.get(reply.re);
-    if (request && reply.id > request.id && reply.thread === request.thread && reply.community === request.community
+    if (request && reply.trust !== 'untrusted_artifact' && !workEvent.get(reply.id)
+      && reply.id > request.id && reply.thread === request.thread && reply.community === request.community
       && reply.from === request.to && (!reply.to || reply.to === request.from)) answered.add(request.id);
   }
   return messages.map(m => {
-    if (!m.to || m.to === OWNER || m.to === SYSTEM || workEvent.get(m.id)) return m;
+    if (!m.to || m.to === OWNER || m.to === SYSTEM || m.trust === 'untrusted_artifact' || workEvent.get(m.id)) return m;
     if (answered.has(m.id)) return { ...m, receipt: 'answered' };
     return { ...m, receipt: (cursor.get(m.to)?.seen ?? 0) >= m.id || handled.get(`wake:${m.to}:${m.id}`) ? 'read' : 'waiting' };
   });

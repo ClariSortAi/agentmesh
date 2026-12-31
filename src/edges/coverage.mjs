@@ -5,11 +5,13 @@ import { MeshError } from '../core/db.mjs';
 export function exchanges(g) {
   const first = g.events[0];
   if (g.type === 'post') {
-    return g.events.filter(e => e.kind === 'request' || e.kind === 'handoff').map(request => ({
-      request,
-      answers: g.events.filter(e => e.kind === 'reply' && e.parent === request.k &&
-        e.from === request.to && e.to === request.from)
-    }));
+    return g.events.filter(e => e.kind === 'request' || e.kind === 'handoff').map(request => {
+      const answers = g.events.filter(e => e.kind === 'reply' && e.parent === request.k &&
+        e.from === request.to && e.to === request.from);
+      const received = g.events.find(e => e.kind === 'received' && e.from === request.from &&
+        answers.some(a => a.k === e.parent && e.at >= a.at));
+      return { request, answers, ...(received && { received }) };
+    });
   }
   const request = g.events.findLast(e => e.kind === 'revised') ?? first;
   const events = g.events.slice(g.events.indexOf(request) + 1);

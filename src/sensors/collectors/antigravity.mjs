@@ -1,10 +1,9 @@
 // Google Antigravity's conversations, from the index and the logs the app keeps in ~/.gemini/antigravity. Messages are never used.
-import { existsSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { MINUTE, ONE_DEFAULT, isTemporary, oneDefault, parseJson, path, projectName, readPart, reportSessions, repositoryOf, samePath, sessionOptions, stepOf } from './shared.mjs';
+import { MINUTE, ONE_DEFAULT, hasSessionStore, isTemporary, oneDefault, parseJson, path, projectName, readPart, reportSessions, repositoryOf, samePath, sessionOptions, stepOf } from './shared.mjs';
 import { DatabaseSync } from '../../core/sqlite.mjs';
 
 const BUSY = ['RUNNING', 'BUSY', 'CANCELING'].map(state => `CASCADE_RUN_STATUS_${state}`);
@@ -64,7 +63,7 @@ async function sessionOf(row, home, check, now) {
 
 export async function antigravitySessions(check, signal, context = {}) {
   const now = context.now ?? Date.now(), home = check.home ?? join(homedir(), '.gemini', 'antigravity'), index = join(home, 'conversation_summaries.db');
-  if (!existsSync(index)) throw new Error('There is no Antigravity conversation index here; set "home" in the check');
+  if (!hasSessionStore(index, check, 'Antigravity conversation index')) return reportSessions('Antigravity', [], check, { ...context, now });
   const sessions = [];
   for (const row of conversationsIn(index)) {
     signal?.throwIfAborted();

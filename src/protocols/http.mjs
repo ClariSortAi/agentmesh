@@ -94,7 +94,9 @@ export function serveHub(ctx, { tokens = {}, host = '127.0.0.1', port = 9100, pu
     const task = /^\/v1\/tasks\/([\w-]{1,64})(\/cancel)?$/.exec(path);
     if (task && !task[2] && req.method === 'GET') return sendJson(res, 200, readTask(ctx, me, null, task[1]));
     if (task?.[2] && req.method === 'POST') { checkJson(nothing, await readBody(req) || '{}'); return sendJson(res, 200, await cancelTask(ctx, me, null, task[1])); }
-    const answer = await rest(ctx, me, { method: req.method, path, query, body: () => readBody(req) });
+    const controller = new AbortController();
+    res.once('close', () => controller.abort());
+    const answer = await rest(ctx, me, { method: req.method, path, query, body: () => readBody(req), signal: controller.signal });
     if (!answer) throw new MeshError('not_found', 'Not found');
     return sendJson(res, answer.status, answer.data);
   };

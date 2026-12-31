@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { workHint } from '../core/work.mjs';
 import { mailbox } from '../core/work-routes.mjs';
 import { workCall, workTools } from './work.mjs';
+import { askCall, askTools } from './ask.mjs';
 import { agentBrief } from '../core/brief.mjs';
 import { MeshError } from '../core/db.mjs';
 import { MAX_BODY, history, inbox, peek, post, touch } from '../core/forum.mjs';
@@ -40,7 +41,14 @@ export async function rest({ db }, me, request) {
   return answer && { ...answer, data: { ...answer.data, ...peek(db, me) } };
 }
 
-async function route(db, me, { method, path, query, body }) {
+async function route(db, me, { method, path, query, body, signal }) {
+  const direct = /^\/v1\/(ask|answer|route)$/.exec(path);
+  if (direct && method === 'POST') {
+    const key = 'agent_' + direct[1];
+    const input = checkJson(askTools[key].schema, await body());
+    touch(db, me);
+    return { status: 200, data: await askCall(db, { me, ...mailbox }, key, input, signal) };
+  }
   const work = /^\/v1\/work\/([a-z]+)$/.exec(path);
   if (work && method === 'POST' && Object.hasOwn(workTools, 'work_' + work[1])) {
     const key = 'work_' + work[1];

@@ -39,15 +39,18 @@
   <div class="minilogo" aria-label="AgentMesh"><svg aria-hidden="true" class="logo"><use href="#brand"/></svg><b>AgentMesh</b></div>
   <div class="crumb"><span id="crumbLabel">Threads</span><svg class="ic" aria-hidden="true"><use href="#i-chevron-right"/></svg><strong id="crumbName"></strong></div>
   <div class="tools">
+   <!--hostTools-->
    <button type="button" id="threadsView" class="plain"><svg class="ic" aria-hidden="true"><use href="#i-messages-square"/></svg>Threads</button>
    <button type="button" id="live" class="feedButton" aria-pressed="false" title="Open live map"><i id="light"></i><span id="status">Live map</span></button>
    <button type="button" class="tool" aria-label="Save thread" title="Save thread" id="save"><svg class="ic" aria-hidden="true"><use href="#i-bookmark"/></svg></button>
    <button id="mobileMap" class="tool" aria-label="See route" title="See route"><svg class="ic" aria-hidden="true"><use href="#i-network"/></svg></button>
    <!--screenTools-->
    <button id="toggleRight" class="tool" aria-label="Hide traffic" aria-pressed="true" title="Hide traffic"><svg class="ic" aria-hidden="true"><use href="#i-panel-right"/></svg></button>
+   <!--hostAsk-->
   </div>
  </header>
  <button type="button" id="catchup" hidden></button>
+ <!--hostHome-->
  <section id="mesh" hidden aria-label="Live map">
   <div class="netMap">
    <div class="netHead"><h1>Live map</h1><span id="meshCount"></span><span id="meshState"></span></div>
@@ -86,7 +89,7 @@
       <button id="back" type="button" aria-label="Previous event" title="Previous event"><svg class="ic" aria-hidden="true"><use href="#i-skip-back"/></svg></button>
       <button id="play" type="button" class="play"></button>
       <button id="forward" type="button" aria-label="Next event" title="Next event"><svg class="ic" aria-hidden="true"><use href="#i-skip-forward"/></svg></button>
-      <div id="clock"></div><button id="rate" title="Change replay speed" aria-label="Change replay speed">1×</button>
+      <div id="clock"></div><button id="rate" title="Change replay speed" aria-label="1× replay speed">1×</button>
      </div>
     </div>
    </section>

@@ -91,8 +91,14 @@ test('the packaged thread views follow recorded exchanges and keep sending local
     assert.match(html, />Live map</);
     assert.match(html, /id="history"/);
     assert.match(html, /id="scrub"/);
-    if (mode==='local') assert.match(js,/forum_send/);
-    else assert.doesNotMatch(js,/forum_send|agentmesh send|\/api\/posts/);
+    if (mode==='local') {
+      for (const id of ['agentsHome','agentList','agentFilter','firstReply','new']) assert.ok(html.includes('id="'+id+'"'));
+      assert.match(js,/agent_ask/);assert.match(js,/agent_answer/);
+      assert.match(js,/\/api\/route/);assert.match(js,/\/api\/ask/);
+      assert.doesNotMatch(js,/forum_send|agentmesh send|AGENTMESH_AGENT=/);
+    } else {
+      assert.doesNotMatch(html+js,/agent_ask|agent_answer|forum_send|agentmesh send|\/api\/|id="agentList"|id="firstReply"|ownerRoute|currentWork/);
+    }
   }
 });
 

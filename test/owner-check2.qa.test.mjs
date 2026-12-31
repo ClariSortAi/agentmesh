@@ -247,6 +247,7 @@ function missed(c) {
 // Exercise validation without an owner claim. A later sign-in refusal is not a validation result.
 const invalid = {
   '/api/actions/refresh': { input:'invalid' },
+  '/api/ask': { body:'no agent' },
   '/api/work': { operation:'invalid' },
   [POSTS]: { body: 7 }, '/api/pin': { id: -1, pinned: true }, '/api/kickoff': { title: 'Q', body: BODY, agents: [] },
   [RESPOND]: { id: 't', revision: 0, decision: 'approve' }, '/api/tasks/cancel': { id: 42 },
@@ -295,6 +296,7 @@ function matrix(label, run, options) {
 }
 const boardInputs = {
   '/api/actions/refresh': () => ({}),
+  '/api/ask': () => ({ to:AGENT, body:BODY, expected:'check-in' }),
   '/api/work': () => ({ operation:'follow',data:{ id:1, follow:true } }),
   [POSTS]: c => ({ re: c.task.thread_id, body: BODY }),
   '/api/pin': c => ({ id: c.task.thread_id, pinned: true }),
@@ -356,6 +358,8 @@ function question(c) {
   return pause(c.db, { id: held.id, revision: held.revision, prompt: 'Which notes?' });
 }
 const mcpInputs = {
+  agent_ask: () => ({ to:'beta', body:BODY }),
+  agent_answer: () => ({ id:1, received:2 }),
   work_join: () => ({ project:'Test', label:'Test session' }),
   work_open: () => ({ project:'Test', target:AGENT, mode:'mailbox', question:'Status?', title:'Test', version:'1', criterion:'Report', idempotency_key:'test' }),
   work_update: () => ({ id:1, expected_revision:1, action:'accept' }),

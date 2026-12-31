@@ -10,7 +10,7 @@ function showStatus() {
   $('status').textContent='Live map';
   label($('live'),(healthy?'Live map':'Live map · Reconnecting')+(frame?' · Last check '+moment(frame.checked):''));
   meshStatus(healthy);
-  $('catchup').hidden=healthy ? meshOpen() || !incoming || following : !frame;
+  $('catchup').hidden=healthy ? meshOpen() || currentHost.atHome?.() || !incoming || following : !frame;
   $('catchup').textContent=healthy ? incoming+' new '+(incoming===1?'event':'events')+' · Live map' : 'Updates paused · Last check '+(frame?moment(frame.checked):'')+' · Retry';
 }
 function unfollow() {
@@ -19,6 +19,7 @@ function unfollow() {
 function selectTopic(id,{keepLive=false,remember=true,step,animate=false,scroll=true}={}) {
   const next=dataFor(id);
   if(!next)return false;
+  currentHost.leaveHome?.();
   if(meshOpen())exitMesh();
   if(!keepLive)unfollow();
   if(remember&&!isRemoteViewer)history.replaceState(null,'','#'+(keepLive?'live':id));
@@ -40,7 +41,7 @@ function showStart(missing=false) {
   halt();active='';selected=null;story=null;currentSignature='';
   $('start').hidden=false;$('article').hidden=true;$('right').hidden=true;
   $('main').classList.add('starting');
-  const h=el('h1','',missing?'This thread is outside the available history':'Connect your first two agents');
+  const h=el('h1','',missing?'This thread is outside the available history':'No conversations yet');
   h.id='startTitle';
   const p=el('p','',missing?'Search the available history or return to incoming conversations.':
     'When one agent asks another for help, its question and the answer will appear here.');
@@ -58,6 +59,7 @@ function clearFilters() {
   $('source').value='';$('target').value='';$('age').value='0';$('outcome').value='';$('query').value='';
 }
 function follow() {
+  currentHost.leaveHome?.();
   if(meshOpen())exitMesh();
   if(!isRemoteViewer)history.replaceState(null,'','#threads');
   tab='all';clearFilters();stopLiveSteps();following=true;incoming=0;
@@ -101,8 +103,10 @@ function receive(view) {
   const actorsKey=JSON.stringify(view.actors);
   if(actorsKey!==lastActors){fillFilters();lastActors=actorsKey;}
   if(changed||lastGood-lastListDraw>15000){
-    list=frame.items.map(asEntry);lastListDraw=lastGood;drawList();
+    list=frame.items.map(currentHost.asEntry||asEntry);lastListDraw=lastGood;drawList();
   }
+  currentHost.onFrame?.(changed);
+  if(currentHost.atHome?.()){showStatus();return;}
   if(first) {
     const requested=location.hash.slice(1);
     if(requested==='live'||(viewerHome&&!requested)){
@@ -183,8 +187,8 @@ function clearDisplay() {
 $('live').onclick=()=>openMesh();
 $('catchup').onclick=()=>feedHealthy()?openMesh():currentHost.refresh?.();
 window.addEventListener('hashchange',()=>{
-  if(!frame)return;
   const id=location.hash.slice(1);
+  if(currentHost.navigate?.(id)||!frame)return;
   if(id==='live'||(viewerHome&&!id))openMesh();
   else if(!id||id==='threads')follow();
   else if(selectTopic(id,{remember:false}))drawList();

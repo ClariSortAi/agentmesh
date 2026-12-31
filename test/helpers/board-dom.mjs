@@ -14,7 +14,7 @@ async function* replies(stream) {
   }
 }
 
-export async function boardDom(browser, flags, url) {
+export async function boardDom(browser, flags, url, inspect) {
   const child = spawn(browser, [...flags, '--remote-debugging-pipe', 'about:blank'], {
     windowsHide: true, stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe']
   });
@@ -75,11 +75,11 @@ export async function boardDom(browser, flags, url) {
     // and take the snapshot in one read so no node ID crosses a navigation.
     while (true) {
       const { result, exceptionDetails } = await page('Runtime.evaluate', {
-        expression: 'document.querySelector("span.name") && document.documentElement.outerHTML',
-        returnByValue: true,
+        expression: inspect ? '('+inspect.toString()+')()' : 'document.querySelector("span.name") && document.documentElement.outerHTML',
+        returnByValue: true, awaitPromise: true,
       });
-      if (exceptionDetails) throw new Error('Could not read board DOM: ' + exceptionDetails.text);
-      if (result.type === 'string') return result.value;
+      if (exceptionDetails) throw new Error('Could not read board DOM: ' + (exceptionDetails.exception?.description || exceptionDetails.text));
+      if (inspect || result.type === 'string') return result.value;
       stage = 'first board render';
       await sleep(40);
     }

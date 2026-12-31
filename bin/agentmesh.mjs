@@ -19,6 +19,7 @@ import { startReconciler } from '../src/core/reconciler.mjs';
 import { recordAction, recordSchema } from '../src/edges/actions/index.mjs';
 import { workHint } from '../src/core/work.mjs';
 import { nativeCaller } from '../src/core/work-routes.mjs';
+import { askCall } from '../src/protocols/ask.mjs';
 import { workCall, workTools } from '../src/protocols/work.mjs';
 import { taskCall, taskTools } from '../src/protocols/tasks.mjs';
 import { listPresets } from '../src/protocols/task-presets.mjs';
@@ -27,6 +28,7 @@ import { assertAgent, callerOf } from '../src/core/scopes.mjs';
 import { HARNESS, addPeer, automation, bridgeText, checkInText, connectText, peerSetup, scheduleText, sensorFor } from '../src/core/setup.mjs';
 import { signatures } from '../src/discovery/signatures.mjs';
 import { installForGood, installedPrograms, isTemporary, packageOf } from '../src/discovery/connect.mjs';
+import { offerReplies } from '../src/discovery/replies.mjs';
 import { discovery } from '../src/discovery/index.mjs';
 import { loadDrivers, startWorker } from '../src/drivers/worker.mjs';
 import { startFolderDrop } from '../src/edges/folder-drop.mjs';
@@ -41,15 +43,16 @@ import { alertsOf, loadSensors, startSensors } from '../src/sensors/runner.mjs';
 const USAGE = `Usage: agentmesh <command>
 
 On the hub machine
-  up [--yes] [--no-open]    set everything up and run it: connect the agent programs that are installed here (it asks first,
-                            --yes answers for you), find the agents that run now, start the hub and open the board
+  up [--yes] [--auto-reply] [--no-open]
+                            connect installed apps, start the hub and open the board. --yes accepts installation and connection.
+                            --auto-reply lets supported signed-in agents answer new messages automatically, using your model quota
   start [--open]            run the hub, the web board, your sensors and synced folders, and keep the list of agents
                             up to date (--open also opens the board). Creates the settings when there are none
   discover [--dry-run] [--json]
                             find every agent that runs on this computer and put it on the board, at tier 0
   passkey [--reset]         a code for adding a passkey on the board, which is what approves work. Only for you, in your own
                             terminal (--reset shows how to forget every passkey, which one of them has to sign)
-  init                      only create the settings folder and database
+  init [--auto-reply]       create settings and database without starting the hub. --auto-reply opts in as above
   worker                    run queued tasks with the agents that have a driver in mesh.yaml
   connect <agent> [--write] show how to connect an agent on this machine, and a sensor that watches it
                             (claude-code, codex, antigravity, hermes and grok-bot have their own; --write saves it.
@@ -74,6 +77,11 @@ On another machine
   doctor                    check the connection and the sensors
 
 Anywhere on the hub machine
+  ask <agent> <question>    ask one agent and wait for an automatic reply. Use - to read from stdin
+                            --expected automatic requires an immediate route. --key retries safely
+  route <agent>             check delivery without sending anything
+  answer <id>               collect a reply, or confirm receipt with --received <reply-id>
+                            ask and answer accept --wait-ms 0 to 45000
   send [--to agent] [--community name] [--title text] [--re id] <message>
                             (- as the message reads it from a pipe)
   work <operation> [json]   routes, join, open, inbox, status, update, follow or checks
@@ -97,7 +105,9 @@ Started by agents, not by you
 const flag = { type: 'boolean' }, word = { type: 'string' };
 /** The options of every command, and how many words it takes. Anything else is refused before the command reads or writes. */
 const TAKES = {
-  up: [0, { yes: { ...flag, short: 'y' }, 'no-open': flag }], start: [0, { open: flag }], discover: [0, { 'dry-run': flag, json: flag }], passkey: [0, { reset: flag }], init: [0], worker: [0], doctor: [0], ui: [0], viewer: [0, { port: word }], coverage: [0, { json: flag, expect: word, hours: word }],
+  ask: [Infinity, { to: word, community: word, title: word, expected: word, key: word, 'wait-ms': word }],
+  route: [1, { community: word }], answer: [1, { received: word, 'wait-ms': word }],
+  up: [0, { yes: { ...flag, short: 'y' }, 'auto-reply': flag, 'no-open': flag }], start: [0, { open: flag }], discover: [0, { 'dry-run': flag, json: flag }], passkey: [0, { reset: flag }], init: [0, { 'auto-reply': flag }], worker: [0], doctor: [0], ui: [0], viewer: [0, { port: word }], coverage: [0, { json: flag, expect: word, hours: word }],
   connect: [1, { write: flag }], checkin: [1, { commands: flag, write: flag, at: word }], peer: [2, { tier: word, communities: { ...word, multiple: true }, url: word }], token: [1], join: [1],
   work: [2], task: [2], run: [2, { key: word }], record: [1], send: [Infinity, { to: word, community: word, title: word, re: word }], brief: [Infinity, { hours: word }], inbox: [0], read: [1, { community: word, limit: word }], ack: [1, { note: word }], mcp: [0], remote: [0], version: [0], help: [Infinity],
 };
@@ -137,10 +147,13 @@ function openBoard(port) {
 }
 
 /** Asks a person at the terminal. A script gets "no", so that it never changes the settings of an agent by accident. */
-async function confirm(question) {
+async function confirm(question, defaultYes = true) {
   if (!process.stdin.isTTY || !process.stdout.isTTY) return false;
   const lines = createInterface({ input: process.stdin, output: process.stdout });
-  try { return /^(?:y|yes|)$/i.test((await lines.question(`${question} [Y/n] `)).trim()); } finally { lines.close(); }
+  try {
+    const answer = (await lines.question(`${question} ${defaultYes ? '[Y/n]' : '[y/N]'} `)).trim();
+    return answer ? /^(?:y|yes)$/i.test(answer) : defaultYes;
+  } finally { lines.close(); }
 }
 
 /** Offers to connect every program that is installed here and not connected yet. */
@@ -150,15 +163,18 @@ async function connectPrograms(ask) {
   const labels = missing.map(program => program.label).join(', ');
   if (!await ask(`Connect ${labels} to AgentMesh, so that they can read and write on the board?`)) return print(`Not connected yet: ${labels}. "agentmesh up --yes" connects them, and "agentmesh connect <agent>" shows how to do it yourself.`);
   const db = openDb();
+  let connected = false;
   try {
     for (const { agent, label, connect: add } of missing) {
       try { await add(); } catch (error) { console.error(`agentmesh: could not connect ${label}: ${(error.stderr || error.message).trim().split('\n').at(-1)}\n  "agentmesh connect ${agent}" shows how to do it yourself.`); continue; }
       const file = join(home, 'sensors', `${agent}.yaml`), text = Object.hasOwn(HARNESS, agent) && sensorFor(HARNESS[agent], agent);
       if (text) register(db, agent); // Its sensor reports under this name. The sessions get names of their own.
       if (text && !existsSync(file)) writeFileSync(file, text);
+      if (agent === 'claude-code' || agent === 'codex') connected = true;
       print(`Connected ${label}. A session that is open now sees the board after a restart.`);
     }
   } finally { db.close(); }
+  return connected;
 }
 
 async function up({ values }) {
@@ -169,6 +185,10 @@ async function up({ values }) {
     print(`\nAgentMesh is already running: http://localhost:${config.board.port}/`);
     if (!values['no-open']) openBoard(config.board.port);
   };
+  if (running && values['auto-reply']) {
+    print('Reply settings unchanged. When work is idle, stop the existing hub and run "agentmesh up --auto-reply" again.');
+    return showRunning();
+  }
   if (running && isTemporary(self)) {
     print('The existing installation was left in place. Use Connect agents on the running dashboard, or stop the hub when idle and repeat this command to install.');
     return showRunning();
@@ -183,13 +203,19 @@ async function up({ values }) {
     }
     print(`This copy is temporary, so no agent gets connected. To keep it: ${INSTALL}`);
   }
-  if (prepare()) print(`Created your settings in ${home}`);
-  if (!isTemporary(self)) await connectPrograms(ask);
+  const fresh = prepare();
+  if (fresh) print(`Created your settings in ${home}`);
+  if (!isTemporary(self)) {
+    const connected = await connectPrograms(ask);
+    if (!running) await offerReplies(home, { explicit: values['auto-reply'], first: fresh || connected, yes: values.yes, confirm: process.stdin.isTTY && process.stdout.isTTY && confirm, print });
+  }
   await discover();
-  const drivers = Object.values(config.agents).some(agent => agent.driver);
   if (running) return showRunning();
+  const agents = Object.entries(loadConfig(home).agents), drivers = agents.some(([, agent]) => agent.driver);
+  const automatic = agents.find(([, agent]) => agent.wake && agent.driver && agent.driver !== 'remote-a2a');
   print('');
   const port = await start({ values: { open: !values['no-open'] } }, { worker: drivers });
+  if (automatic) print(`In a connected agent: “Use AgentMesh to ask ${automatic[0]} <your question> and bring back the reply.”`);
   await offerPasskey(config, port);
   print('Press Ctrl+C to stop.');
 }
@@ -489,9 +515,17 @@ async function doctor() {
 
 const withDb = run => { const db = openDb(); try { return run(db); } finally { db.close(); } };
 const caller = () => callerOf(process.env.AGENTMESH_AGENT, process.stdin.isTTY);
+async function question(method, input) {
+  const me = caller(), source = me === 'owner' ? { kind:'owner', binding:null } : nativeCaller({ cli:true });
+  const db = openDb();
+  try { print(JSON.stringify(await askCall(db, { me, ...source }, 'agent_' + method, input), null, 2)); }
+  finally { db.close(); }
+}
 const commands = {
-  init() {
+  async init({ values }) {
+    if (values['auto-reply'] && await boardRunning(loadConfig(home).board.port)) throw new Error('When work is idle, stop the existing hub and run "agentmesh init --auto-reply" again.');
     prepare();
+    if (values['auto-reply']) await offerReplies(home, { explicit: true, print });
     withDb(db => applyConfig(db, loadConfig(home)));
     print(`Ready in ${home}\nNext: agentmesh up`);
   },
@@ -578,6 +612,19 @@ const commands = {
       print(JSON.stringify({ ...result, ...peek(db, me) }, null, 2));
     } finally { db.close(); }
   },
+  ask({ values: { to, 'wait-ms': wait, ...options }, positionals }) {
+    const target = to ?? positionals.shift(), text = positionals.join(' ');
+    if (!target || !text) throw new Error('Usage: agentmesh ask <agent> <question|-> [--expected automatic] [--key id] [--wait-ms n]');
+    return question('ask', { ...options, to: target, body: text === '-' ? readFileSync(0,'utf8') : text, ...(wait !== undefined && { wait_ms: Number(wait) }) });
+  },
+  route({ values, positionals: [to] }) {
+    if (!to) throw new Error('Usage: agentmesh route <agent> [--community name]');
+    return question('route', { ...values, to });
+  },
+  answer({ values: { received, 'wait-ms': wait }, positionals: [id] }) {
+    if (!id) throw new Error('Usage: agentmesh answer <id> [--received reply-id] [--wait-ms n]');
+    return question('answer', { id: Number(id), ...(received !== undefined && { received: Number(received) }), ...(wait !== undefined && { wait_ms: Number(wait) }) });
+  },
   send({ values, positionals }) {
     if (!positionals.length) throw new Error('Usage: agentmesh send [--to agent] [--community name] [--title text] [--re id] <message>  (- as the message reads it from a pipe)');
     const me = caller(), said = positionals.join(' '), body = said === '-' ? readFileSync(0, 'utf8').trim() : said;
@@ -616,7 +663,7 @@ const [asked = 'help', ...args] = process.argv.slice(2), command = { '--version'
 try {
   if (Object.hasOwn(commands, command)) {
     const input = typed(command, args); // Before anything else, also before "auto" looks for the name of this agent and puts it on the board.
-    if (process.env.AGENTMESH_AGENT === 'auto' && ['mcp', 'send', 'brief', 'inbox', 'read', 'ack', 'work', 'task', 'record'].includes(command)) process.env.AGENTMESH_AGENT = await ownName();
+    if (process.env.AGENTMESH_AGENT === 'auto' && ['mcp', 'send', 'route', 'ask', 'answer', 'brief', 'inbox', 'read', 'ack', 'work', 'task', 'record'].includes(command)) process.env.AGENTMESH_AGENT = await ownName();
     await commands[command](input);
   } else { print(USAGE); process.exitCode = 1; }
 } catch (error) {

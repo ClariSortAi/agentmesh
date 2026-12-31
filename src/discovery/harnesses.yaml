@@ -67,7 +67,8 @@ harnesses:
     not: [mcp, auth, login, logout, upgrade, uninstall, models, stats, export, import, github, pr, debug, completion]
     run: [run]
     port: 4096
-    connect: { command: opencode, check: [--version], settings: [~/.config/opencode/opencode.json, ~/.config/opencode/opencode.jsonc], add: [mcp, add, --global, --env, "{env}", agentmesh, --, "{server}"] }
+    # The server name must precede --env, which takes a list in OpenCode 1.
+    connect: { command: opencode, check: [--version], settings: [~/.config/opencode/opencode.json, ~/.config/opencode/opencode.jsonc], add: [mcp, add, agentmesh, --global, --env, "{env}", --, "{server}"] }
   - id: pi
     label: Pi
     program: pi

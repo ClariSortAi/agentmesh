@@ -100,12 +100,15 @@ $('article').onclick=e=>{
 };
 function sheet(title,...content) {
   pauseAll();stopLiveSteps();
+  $('sheet').dataset.entry=location.hash;
   $('dialogTitle').textContent=title;$('sheetContent').replaceChildren(...content.filter(Boolean));
   if(!$('sheet').open)$('sheet').showModal();else $('close').focus();
   $('sheetContent').scrollTop=0;
 }
 $('close').onclick=()=>$('sheet').close();
 $('sheet').onclose=()=>{
+  // A new hash can already have opened the next dialog before close fires.
+  if($('sheet').open)return;
   $('sheetContent').replaceChildren();
   catchUp();
 };
@@ -131,7 +134,7 @@ function activitySheet() {
   const metrics=el('ul','metrics');
   for(const [number,description] of [
     [recent.length,'Conversations updated in the last 24 hours.'],
-    [recent.filter(g=>g.state==='answered' && g.events[0].kind==='request').length,'Board requests with a linked reply.'],
+    [recent.filter(g=>g.type==='post' && ['answered','delivered'].includes(g.state) && g.events[0].kind==='request').length,'Board requests with a linked reply.'],
     [recent.filter(sourceCount).length,'Exchanges with a source, artifact or release receipt.'],
     [recent.filter(g=>g.type==='work' && g.state==='verified').length,'Checks verified by the caller.'],
     [recent.filter(g=>g.state==='completed').length,'Completed tasks without a release.'],

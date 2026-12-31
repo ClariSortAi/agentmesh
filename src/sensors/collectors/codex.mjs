@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import * as zlib from 'node:zlib';
 import { z } from 'zod';
-import { MINUTE, ONE_DEFAULT, isTemporary, oneDefault, parseJson, path, projectName, readPart, reportSessions, repositoryOf, samePath, sessionOptions, stepOf } from './shared.mjs';
+import { MINUTE, ONE_DEFAULT, hasSessionStore, isTemporary, oneDefault, parseJson, path, projectName, readPart, reportSessions, repositoryOf, samePath, sessionOptions, stepOf } from './shared.mjs';
 
 const HEAD = 1024 * 1024, TAIL = 256 * 1024;
 export const codexSchema = z.strictObject({ type: z.literal('codex_sessions'), home: path.optional(), ...sessionOptions }).refine(oneDefault, ONE_DEFAULT);
@@ -53,7 +53,7 @@ async function titlesOf(home) {
 
 export async function codexSessions(check, signal, context = {}) {
   const now = context.now ?? Date.now(), home = check.home ?? process.env.CODEX_HOME ?? join(homedir(), '.codex'), root = join(home, 'sessions');
-  if (!existsSync(root)) throw new Error('There is no Codex sessions folder here; set "home" in the check');
+  if (!hasSessionStore(root, check, 'Codex sessions folder')) return reportSessions('Codex', [], check, { ...context, now });
   const titles = await titlesOf(home), sessions = new Map();
   // All day folders count: they go by the day a session began, and an old session can be continued today.
   for (const file of (await readdir(root, { recursive: true })).filter(name => /\.jsonl(\.zst)?$/.test(name))) {

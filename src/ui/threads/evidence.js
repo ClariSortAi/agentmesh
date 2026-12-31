@@ -65,6 +65,9 @@ function showEvidence(g) {
     }
     if(d.type==='post'){
       title=d.standalone?.title||d.pairs[0]?.request.title;
+      if(d.route&&Object.hasOwn(delivery,d.route.status)){
+        heading.replaceChildren('Original delivery',deliveryLabel(d.route.status));
+      }
       if(d.standalone){
         put('Reply from '+nameOf(d.standalone.from),d.standalone.body,d.standalone.post);
         note('This reply has no matching directed request in this view.');
@@ -73,9 +76,21 @@ function showEvidence(g) {
         put(nameOf(q.from)+' asked '+nameOf(q.to),q.body,q.post);
         if(omitted)note('Showing the last three replies. Open the thread for earlier ones.');
         for(const a of answers)put(nameOf(a.from)+' replied',a.body,a.post,'answer');
-        if(!answers.length)note('No reply from '+nameOf(q.to)+' linked to #'+q.post+'.');
+        if(!answers.length){
+          const original=q.post===first.post;
+          if(original&&d.state==='failed')note('Automatic reply failed. Check the agent before retrying.');
+          else if(original&&d.state==='unconfirmed')note('The worker picked this up. The reporting window ended without a confirmed answer.');
+          else if(original&&first.picked)note(nameOf(q.to)+' picked up #'+q.post+'. No reply yet.');
+          else if(original&&d.route?.status==='check-in')note('Waiting for '+nameOf(q.to)+' to check its inbox.');
+          else if(original&&d.route?.status==='queued')note('Queued at send time. No pickup recorded yet.');
+          else note('No reply from '+nameOf(q.to)+' linked to #'+q.post+'.');
+        }
       }
       if(d.omitted)note('Open the full thread for the remaining requests.');
+      const read=$('ending').querySelector('.readOriginals');
+      if(read&&!d.omitted&&!d.pairs?.some(pair=>pair.omitted))read.hidden=true;
+      $('ending').querySelector('.quietState')?.remove();
+      $('replies').textContent='Delivery history';
     }else if(d.type==='work'){
       put('Checked by '+nameOf(first.from),d.decision,d.verified,'checked');
       put('Question · Round '+d.round,d.question,g.thread);
@@ -169,7 +184,7 @@ async function askForRoute(from,to,entry){
     const {agents}=await api('/api/agents');
     if(!pane.isConnected)return;
     if([from,to].every(n=>agents.some(a=>a.name===n))){
-      pane.replaceChildren(back,askInHarness(agents,{from,to}));
+      pane.replaceChildren(back,askInHarness(agents,{from,to,check:true}));
       $('handoffBody').focus();
     } else {
       const connect=btn('plain','Connect agents');
@@ -203,7 +218,7 @@ function coverageGrid(data,entry){
         row?.answered?['returned','Reply','Inspect a matching reply']:
         row?['requested','Sent','Inspect a request without a matching reply']:
         ['unseen','Ask','No request in this view. Prepare a question'];
-      const button=label(btn(level,caption),from+' to '+to+' · '+description);
+      const button=label(btn(level,caption),caption+' · '+from+' to '+to+' · '+description);
       button.onclick=()=>key?openCoverageRecord(key):askForRoute(from,to,entry);
       line.append(el('td','',button));
     }
@@ -263,7 +278,7 @@ function showCoverage(entry='#coverage'){
         const id=r.examples[k];
         const cell=el('td','',r[k]?'':'–');
         if(id){
-          const b=label(btn('quiet',String(r[k])),'Open an example · '+r.from+' to '+r.to+' · '+k);
+          const b=label(btn('quiet',String(r[k])),r[k]+' '+k+' · '+r.from+' to '+r.to+' · Open an example');
           b.onclick=()=>openCoverageRecord(id);
           cell.append(b);
         }

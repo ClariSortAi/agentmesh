@@ -23,6 +23,7 @@ import { parseConfig } from '../src/core/config.mjs';
 import { boardStatus, kickoff, serveBoard } from '../src/edges/web-board.mjs';
 import { threadAssets } from '../src/ui/threads/page.mjs';
 import { addressOf } from './helpers/localhost.mjs';
+import { boardDom } from './helpers/board-dom.mjs';
 import { softKey } from './helpers/passkey.mjs';
 
 const CLI = fileURLToPath(new URL('../bin/agentmesh.mjs', import.meta.url));
@@ -102,7 +103,7 @@ test('only the signed board can acknowledge its check. Viewing it does not count
   assert.equal((await write('open',{...input,requester:'alpha'})).status,400);
 });
 
-test('conversations is the default board with a strict policy and a self-contained client', async t => {
+test('agents home and conversations share a strict policy and self-contained client', async t => {
   const { base } = await board(t), page = await fetch(base), html = await page.text();
   const csp = page.headers.get('content-security-policy');
   assert.match(csp, /script-src 'sha256-[\w+/=]+';/);
@@ -111,7 +112,10 @@ test('conversations is the default board with a strict policy and a self-contain
   assert.doesNotMatch(csp, /unsafe-|https?:/);
   assert.equal(page.headers.get('cache-control'), 'no-store');
   assert.doesNotMatch(html, / on\w+="| style="|\.innerHTML\b|insertAdjacentHTML|document\.write|<script src=/);
-  assert.match(html, /Connect your first two agents/);
+  assert.match(html, /Connect your first agent/);
+  assert.match(html, /id="agentsHome"/);
+  assert.match(html, /id="agentList"/);
+  assert.match(html, /id="autoHelp"/);
   assert.match(html, /\/api\/conversations/);
   assert.match(html, /href="\/board"/);
   const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
@@ -122,6 +126,59 @@ test('conversations is the default board with a strict policy and a self-contain
   assert.match(remote.html, /id="lock"/);
   assert.doesNotMatch(remote.js + remote.html, /agentmesh-session|navigator\.credentials|\/api\/|\/board|id="new"|id="connections"/);
   new Script(remote.js);
+});
+
+test('the local dashboard follows a real pickup and sends only a directed owner request', { timeout: 65000 }, async t => {
+  const browser = [process.env.AGENTMESH_QA_BROWSER,
+    'C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+    '/usr/bin/chromium', '/usr/bin/google-chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  ].find(p=>p&&existsSync(p));
+  if(!browser)return t.skip('Set AGENTMESH_QA_BROWSER for the dashboard browser check.');
+  const {db,base,dir}=await board(t);
+  status(db,'writer','Reviewing delivery checks');
+  const {id}=post(db,'writer',{to:'beta',title:'Delivery checks',body:'When can a worker claim mail?'});
+  claimWake(db,'beta',{hops:1});markMail(db,'beta',id);
+  const result=await boardDom(browser,[
+    ...(process.platform==='linux'&&process.env.CI?['--no-sandbox']:[]),
+    '--headless','--disable-background-networking','--disable-extensions','--disable-sync','--no-first-run',
+    '--no-default-browser-check','--no-proxy-server','--user-data-dir='+join(dir,'browser')
+  ],base,async()=>{
+    const q=selector=>document.querySelector(selector);
+    const until=async check=>{
+      const start=performance.now();
+      while(!check()){
+        if(performance.now()-start>8000)throw Error('Missing dashboard state '+check);
+        await new Promise(resolve=>setTimeout(resolve,40));
+      }
+    };
+    const change=(id,value,event='change')=>{
+      q(id).value=value;q(id).dispatchEvent(new Event(event,{bubbles:true}));
+    };
+    await until(()=>q('[data-agent=beta] .working')&&q('[data-agent=writer] .waiting'));
+    const pulse=q('#latestExchange').innerText;
+    q('#new').click();await until(()=>q('#callee'));
+    change('#handoffBody','Which route was selected?','input');
+    const needsRecipient=q('#sendPost').disabled;
+    change('#caller','writer');change('#callee','writer');
+    const distinct=q('#sendPost').disabled;
+    change('#callee','beta');
+    await until(()=>q('.handoffGuide .snippet').textContent.includes('agent_ask'));
+    const native=q('#sendPost').textContent,prepared=q('.handoffGuide .snippet').textContent;
+    change('#caller','owner');
+    await until(()=>!q('#sendPost').disabled&&q('.routePreview .check-in'));
+    const action=q('#sendPost').textContent;
+    q('#sendPost').click();q('#sendPost').click();
+    await until(()=>q('#localEvidence .evidenceText'));
+    return {pulse,needsRecipient,distinct,native,prepared,action,shown:q('#localEvidence .evidenceText').textContent};
+  });
+  assert.match(result.pulse,/writer[\s\S]*beta[\s\S]*Picked up/);
+  assert.ok(result.needsRecipient&&result.distinct);
+  assert.equal(result.native,'Copy for writer');
+  assert.match(result.prepared,/agent_answer/);
+  assert.equal(result.action,'Send for check-in');
+  assert.equal(result.shown,'Which route was selected?');
+  const rows=db.prepare('SELECT sender, recipient FROM messages WHERE id>?').all(id);
+  assert.deepEqual(rows.map(r=>[r.sender,r.recipient]),[[OWNER,'beta']]);
 });
 
 test('up leaves a new home alone when another install already serves the same pages', async t => {

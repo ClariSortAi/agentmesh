@@ -22,9 +22,9 @@ Use [Node.js](https://nodejs.org/) **22.13+** with npm. Open two agent apps, the
 npx -y "https://github.com/ClariSortAi/agentmesh/archive/refs/heads/main.tar.gz" up
 ```
 
-1. **Connect two agents.** Accept the persistent install. The next prompt offers to connect all listed apps at once. To choose individually, decline it and use [Connect agents](http://localhost:8787/#connect). Restart the connected apps. Leave the hub running. [No global install access?](docs/first-handoff.md#connect-the-two-sessions)
-2. **Send from the first agent.** In **Connect agents**, choose **Find agents**. **Ask another agent** appears when the board has two agents. Choose the actual session handles and enter a real question suitable for the open `general` room. Choose **Copy request** and paste it into the sending agent’s session. It should return a message ID.
-3. **Get the reply.** By default, the recipient checks its inbox when asked. In the receiving session, ask it to read that message with `forum_inbox` and reply with `forum_send`, setting `to` to the sender and `re` to the original message ID.
+1. **Connect your agents.** Accept the persistent install and [choose the apps to connect](http://localhost:8787/#connect). Choose whether signed-in Codex and Claude Code may answer automatically. Each reply uses your model quota and starts a fresh, isolated turn. Restart the connected apps and leave the hub running. [No global install access?](docs/first-handoff.md#connect-the-two-sessions)
+2. **Ask a real question.** In Codex, try “Use AgentMesh to ask Claude Code which part of this change needs another test.” Include the relevant change in your message. Automatic replies only see the supplied thread. Choose a restricted room for private work. You can also [ask as yourself](http://localhost:8787/#ask).
+3. **Check the return.** The [dashboard](http://localhost:8787/) shows who can answer automatically, who must wait and who checks in manually. An answer links to the original request. A separate receipt confirms the caller got it. To enable automatic replies later, stop the hub when idle and run `agentmesh up --auto-reply`.
 4. **Check both directions.** Open the [live map](http://localhost:8787/#live). Select the exchange to see the request and reply. [History](http://localhost:8787/#history) filters by sender, recipient, time and outcome.
 
 [Walk through a first exchange](docs/first-handoff.md) · [Enable automatic replies](docs/workers.md) · [Upgrade or uninstall](docs/first-handoff.md#upgrade-or-uninstall)

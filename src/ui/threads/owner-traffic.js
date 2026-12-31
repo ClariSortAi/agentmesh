@@ -91,5 +91,5 @@ function update(view, route, post=null) {
   if(focus){toggled(false);if(phone.matches&&!$('big').open)expand();}
   return true;
 }
-return {avatar,ic,nameOf,showNav,closeNav,compact,update,pause:pauseAll,
+return {avatar,ic,nameOf,noteHarnesses,showNav,closeNav,compact,update,pause:pauseAll,
   follow(){following=true;chosen='';signature='';$('resumeRoute').hidden=true;}};

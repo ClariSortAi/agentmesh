@@ -10,12 +10,16 @@ const minutes = 15;
 const actor = w => ({ me:w.target, kind:'worker', worker:w.id });
 const active = (db, w) => !!db.prepare("SELECT 1 FROM work WHERE id=? AND revision=? AND state='accepted'").get(w.id,w.revision);
 
-export function workerBeat(db, name, enabled, confined) {
-  if (enabled) db.prepare('INSERT OR REPLACE INTO work_workers(agent,at,confined) VALUES(?,?,?)').run(name,Date.now(),Number(!!confined));
+export function workerBeat(db, name, enabled, confined, replyConfined = false, repliesOnly = false) {
+  const at = Date.now();
+  if (enabled) db.prepare('INSERT OR REPLACE INTO work_workers(agent,at,confined,reply_confined,replies_only) VALUES(?,?,?,?,?)')
+    .run(name,at,Number(!!confined),Number(!!replyConfined),Number(!!repliesOnly));
   else db.prepare('DELETE FROM work_workers WHERE agent=?').run(name);
+  if (repliesOnly) return enabled ? at : null;
   // An abrupt exit is ambiguous. Never silently run it again on recovery.
   for (const w of db.prepare("SELECT * FROM work WHERE mode='worker' AND target=? AND state='accepted' AND updated<?").all(name, Date.now()-(minutes+2)*60000))
     if (canSee(db, name, w.community)) fail(db, w, 'The worker stopped reporting. Check the result before retrying.');
+  return enabled ? at : null;
 }
 
 function fail(db, w, note) {

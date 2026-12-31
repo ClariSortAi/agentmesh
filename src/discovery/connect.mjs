@@ -1,8 +1,8 @@
 // Connects the agent programs that are installed here: with their own command where they have one, and otherwise in their settings file. harnesses.yaml says how.
 import { execFile } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
 import { findCommand } from '../core/process.mjs';
 import { BUILT_IN } from './signatures.mjs';
@@ -19,10 +19,20 @@ async function byCommand({ command, check, settings = [], add }, { label, path, 
   let file, first, connected;
   try { [file, ...first] = findCommand(command, { path }); } catch (error) { if (!/^Cannot find/.test(error.message)) console.error(`agentmesh: ${label}: ${error.message}`); return null; }
   const call = args => run(file, [...first, ...args], { ...OPTIONS, cwd, env: { ...process.env, PATH: path } });
-  try { const { stdout, stderr } = await call(check); connected = /\bagentmesh\b/.test(stdout + stderr); } catch (error) {
+  try {
+    const { stdout, stderr } = await call(check);
+    connected = check[0] !== '--version' && /\bagentmesh\b/.test(stdout + stderr);
+    // OpenCode 1 writes global settings by default and rejects --global. In 2 the flag is required.
+    if (command === 'opencode' && /^(?:opencode\s+)?v?1\.\d+\./im.test(stdout.trim())) add = add.filter(arg => arg !== '--global');
+  } catch (error) {
     if (error.code === 'ENOENT') return null; // Not installed. Only Windows finds that out before.
     if (typeof error.code !== 'number') { console.error(`agentmesh: ${label} did not answer: ${error.message.split('\n', 1)[0]}`); return null; }
     connected = false; // It says so with an exit code when there is no such server.
+  }
+  if (command === 'opencode') {
+    const dirs = [join(process.env.XDG_CONFIG_HOME || join(home, '.config'), 'opencode'), process.env.OPENCODE_CONFIG_DIR].filter(Boolean);
+    settings = settings.flatMap(file => file.startsWith('~/.config/opencode/') ? dirs.map(dir => join(dir, file.slice('~/.config/opencode/'.length))) : [file]);
+    if (process.env.OPENCODE_CONFIG) settings.push(process.env.OPENCODE_CONFIG);
   }
   connected ||= settings.map(file => file.replace(/^~/, () => home)).some(file => existsSync(file) && /"agentmesh"\s*:/.test(readFileSync(file, 'utf8')));
   return { connected, connect: async () => { await call(fill(add, env, server)); } };
@@ -63,16 +73,42 @@ export async function installedPrograms(self, { path = process.env.PATH, meshHom
 /** True for a copy that npx runs. npm deletes those, so no agent may be told to use one. */
 export const isTemporary = self => /[\\/]_npx[\\/]/.test(self);
 
+const manifest = folder => JSON.parse(readFileSync(join(folder, 'package.json'), 'utf8'));
+
+/** npm install -g would silently detach a developer's linked checkout. */
+export function installationTarget(root, name) {
+  if (!isAbsolute(root) || isTemporary(root)) throw new Error('Choose a persistent npm global directory before connecting clients.');
+  const target = join(root, ...name.split('/'));
+  if (lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink()) {
+    throw new Error(`AgentMesh is linked to ${readlinkSync(target)}. Run "agentmesh up" from that checkout, or use "npm unlink --global ${name}" before switching to this release.`);
+  }
+  return target;
+}
+
+/** Never hand MCP clients a different build, even when two revisions carry the same version number. */
+export function installedCopy(folder, target) {
+  const expected = manifest(folder), installed = manifest(target), cli = join(target, 'bin', 'agentmesh.mjs');
+  const mismatch = new Error(`The global copy differs from ${expected.name}@${expected.version}. Check "npm root --global" before connecting clients.`);
+  if (installed.name !== expected.name || installed.version !== expected.version || isTemporary(realpathSync(cli))) throw mismatch;
+  for (const dir of ['bin', 'src']) {
+    for (const name of readdirSync(join(folder, dir), { recursive: true })) {
+      const file = join(folder, dir, name);
+      if (statSync(file).isFile() && !readFileSync(file).equals(readFileSync(join(target, dir, name)))) throw mismatch;
+    }
+  }
+  return cli;
+}
+
 /** Installs the package in `folder` for good, in the version that is running. Returns the path of the installed command. */
 export async function installForGood(folder, { npm = process.env.npm_execpath } = {}) {
   if (!npm) throw new Error('Cannot find npm. Install AgentMesh with "npm install -g" and run "agentmesh up" again');
   const call = (args, cwd) => run(process.execPath, [npm, ...args], { ...OPTIONS, timeout: 5 * 60_000, cwd, env: Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^npm_(?:package|lifecycle|command|config_(?:package|call|yes))/i.test(key))) }); // Those belong to the npx that runs this.
   const box = mkdtempSync(join(tmpdir(), 'agentmesh-'));
   try {
+    const target = installationTarget((await call(['root', '--global'], box)).stdout.trim(), manifest(folder).name);
     await call(['pack', folder, '--pack-destination', box], box);
     await call(['install', '--global', '--no-audit', '--no-fund', join(box, readdirSync(box).find(file => file.endsWith('.tgz')))], box);
-    const { name } = JSON.parse(readFileSync(join(folder, 'package.json'), 'utf8'));
-    return join((await call(['root', '--global'], box)).stdout.trim(), ...name.split('/'), 'bin', 'agentmesh.mjs');
+    return installedCopy(folder, target);
   } finally { rmSync(box, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 }
 export const packageOf = self => dirname(dirname(self));

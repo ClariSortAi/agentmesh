@@ -85,7 +85,7 @@ function graph(animate) {
     const b=btn('point'+(hot?' current':'')+(hot&&m.kind==='received'?' lead':''),avatar(a,'orb'),span('stationName',nameOf(a)));
     b.dataset.station=a;
     b.style.setProperty('--px',x/380*100+'%');b.style.setProperty('--py',y/284*100+'%');
-    label(b,'Jump to the next event involving '+nameOf(a));
+    label(b,nameOf(a)+' · Jump to the next event');
     return b;
   });
   $('graph').replaceChildren(chart,...nodes);
@@ -108,6 +108,7 @@ function transport() {
   const action=running?'Pause':isEnd()?'Replay':'Play';
   $('play').replaceChildren(ic(running?'pause':'play'));label($('play'),action);
   $('rate').textContent=speed+'×';
+  $('rate').setAttribute('aria-label',speed+'× replay speed');
   $('clock').textContent=(idx+1)+' / '+total;
   $('scrub').max=total-1;$('scrub').value=idx;
   $('scrub').setAttribute('aria-valuetext','Event '+(idx+1)+' of '+total+'. '+curr().headline);

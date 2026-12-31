@@ -56,10 +56,40 @@ const overHttp = async (t, base, token) => {
 const rpc = async (base, agent, token, method, params, id = 1) => (await fetch(`${base}/agents/${agent}/a2a`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id, method, params }) })).json();
 const say = (text, extra = {}) => ({ message: { kind: 'message', role: 'user', messageId: crypto.randomUUID(), parts: [{ kind: 'text', text }], ...extra } });
 
+test('MCP and HTTP ask by name, retrieve only their own returns and never broadcast a missing destination', async t => {
+  const db = mesh(t), base = await hub(t, db);
+  const alpha = await local(t, db, 'alpha'), beta = await overHttp(t, base, TOKENS.beta);
+  const http = async (me, op, args) => {
+    const response = await fetch(base + '/v1/' + op, {
+      method:'POST', headers:{ authorization:'Bearer ' + TOKENS[me], 'content-type':'application/json' },
+      body: JSON.stringify(args)
+    });
+    return { status:response.status, data:await response.json() };
+  };
+  await beta('forum_inbox'); // A registered name alone is not a confirmed mailbox.
+  assert.equal((await alpha('agent_route', { to:'beta' })).status, 'check-in');
+  const invalid = await alpha.client.callTool({ name:'agent_ask', arguments:{ body:'No destination' } });
+  assert.equal(invalid.isError, true);
+  assert.equal((await http('alpha','ask',{ to:'beta', body:'Invalid identity', from:'owner' })).status, 400);
+  assert.equal(history(db,'alpha').length, 0);
+  const q = await alpha('agent_ask', { to:'beta', body:'What changed?', key:'ask1', wait_ms:0 });
+  assert.equal(q.route.status, 'check-in');
+  const reply = await beta('forum_send', { re:q.id, body:'Automatic invocation' });
+  assert.equal((await alpha('agent_answer', { id:q.id })).reply.id, reply.id);
+  assert.equal((await alpha('agent_answer', { id:q.id, received:reply.id })).state, 'received');
+  const reverse = await http('beta','ask',{ to:'alpha', body:'How do I verify?', expected:'check-in' });
+  assert.equal(reverse.status, 200);
+  assert.equal((await http('alpha','answer',{ id:reverse.data.id })).status, 404);
+  const answer = await alpha('forum_send', { re:reverse.data.id, to:'beta', body:'Check the receipt' });
+  const ack = await http('beta','answer',{ id:reverse.data.id, received:answer.id });
+  assert.equal(ack.data.state, 'received');
+  assert.equal(ack.data.reply.body, 'Check the receipt');
+});
+
 test('MCP offers the documented tools and answers a brief in one call', async t => {
   const db = mesh(t);
   const alpha = await local(t, db, 'alpha'), beta = await local(t, db, 'beta');
-  assert.deepEqual((await alpha.client.listTools()).tools.map(x => x.name).sort(), ['agent_brief', 'agent_list', 'blind_spot_ack', 'forum_history', 'forum_inbox', 'forum_send', 'forum_status', 'task_cancel', 'task_delegate', 'task_respond', 'task_status', 'work_checks', 'work_follow', 'work_inbox', 'work_join', 'work_open', 'work_routes', 'work_status', 'work_update']);
+  assert.deepEqual((await alpha.client.listTools()).tools.map(x => x.name).sort(), ['agent_answer', 'agent_ask', 'agent_brief', 'agent_list', 'agent_route', 'blind_spot_ack', 'forum_history', 'forum_inbox', 'forum_send', 'forum_status', 'task_cancel', 'task_delegate', 'task_respond', 'task_status', 'work_checks', 'work_follow', 'work_inbox', 'work_join', 'work_open', 'work_routes', 'work_status', 'work_update']);
   assert.match(alpha.client.getInstructions(), /You are "alpha"/);
   assert.throws(() => meshServer({ db }, OWNER), /reserved/, 'no agent can connect as the owner');
 
@@ -221,7 +251,7 @@ test('the remote bridge keeps the token\'s identity and refuses unsafe addresses
   await client.connect(y);
   t.after(async () => { await client.close(); await bridge.close(); });
   assert.match(client.getInstructions(), /You are "guest"/);
-  assert.equal((await client.listTools()).tools.length, 19);
+  assert.equal((await client.listTools()).tools.length, 22);
   await caller(client)('forum_send', { body: 'hello from afar' });
   assert.equal(history(db, OWNER).at(-1).from, 'guest');
   for (const url of ['http://192.0.2.1:9100/mcp', 'https://hub.example/other', 'https://user:pw@hub.example/mcp', 'ftp://localhost/mcp']) assert.throws(() => checkHubUrl(url), /https/, url);

@@ -65,7 +65,7 @@ const record = (db, who, w, details = false) => {
   }
   if (w.mode === 'worker' && data.actions.some(a => a === 'retry' || a === 'revise'))
     data.worker_unavailable = !workerAvailable(db, who.me, w.target) ||
-      (!!w.parent && !db.prepare('SELECT 1 FROM work_workers WHERE agent=? AND confined=1').get(w.target));
+      (!!w.parent && !db.prepare('SELECT 1 FROM work_workers WHERE agent=? AND confined=1 AND replies_only=0').get(w.target));
   if (data.retired || data.disconnected || data.worker_unavailable)
     data.actions = data.actions.filter(action => action !== 'retry' && action !== 'revise');
   if (details) {
@@ -157,7 +157,7 @@ export function openWork(db, who, input) {
     const base = parent && rowFor(db, who, parent);
     if (base) {
       if (!roles(base, who).recipient) forbidden();
-      if (mode === 'worker' && !db.prepare('SELECT 1 FROM work_workers WHERE agent=? AND confined=1').get(target))
+      if (mode === 'worker' && !db.prepare('SELECT 1 FROM work_workers WHERE agent=? AND confined=1 AND replies_only=0').get(target))
         throw new MeshError('forbidden','A delegated check needs a confined worker or a named peer.');
       if (base.state !== 'accepted' || base.revision !== parent_revision) conflict('Accept the parent first and use its current revision.');
       if (base.community !== community || base.project !== project || base.version !== version) invalid('Keep the handoff in the same room, project and version.');
@@ -220,7 +220,7 @@ export function updateWork(db, who, input) {
     if (action === 'revise' || action === 'retry') {
       if (w.retired) conflict('That session has left. Send a separate question to a new session.');
       recipient(db, who, w);
-      if (w.mode === 'worker' && w.parent && !db.prepare('SELECT 1 FROM work_workers WHERE agent=? AND confined=1').get(w.target))
+      if (w.mode === 'worker' && w.parent && !db.prepare('SELECT 1 FROM work_workers WHERE agent=? AND confined=1 AND replies_only=0').get(w.target))
         throw new MeshError('forbidden','A delegated check needs a confined worker or a named peer.');
     }
     if (['receive','verify'].includes(action)) {

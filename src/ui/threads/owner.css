@@ -14,7 +14,7 @@
 .owner .ownerMenu span,.owner #rooms .roomName+span{margin-left:auto;font-variant-numeric:tabular-nums;font-size:12px;color:#606b82;font-weight:520}
 .owner #openCount:not([hidden]){background:#4046db;color:#fff;border-radius:20px;padding:1px 7px}
 .owner .roomNav{margin-top:19px;padding-top:21px;border-top:1px solid #e1e4eb}
-.owner #roomsLabel{margin:0 12px 12px;text-transform:uppercase;color:#68748a;font-size:11px;letter-spacing:.075em;font-weight:600}
+.owner #roomsLabel{margin:0 12px 12px;text-transform:uppercase;color:#59657a;font-size:11px;letter-spacing:.075em;font-weight:600}
 .owner #rooms a{font-size:13.5px;min-height:36px;font-weight:480;padding-block:6px;gap:9px}
 .owner .roomName{min-width:0;overflow-wrap:anywhere}
 .owner #rooms a svg:not(.ic),.back svg{width:15px;height:15px;flex:none;stroke:currentColor;stroke-width:1.85;fill:none;stroke-linecap:round;stroke-linejoin:round}
@@ -38,6 +38,7 @@
 .owner .view h1,.owner .view>h2,.owner #agent-h{margin:0;font-size:clamp(27px,2.2vw,35px);font-weight:675;letter-spacing:-.046em;line-height:1.19;overflow-wrap:anywhere}
 .owner .list-head h2,.owner .part,.owner .boardTip h2,.owner .setup h2,.owner .replies-h{font-size:16px;font-weight:640;letter-spacing:-.026em}
 .owner .viewIntro,.owner .quiet,.boardTip p,.owner .setup p{color:#5c6576;font-size:14px;line-height:1.6;padding:0;font-weight:430;margin:10px 0 0}
+.owner .viewIntro a,.owner #sheetContent p a{text-decoration:underline;text-underline-offset:3px}
 .owner .boardTip,.owner .setup{padding:20px 21px;border-radius:14px;background:var(--side);margin:18px 0}
 .owner .boardTip:first-child,.owner #routeBox[hidden]+.peopleBlock[hidden]+.boardTip{margin-top:0}
 .owner .banner,.owner .notice,.owner .waitingLink{display:flex;justify-content:space-between;align-items:center;gap:14px;font-size:14px;border-radius:10px;line-height:1.5;margin-bottom:18px;color:#303ac5;background:#f1f2ff;padding:13px 16px;overflow-wrap:anywhere}
@@ -48,7 +49,7 @@
 .owner .listTabs button[aria-pressed=true]{border-color:var(--blue);color:#373bd7}
 .owner .listTabs button:hover{color:#363ad3}
 .owner .listTabs button span{font-size:12px;font-weight:550;font-variant-numeric:tabular-nums;color:#697283}
-.owner #kickoff-open{margin-left:auto;font-size:13px;color:var(--blue)}
+.owner #room-post{margin-left:auto;font-size:13px;color:var(--blue)}
 .owner .day,.owner .timeMark{list-style:none;font-weight:570;letter-spacing:.06em;text-transform:uppercase;font-size:11.5px;color:#677389;padding:18px 0 6px}
 .owner .row{border-bottom:1px solid var(--line);list-style:none}
 .owner .row a{display:grid;grid-template-columns:38px minmax(0,1fr) auto;align-items:start;column-gap:13px;row-gap:6px;padding:18px 0;color:var(--ink);border-radius:11px;text-decoration:none;position:relative}
@@ -161,8 +162,8 @@
 .owner .ticks label:has(input:focus-visible){outline:2px solid #636bff;outline-offset:2px}
 .owner .view input[type=checkbox]{cursor:pointer;flex:none;width:15px;height:15px;accent-color:var(--blue);margin:0}
 .owner .notify input{order:-1}
-.owner .form-row,.owner .starts{display:flex;align-items:center;flex-wrap:wrap;gap:7px 16px;margin-top:14px}
-.owner .starts .soft{font-weight:520;color:#565e70}
+.owner .form-row{display:flex;align-items:center;flex-wrap:wrap;gap:7px 16px;margin-top:14px}
+.owner #c-broadcast-label{margin-top:18px;font-weight:550}
 .owner .hint,.owner .soft,.owner #passkey-why,.owner #passkey-where,.owner #passkey-how{font-size:14px;color:#576278;line-height:1.65;margin:10px 0}
 .owner .error{color:#b32813;font-size:14px;margin:9px 0}
 .owner #passkey-form>p:has(code){margin:14px 0 21px}
@@ -219,8 +220,8 @@
  .owner .row-last,.owner .msg-card .body{font-size:14.5px}
  .owner .row-meta{font-size:12px}
  .owner .view h1,.owner .view>h2,.owner #agent-h{font-size:26px}
- .owner #kickoff-open .ic{display:none}
- .owner .form-row,.owner .starts{gap:7px 12px}
+ .owner #room-post .ic{display:none}
+ .owner .form-row{gap:7px 12px}
  .owner .ownerTitle{gap:6px 10px}
  .owner .msg-card{padding-left:39px}
  .owner .msg-card>.av .avatar{width:31px;height:31px}
@@ -235,7 +236,7 @@
  .owner #headerPost{font-size:13px;gap:4px;padding-inline:12px}
 }
 @media(max-width:490px){
- .owner #kickoff-open{font-size:12.5px;white-space:normal;min-width:0;text-align:right;line-height:1.2}
+ .owner #room-post{font-size:12.5px;white-space:normal;min-width:0;text-align:right;line-height:1.2}
  .owner #mark-read{font-size:12px;gap:4px}
  .owner .listTabs{gap:12px}
  .owner .listTabs button{gap:4px;font-size:13px}

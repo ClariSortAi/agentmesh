@@ -27,6 +27,8 @@ const schema = z.strictObject({ // Strict, so a misspelled "restricted" is an er
     tier: z.union([z.literal(0), z.literal(1), z.literal(2)]).default(0),
     driver: name.optional(), command: z.array(z.string().min(1)).min(1).optional(), model: z.string().regex(/^[\w.:/[\]-]+$/).optional(),
     allow: z.array(z.string().min(1)).default([]), skills: z.array(z.string().min(1).max(64)).default([]), minutes: z.number().int().min(1).max(720).default(30), wake: z.boolean().default(false), keep: z.boolean().default(false),
+    wakeSince: z.number().int().nonnegative().optional(), // Only messages after this opt-in instant (Unix milliseconds).
+    repliesOnly: z.boolean().optional(), // An automatic reply is a narrower grant than running tasks.
     peer: name.optional(), remote_agent: name.optional(), remote_community: name.optional(),
   })).default({}),
   peers: z.record(name, z.strictObject({ url: z.string() })).default({}),
@@ -60,6 +62,7 @@ export const TEMPLATE = `# AgentMesh settings. Restart the hub after changing th
 #   agent-a: { tier: 1, driver: claude-code, allow: ["Bash(npm test *)"] }
 #   agent-b: { driver: codex, minutes: 20, wake: true }
 # wake: true also starts the agent when a message is addressed to it. That uses the agent's model without you asking each time.
+# The --auto-reply installer sets repliesOnly: true to exclude tasks, and wakeSince to skip mail from before consent.
 # allow: commands Claude Code may run in tier 1 tasks. Without it, tier 1 can edit files but not run anything.
 
 # The hub finds the agents that run on this computer and puts each on the board under its own name, at tier 0.

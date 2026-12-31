@@ -4,9 +4,19 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { isAlive } from '../core/process.mjs';
-import { Blocked, cliDriver, replyPrompt, taskPrompt } from './interface.mjs';
+import { Blocked, cliDriver, cliOutput, loginReady, replyPrompt, taskPrompt } from './interface.mjs';
 
 const READ = ['Read', 'Grep', 'Glob'];
+const replyLimits = ['--restricted', '--strict-mcp-config', '--tools', '', '--permission-mode', 'dontAsk', '--disable-slash-commands', '--no-session-persistence'];
+
+/** Restricted mode and an empty tools list must both be available. */
+export async function claudeReplyAvailable(command = ['claude']) {
+  if (command.slice(1).some(arg => arg.startsWith('-'))) return false;
+  try {
+    const help = await cliOutput(command, ['--help']);
+    return replyLimits.filter(flag => flag.startsWith('--')).every(flag => help.includes(flag));
+  } catch { return false; }
+}
 
 /** Sessions that are open now. Claude Code keeps one record per process, named after its id. A half-written record counts as unknown. */
 export function openSessions(folder) {
@@ -20,15 +30,17 @@ export function openSessions(folder) {
 }
 
 const steps = new Map([['Read','file_read'], ['Glob','searched'], ['Grep','searched'], ['Edit','file_edited'], ['Write','file_edited']]);
-function reader(progress) {
+function reader(progress, isolated) {
   const pending = new Map();
-  let result = null;
+  let result = null, unsafe = false;
   return {
     line(text) {
       if (!text.startsWith('{')) return;
       let event;
       try { event = JSON.parse(text); } catch (error) { return console.error(`agentmesh: skipped an unreadable line from Claude Code: ${error.message}`); }
       if (event?.type === 'result') result = event;
+      if (isolated && (event?.type === 'system' && event?.subtype === 'init' && (event.tools?.length || event.mcp_servers?.length)
+        || Array.isArray(event?.message?.content) && event.message.content.some(part => part?.type === 'tool_use'))) unsafe = true;
       if (!progress || !Array.isArray(event?.message?.content)) return;
       for (const part of event.message.content) {
         if (event.type === 'assistant' && part?.type === 'tool_use' && typeof part.id === 'string' && steps.has(part.name))
@@ -40,7 +52,8 @@ function reader(progress) {
         }
       }
     },
-    end: code => ({ ok: code === 0 && result?.is_error === false, text: typeof result?.result === 'string' ? result.result : '', sessionId: result?.session_id }),
+    end: code => unsafe ? { ok: false, text: 'Unexpected tool activity in an automatic reply' }
+      : { ok: code === 0 && result?.is_error === false, text: typeof result?.result === 'string' ? result.result : '', sessionId: result?.session_id },
   };
 }
 
@@ -51,7 +64,7 @@ export function claudeCode({ settings, home, configDir = process.env.CLAUDE_CONF
     const extra = tier === 1 ? ['Edit', 'Write', ...settings.allow.map(rule => rule.split('(', 1)[0])] : [], allowed = tier === 1 ? settings.allow : [];
     return ['--restricted', '--strict-mcp-config', '--tools', [...new Set([...READ, ...extra])].join(','), '--permission-mode', tier === 1 ? 'acceptEdits' : 'dontAsk', ...allowed.flatMap(rule => ['--allowedTools', rule])];
   };
-  return cliDriver({
+  const driver = cliDriver({
     harness: 'claude-code', confined: true, home, command: settings.command ?? ['claude'],
     sessions: () => openSessions(records).ids.size,
     async guard(session) {
@@ -61,8 +74,11 @@ export function claudeCode({ settings, home, configDir = process.env.CLAUDE_CONF
     },
     plan(task, session, reply) {
       const sessionId = session ?? randomUUID();
-      return { sessionId, reader: reader(task.progress), input: reply ? replyPrompt(task, reply) : taskPrompt(task),
-        args: ['--print', '--output-format', 'stream-json', '--verbose', ...(session ? ['--resume', session] : ['--session-id', sessionId]), ...(settings.model ? ['--model', settings.model] : []), ...limits(task.action_tier)] };
+      return { sessionId, reader: reader(task.progress, task.replyOnly), input: reply ? replyPrompt(task, reply) : taskPrompt(task),
+        args: ['--print', '--output-format', 'stream-json', '--verbose', ...(session ? ['--resume', session] : ['--session-id', sessionId]),
+          ...(settings.model ? ['--model', settings.model] : []), ...(task.replyOnly ? replyLimits : limits(task.action_tier))] };
     },
   });
+  return { ...driver, replyAvailable: () => claudeReplyAvailable(settings.command),
+    signedIn: () => loginReady(settings.command ?? ['claude'], 'claude', ['auth', 'status', '--json']) };
 }

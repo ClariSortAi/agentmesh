@@ -7,7 +7,7 @@ import { basename, join } from 'node:path';
 import { z } from 'zod';
 import { isAlive } from '../../core/process.mjs';
 import { goalOf } from '../goals.mjs';
-import { ONE_DEFAULT, isTemporary, oneDefault, parseJson, path, projectName, readPart, reportSessions, repositoryOf, samePath, sessionOptions, stepOf } from './shared.mjs';
+import { ONE_DEFAULT, hasSessionStore, isTemporary, oneDefault, parseJson, path, projectName, readPart, reportSessions, repositoryOf, samePath, sessionOptions, stepOf } from './shared.mjs';
 
 const PARTS = [64, 512, 4096, 16_384].map(kb => kb * 1024);
 export const claudeSchema = z.strictObject({ type: z.literal('claude_sessions'), home: path.optional(), ...sessionOptions,
@@ -69,7 +69,7 @@ async function contents(file, { mtimeMs, size }, goals) {
 
 export async function claudeSessions(check, signal, context = {}) {
   const now = context.now ?? Date.now(), home = check.home ?? process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude'), root = join(home, 'projects');
-  if (!existsSync(root)) throw new Error('There is no Claude Code projects folder here; set "home" in the check');
+  if (!hasSessionStore(root, check, 'Claude Code projects folder')) return reportSessions('Claude Code', [], check, { ...context, now });
   const open = await openSessions(join(home, 'sessions')), sessions = [], tried = new Set();
   for (const project of (await readdir(root, { withFileTypes: true })).filter(entry => entry.isDirectory())) {
     for (const name of (await readdir(join(root, project.name))).filter(file => file.endsWith('.jsonl'))) { // Subagents have folders of their own and are not counted.

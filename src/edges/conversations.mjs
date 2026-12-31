@@ -3,6 +3,7 @@
 // room title, session identifier, path, or model output in the wire format.
 import { createHash } from 'node:crypto';
 import { directCalls } from './direct.mjs';
+import { unfinished } from '../core/ask-status.mjs';
 
 const DAY = 86_400_000, ROWS = 3000, TASKS = 300, STEPS = 100, THREADS = 450;
 // SQLite's default trim removes only spaces. Match the strings that JS trim accepts.
@@ -137,15 +138,23 @@ export function conversations(db, { home, now = Date.now(), includeOwner = false
   const allowed = a => valid(a) || (includeOwner && a === 'owner');
   const hasWork = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='work_events'").get();
   const regular = hasWork ? 'WHERE NOT EXISTS (SELECT 1 FROM work_events WHERE post=m.id)' : '';
-  const rows = db.prepare(`SELECT m.id,m.at,m.sender,m.recipient,m.re,m.thread,m.community,k.at AS picked FROM messages m JOIN communities c ON c.name=m.community AND c.restricted=0 LEFT JOIN ingested_keys k ON k.key='wake:'||m.recipient||':'||m.id ${regular} ORDER BY m.id DESC LIMIT ?`).all(ROWS + 1);
+  // Read-only viewers may be pointed at an older journal. Emit only progress,
+  // never question contents, retry keys, session bindings or internal route data.
+  const receipts = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='direct_asks'").get();
+  const rows = db.prepare(`SELECT m.id,m.at,m.sender,m.recipient,m.re,m.thread,m.community,m.trust_level,k.at AS picked
+    ${receipts ? ",d.received_at AS received,q.failed_at,w.ended,w.until,json_extract(q.route,'$.status') IN ('automatic','queued') AS automatic" : ''}
+    FROM messages m JOIN communities c ON c.name=m.community AND c.restricted=0
+    LEFT JOIN ingested_keys k ON k.key='wake:'||m.recipient||':'||m.id
+    ${receipts ? 'LEFT JOIN direct_asks d ON d.request=m.re AND d.answer=m.id AND d.sender=m.recipient LEFT JOIN direct_asks q ON q.request=m.id LEFT JOIN wakes w ON w.id=q.wake_id' : ''}
+    ${regular} ORDER BY m.id DESC LIMIT ?`).all(ROWS + 1);
   const data = rows.slice(0, ROWS).reverse(), byId = new Map(data.map(m => [m.id, m]));
   const groups = [], omitted = new Set(), routed = new Map(), known = new Set();
   const cutTasks = tasks(db, allowed, groups, omitted, byId);
   const cutChecks = hasWork && checks(db, allowed, groups);
   for (const m of data) {
-    if (!allowed(m.sender) || omitted.has(m.id) || !number(m.id) || !number(m.at)) continue;
+    if (m.trust_level === 'untrusted_artifact' || !allowed(m.sender) || omitted.has(m.id) || !number(m.id) || !number(m.at)) continue;
     const p = byId.get(m.re);
-    const parent = p && p.id < m.id && p.thread === m.thread && p.community === m.community ? p : null;
+    const parent = p && p.trust_level !== 'untrusted_artifact' && p.id < m.id && p.thread === m.thread && p.community === m.community ? p : null;
     const from = m.sender, to = m.recipient ?? parent?.sender;
     // A public broadcast is open-room activity. A message only to the
     // owner (including an implicit reply) cannot unlock a direct receipt.
@@ -165,9 +174,14 @@ export function conversations(db, { home, now = Date.now(), includeOwner = false
     if (!related) groups.push(group);
     group.events.push(step);
     group.updated = Math.max(group.updated, m.at, step.picked ?? 0);
+    if (related && reply && number(m.received) && m.received >= m.at && m.received <= now) {
+      group.events.push(index('received', to, null, m.received, 'received', { parent: step.k }));
+      group.updated = Math.max(group.updated, m.received);
+    }
     routed.set(m.id, { group, step });
   }
   for (const g of groups) {
+    if (g.type === 'post' && g.events.some(e => e.kind === 'received')) g.events.sort((a,b) => a.at - b.at);
     if (g.events.length > STEPS) {
       g.events = [g.events[0], ...g.events.slice(1 - STEPS)];
       g.partial = true;
@@ -175,7 +189,16 @@ export function conversations(db, { home, now = Date.now(), includeOwner = false
     if (g.type === 'post') {
       const first = g.events[0];
       const answered = g.events.some(e => e.parent === first.k && e.kind === 'reply' && e.from === first.to && e.to === first.from);
-      g.state = first.kind === 'reply' ? 'response' : answered ? 'answered' : g.events.some(e => e.kind === 'handoff') ? 'forwarded' : first.picked ? 'picked' : 'sent';
+      const received = answered && g.events.some(e => e.kind === 'received' && e.from === first.from &&
+        g.events.some(a => a.k === e.parent && a.parent === first.k && a.kind === 'reply'));
+      const stop = !answered && unfinished(byId.get(first.post), now);
+      if (stop) {
+        g.events.push(index(stop.state, first.to, null, stop.at, stop.state, { parent: first.k }));
+        g.events.sort((a,b) => a.at - b.at);
+        g.updated = Math.max(g.updated, stop.at);
+      }
+      g.state = first.kind === 'reply' ? 'response' : received ? 'delivered' : answered ? 'answered'
+        : stop ? stop.state : g.events.some(e => e.kind === 'handoff') ? 'forwarded' : first.picked ? 'picked' : 'sent';
     }
     for (const a of [g.events[0].from, g.events[0].to]) if (valid(a)) known.add(a);
   }

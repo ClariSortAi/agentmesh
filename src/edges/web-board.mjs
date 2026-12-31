@@ -5,6 +5,8 @@ import { hostname } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { listAgents, timeline } from '../core/brief.mjs';
+import { hasExchange, routeFor, sendAsk } from '../core/ask.mjs';
+import { question } from '../protocols/ask.mjs';
 import { localActions } from './actions/index.mjs';
 import { directCalls } from './direct.mjs';
 import { conversations } from './conversations.mjs';
@@ -19,7 +21,7 @@ import { agentNow } from '../core/now.mjs';
 import { programs, rosterView } from '../core/roster.mjs';
 import { hasPasskey } from '../core/owner.mjs';
 import { check, checkHeaders, checkJson, checkQuery, claimInvalid, headerClaims, refused } from '../core/refusals.mjs';
-import { OWNER } from '../core/scopes.mjs';
+import { OWNER, SYSTEM, visible } from '../core/scopes.mjs';
 import { listSessions } from '../core/sessions.mjs';
 import { cancel, listTasks, respond } from '../core/tasks.mjs';
 import { checkNoBody, listenHere, readBody, sendJson } from '../protocols/http.mjs';
@@ -33,6 +35,7 @@ const hours = z.coerce.number().int().min(1).max(168);
 /** Every change that the board accepts, with what it takes. */
 const boardWork = { me: OWNER, kind:'owner', binding:null };
 export const inputs = {
+  '/api/ask': question.required({ expected: true }),
   '/api/actions/refresh': z.strictObject({}),
   '/api/work': z.discriminatedUnion('operation', ['open','update','follow'].map(op =>
     z.strictObject({ operation:z.literal(op), data:workTools['work_'+op].schema }))),
@@ -94,6 +97,14 @@ export function serveBoard({ db, home, host = hostname(), starts = [], discovery
 
   const read = (path, query, session) => {
     if (path === '/api/owner') return owner.view(session);
+    if (path === '/api/route') {
+      const { source = OWNER, to } = check(z.strictObject({ source: name.optional(), to: name }), Object.fromEntries(query));
+      if (query.getAll('to').length !== 1 || query.getAll('source').length > 1)
+        throw new MeshError('invalid', 'Choose a single sender and recipient.');
+      if (source !== OWNER && !listAgents(db).some(a => a.name === source))
+        throw new MeshError('not_found', 'That sender is unavailable.');
+      return routeFor(db, { me: source }, { to });
+    }
     if (path === '/api/actions') {
       if (hasPasskey(db) && !owner.has(session)) throw new MeshError('sign_in','Sign in to open action history.');
       return actions();
@@ -126,7 +137,28 @@ export function serveBoard({ db, home, host = hostname(), starts = [], discovery
       return data;
     }
     if (path === '/api/discover') return discovery?.view() ?? rosterView(db, { auto: false });
-    if (path === '/api/agents') { const running = programs(db), programOf = name => { const p = running.get(name); return p ? { ...p, connects: discovery?.connects(p.harness) ?? false } : null; }; return { agents: listAgents(db).map(a => ({ name: a.name, now: agentNow(db, OWNER, a, { once: true }), program: programOf(a.name), workingOn: a.working_on, workingOnSince: a.working_on_since, checkedAt: a.meta?.checked_at ?? null, lastSeen: a.last_seen ?? a.last_heartbeat, workerHeartbeat: a.last_heartbeat, health: a.health, summary: a.summary, harness: a.harness, wake: lastWake(db, a.name), answers: starts.includes(a.name) && a.health === 'ok' && Date.parse(a.last_heartbeat) > Date.now() - HEARTBEAT_MS, sessions: listSessions(db, OWNER, { agent: a.name, once: true }) })) }; }
+    if (path === '/api/agents') {
+      const running = programs(db);
+      const agents = listAgents(db).filter(a => a.name !== SYSTEM).map(a => {
+        const p = running.get(a.name);
+        return {
+          name: a.name, now: agentNow(db, OWNER, a, { once: true }),
+          program: p ? { ...p, connects: discovery?.connects(p.harness) ?? false } : null,
+          workingOn: a.working_on, workingOnSince: a.working_on_since, checkedAt: a.meta?.checked_at ?? null,
+          lastSeen: a.last_seen ?? a.last_heartbeat, workerHeartbeat: a.last_heartbeat, health: a.health,
+          summary: a.summary, harness: a.harness, wake: lastWake(db, a.name),
+          answers: starts.includes(a.name) && a.health === 'ok' && Date.parse(a.last_heartbeat) > Date.now() - HEARTBEAT_MS,
+          ownerRoute: routeFor(db, boardWork, { to: a.name }),
+          sessions: listSessions(db, OWNER, { agent: a.name, once: true })
+        };
+      });
+      // Discovery and sensor reports alone cannot establish a working connection.
+      const senders = new Set(db.prepare(`SELECT DISTINCT sender FROM messages WHERE recipient IS NOT NULL
+        AND sender!=recipient AND trust_level!='untrusted_artifact' AND ${visible()}`).all({ me: OWNER }).map(r => r.sender));
+      const enabled = a => ['automatic','queued'].includes(a.ownerRoute.status);
+      return { agents, setup: { answered: hasExchange(db), auto: agents.some(enabled),
+        connected: agents.filter(a => enabled(a) || senders.has(a.name)).length } };
+    }
     if (path === '/api/attention') return { checks:workOverview(db,boardWork), tasks: listTasks(db, OWNER, { state: 'input_required', limit: 100 }), ...spots(db, OWNER) };
     const thread = /^\/api\/threads\/(\d{1,15})$/.exec(path)?.[1];
     if (thread) {
@@ -140,6 +172,7 @@ export function serveBoard({ db, home, host = hostname(), starts = [], discovery
   const write = async (path, input, proven) => {
     if (Object.hasOwn(signInInputs, path)) return owner.act(path, input, proven);
     if (path === '/api/actions/refresh') return actions(true);
+    if (path === '/api/ask') return sendAsk(db, { ...boardWork, proven }, input);
     if (path === '/api/work') return workCall(db,{ ...boardWork, proven },'work_'+input.operation,input.data);
     if (path === '/api/posts') {
       if (input.re == null && !input.title) throw new MeshError('invalid', 'A new thread needs a title');

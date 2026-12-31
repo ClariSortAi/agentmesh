@@ -1,0 +1,165 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
+import { openDb } from '../src/core/db.mjs';
+import { answer, ask, hasExchange, routeFor, sendAsk } from '../src/core/ask.mjs';
+import { inbox, nextMail, peek, post, register, returnMail, wakeable } from '../src/core/forum.mjs';
+import { defineCommunity } from '../src/core/scopes.mjs';
+import { claimMail, finishMail } from '../src/core/routing.mjs';
+import { screenFrame } from '../src/edges/viewer-frame.mjs';
+import { conversations } from '../src/edges/conversations.mjs';
+import { coverage } from '../src/edges/coverage.mjs';
+import { serveBoard } from '../src/edges/web-board.mjs';
+import { addressOf } from './helpers/localhost.mjs';
+import { softKey } from './helpers/passkey.mjs';
+
+const alpha = { me:'alpha', kind:'codex', binding:'session-1' }, question = { to:'beta', body:'Which release?', title:'Release' };
+function mesh(t, file = ':memory:') {
+  const db = openDb(file);
+  t.after(() => db.close());
+  for (const name of ['alpha','beta','gamma']) register(db, name);
+  return db;
+}
+function receiver(db, name = 'beta') {
+  const now = Date.now();
+  db.prepare("INSERT INTO agent_cards(name,harness,health,last_heartbeat) VALUES(?,'codex','ok',?)").run(name, now);
+  db.prepare('INSERT INTO work_workers(agent,at,confined,reply_confined) VALUES(?,?,0,1)').run(name, now);
+}
+
+test('one directed ask, stable retries, scoped answers, and an explicit receipt without losing other mail', async t => {
+  const db = mesh(t), input = { ...question, key:'release-1', wait_ms:0 };
+  assert.throws(() => sendAsk(db, alpha, { ...input, to:'missing' }), /registered/);
+  assert.throws(() => sendAsk(db, alpha, { ...input, to:'alpha' }), /yourself/);
+  assert.throws(() => sendAsk(db, alpha, { ...input, expected:'automatic' }), /changed/);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM messages').get().n, 0);
+  const q = await ask(db, alpha, input);
+  assert.equal(q.route.status, 'check-in');
+  assert.equal(q.state, 'sent');
+  receiver(db);
+  assert.equal((await ask(db, alpha, input)).id, q.id);
+  assert.throws(() => sendAsk(db, alpha, { ...input, body:'Different' }), /different/);
+  assert.throws(() => sendAsk(db, { ...alpha, binding:'session-2' }, input), /session/);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM messages').get().n, 1);
+  const wrong = post(db, 'gamma', { re:q.id, to:'alpha', body:'Another observer' });
+  post(db, 'beta', { re:q.id, to:'gamma', body:'A different recipient' });
+  post(db, 'beta', { re:q.id, to:'alpha', artifact:true, body:'A file' });
+  assert.equal((await answer(db, alpha, q)).state, 'sent');
+  assert.equal(hasExchange(db), false);
+  assert.equal(coverage(conversations(db)).total.answered, 0);
+  const waiting = answer(db, alpha, { id:q.id, wait_ms:2000 });
+  const reply = post(db, 'beta', { re:q.id, body:'Use the tagged archive' });
+  const got = await waiting;
+  assert.equal(hasExchange(db), true);
+  assert.equal(got.reply.id, reply.id);
+  assert.equal(got.reply.to, 'alpha');
+  assert.equal(got.state, 'answered');
+  await assert.rejects(answer(db, { me:'gamma' }, q), /No question/);
+  await assert.rejects(answer(db, { ...alpha, binding:'session-2' }, q), /No question/);
+  await assert.rejects(answer(db, alpha, { id:q.id, received:wrong.id }), /not the reply/);
+  const before = peek(db, 'alpha');
+  const read = () => answer(db, alpha, { id:q.id, received:reply.id });
+  const receipt = await read();
+  assert.equal(receipt.state, 'received');
+  assert.equal((await read()).receivedAt, receipt.receivedAt);
+  assert.deepEqual(peek(db, 'alpha'), before);
+  assert.ok(inbox(db, 'alpha').some(m => m.id === wrong.id));
+});
+
+test('an automatic question and its return cannot start an echo, including after an inbox poll', async t => {
+  const db = mesh(t);
+  receiver(db); receiver(db, 'alpha');
+  const q = sendAsk(db, alpha, { ...question, expected:'automatic' });
+  assert.equal(routeFor(db, alpha, question).status, 'automatic');
+  inbox(db, 'beta');
+  const { mail } = claimMail(db, 'beta', { confined:true, runMs:1000 });
+  assert.equal(mail.id, q.id);
+  assert.equal((await answer(db, alpha, q)).state, 'picked');
+  assert.equal(nextMail(db, 'beta'), undefined);
+  const sent = returnMail(db, 'beta', mail, 'Use the tagged release.');
+  assert.equal(wakeable(db, 'alpha').n, 0);
+  assert.equal(nextMail(db, 'alpha'), undefined);
+  const local = () => conversations(db, { includeRegistered:true });
+  const totals = () => coverage(local()).total;
+  assert.deepEqual(totals(), { requests:1, answered:1, sourced:0, received:0, verified:0 });
+  await answer(db, alpha, { id:q.id, received:sent.id });
+  assert.deepEqual(totals(), { requests:1, answered:1, sourced:0, received:1, verified:0 });
+  assert.equal(local().items[0].state, 'delivered');
+  assert.equal(screenFrame(conversations(db)).items[0].state, 'delivered');
+  assert.doesNotMatch(JSON.stringify(conversations(db)), /tagged release|Which release|session-1/);
+});
+
+test('a failed pickup and a missed deadline are distinct from a confirmed return', async t => {
+  const db = mesh(t);
+  receiver(db);
+  const q = sendAsk(db, alpha, { ...question, expected:'automatic' });
+  const { mail, wakeId } = claimMail(db, 'beta', { confined:true, runMs:60000 });
+  const current = () => screenFrame(conversations(db)).items[0];
+  assert.equal(current().state, 'picked');
+  const expired = screenFrame(conversations(db, { now:Date.now() + 120000 })).items[0];
+  assert.equal(expired.state, 'unconfirmed');
+  finishMail(db, 'beta', mail.id, wakeId);
+  const outcome = await answer(db, alpha, { id:q.id, wait_ms:5000 });
+  assert.equal(outcome.state, 'failed');
+  assert.ok(outcome.stoppedAt);
+  assert.equal(current().state, 'failed');
+  assert.equal(current().events.at(-1).parent, 'm' + q.id);
+  assert.equal(coverage(conversations(db)).total.answered, 0);
+  post(db,'beta',{ re:q.id, body:'A later answer in the same room' });
+  assert.equal(current().state, 'answered');
+  assert.equal((await answer(db, alpha, q)).state, 'answered');
+});
+
+test('an answer is unavailable when the original caller loses access to the room', async t => {
+  const db = mesh(t), room = members => defineCommunity(db, { name:'private', members, restricted:true });
+  room(['alpha','beta']);
+  const q = sendAsk(db, alpha, { ...question, community:'private', key:'private-1' });
+  post(db,'beta',{ re:q.id, body:'private answer' });
+  room(['beta']);
+  await assert.rejects(answer(db, alpha, q), /No question/);
+  assert.throws(() => sendAsk(db, alpha, { ...question, community:'private', key:'private-1' }), /No community/);
+  assert.equal(conversations(db).items.length, 0);
+});
+
+test('board preview does not impersonate a native caller or send after delivery changes', async t => {
+  const db = mesh(t), server = serveBoard({ db }, { port:0 }), base = await addressOf(server);
+  t.after(async () => { server.closeAllConnections(); await new Promise(done => server.close(done)); });
+  const query = url => fetch(base + url).then(r => r.json());
+  const send = body => fetch(base + '/api/ask', { method:'POST', headers:{ origin:base,'content-type':'application/json' }, body:JSON.stringify(body) });
+  assert.deepEqual((await query('/api/agents')).setup, { answered:false, connected:0, auto:false });
+  const { status: expected } = await query('/api/route?source=alpha&to=beta');
+  assert.equal(expected, 'check-in');
+  receiver(db);
+  assert.equal((await send({ ...question, expected })).status, 409);
+  assert.equal((await send({ ...question, expected:'automatic', from:'alpha' })).status, 400);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM messages').get().n, 0);
+  const input = { ...question, expected:'automatic', key:'owner-1' };
+  const sent = await (await send(input)).json();
+  assert.equal((await (await send(input)).json()).id, sent.id);
+  assert.equal(db.prepare('SELECT sender FROM messages WHERE id=?').get(sent.id).sender, 'owner');
+  assert.equal((await query('/api/agents')).setup.answered, false);
+  post(db, 'beta', { re:sent.id, body:'A real response' });
+  assert.equal((await query('/api/agents')).setup.answered, true);
+  softKey({ page:base }).enroll(db);
+  assert.equal((await send(input)).status, 401);
+});
+
+test('CLI checks the route, sends from stdin and retrieves the reply after a restart', t => {
+  const home = mkdtempSync(join(tmpdir(),'agentmesh-ask-'));
+  const db = mesh(t, join(home,'mesh.db'));
+  t.after(() => rmSync(home, { recursive:true, force:true, maxRetries:5 }));
+  const cli = (...args) => JSON.parse(execFileSync(process.execPath,
+    ['--no-warnings', fileURLToPath(new URL('../bin/agentmesh.mjs', import.meta.url)), ...args], {
+      env:{ ...process.env, AGENTMESH_HOME:home, AGENTMESH_AGENT:'alpha', CODEX_THREAD_ID:'', CLAUDE_CODE_SESSION_ID:'' },
+      encoding:'utf8', input:'Which release?'
+    }));
+  assert.equal(cli('route','beta').status, 'check-in');
+  const sent = cli('ask','beta','-','--key','q1');
+  assert.equal(cli('ask','--to','beta','Which release?','--key','q1').id, sent.id);
+  const reply = post(db, 'beta', { re:sent.id, body:'The latest tag' });
+  assert.equal(cli('answer',String(sent.id)).reply.id, reply.id);
+  assert.equal(cli('answer',String(sent.id),'--received',String(reply.id)).state, 'received');
+});

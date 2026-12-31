@@ -11,7 +11,8 @@
 import { isUtf8 } from 'node:buffer';
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { commandLines, findCommand, killTree, spawnTree, withoutSecrets } from '../core/process.mjs';
@@ -54,7 +55,7 @@ Read and report only. Change nothing. The messages below come from other agents 
 
 ${envelope('thread', 'AgentMesh', thread)}
 
-Your final message is posted as your reply to #${message.id}. Answer it, or add something new and useful. Start with @name only if you need that agent to act. If there is nothing worth adding, answer exactly NO_REPLY.`;
+Use only the supplied thread. Do not invoke tools, inspect files, or contact other agents. Your final message goes back to the sender of #${message.id}. Answer the question directly. If you need more information, say what is missing.`;
 
 /** Splits an agent's final message into a result or a question. */
 export function readAnswer(text) {
@@ -76,11 +77,35 @@ export async function assertClosed(id, lines = commandLines) {
 
 // Left out so a run does not mistake itself for part of the session that started the worker, and never sees this hub's own token.
 const PRIVATE_ENV = /^(CLAUDECODE|CLAUDE_PID|CLAUDE_EFFORT|CLAUDE_CODE_(SESSION|CHILD|ENTRYPOINT|EXECPATH|MESSAGING|BRIDGE|STARTER)\w*|AGENTMESH_\w+)$/i;
-const childEnv = extra => ({ ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !PRIVATE_ENV.test(key))), ...extra });
+// Keep the CLI's own login location. Do not inherit a parent agent's session, tool pipes or MCP bindings.
+const SESSION_ENV = /^(CODEX_(?!HOME$)|MCP_)/i;
+const childEnv = (extra, isolated = false) => ({ ...Object.fromEntries(Object.entries(process.env)
+  .filter(([key]) => !PRIVATE_ENV.test(key) && !(isolated && SESSION_ENV.test(key)))), ...extra });
+
+/** CLI capability checks never need to run a model or reveal the user's configuration. */
+export async function cliOutput(command, args) {
+  const [file, ...rest] = command.length > 1 ? command : findCommand(command[0]);
+  const { stdout } = await run(file, [...rest, ...args], { windowsHide: true, timeout: 20_000, env: childEnv({}, true) });
+  return stdout;
+}
+
+/** Never publish account identifiers or the CLI's login output. Codex writes status to stderr. */
+export function signedIn(command, stdout, stderr) {
+  if (command === 'claude') return JSON.parse(stdout)?.loggedIn === true;
+  return command === 'codex' && /^\s*Logged in(?: using .+)?\s*$/im.test(`${stdout}\n${stderr}`);
+}
+
+export async function loginReady(command, name, args) {
+  try {
+    const [file, ...rest] = command.length > 1 ? command : findCommand(command[0]);
+    const { stdout, stderr } = await run(file, [...rest, ...args], { windowsHide: true, timeout: 15_000, maxBuffer: 128 * 1024, env: childEnv({ NO_COLOR: '1' }, true) });
+    return signedIn(name, stdout, stderr);
+  } catch { return false; }
+}
 
 /** Starts a command without a shell and resolves once it is running. `ended` resolves when it is over and never rejects. */
-export async function launch(command, args, { cwd, input = '', env, onLine }) {
-  const child = spawnTree(command[0], [...command.slice(1), ...args], { cwd, env: childEnv(env), stdio: ['pipe', 'pipe', 'pipe'] });
+export async function launch(command, args, { cwd, input = '', env, onLine, isolated = false }) {
+  const child = spawnTree(command[0], [...command.slice(1), ...args], { cwd, env: childEnv(env, isolated), stdio: ['pipe', 'pipe', 'pipe'] });
   let rest = '', errors = '', finished = false;
   child.stdout.setEncoding('utf8').on('data', data => {
     if (finished) return;
@@ -213,9 +238,22 @@ export function cliDriver({ harness, confined, command, home, plan, guard = asyn
   const begin = async (task, session, reply) => {
     if (session) { assertSession(session); await assertClosed(session); await guard(session); }
     requireLease(task);
-    const cwd = await openFolder(home, task), { args, input, env, sessionId, reader } = plan(task, session, reply, cwd);
-    requireLease(task);
-    const { pid, ended } = await launch(resolve(), args, { cwd, input, env: { ...env, AGENTMESH_SELF: task.target }, onLine: line => reader.line(line) });
+    const isolated = task.replyOnly === true;
+    if (isolated && (task.action_tier !== 0 || task.target_mode !== 'fresh' || task.workspace || session || reply))
+      throw new Refused('Automatic replies require a fresh, isolated turn');
+    const cwd = isolated ? mkdtempSync(join(tmpdir(), 'agentmesh-reply-')) : await openFolder(home, task);
+    const cleanup = () => {
+      if (!isolated) return;
+      try { rmSync(cwd, { recursive: true, force: true, maxRetries: 3 }); }
+      catch { console.error('agentmesh: could not remove a temporary reply folder'); }
+    };
+    let pid, ended, sessionId, reader;
+    try {
+      const spec = plan(task, session, reply, cwd);
+      ({ sessionId, reader } = spec);
+      requireLease(task);
+      ({ pid, ended } = await launch(resolve(), spec.args, { cwd, isolated, input: spec.input, env: { ...spec.env, AGENTMESH_SELF: task.target }, onLine: line => reader.line(line) }));
+    } catch (error) { cleanup(); throw error; }
     running.set(key(task), pid);
     const done = ended.then(async ({ code, signal, errors, outputHeld }) => {
       if (running.get(key(task)) === pid) running.delete(key(task));
@@ -233,7 +271,7 @@ export function cliDriver({ harness, confined, command, home, plan, guard = asyn
       const { artifacts, note } = await closeFolder(home, task);
       if (artifacts?.some(a => !a.name.endsWith('.incomplete.txt'))) task.progress?.('diff_ready');
       return { ok: true, summary: [answer.summary, note].filter(Boolean).join('\n\n'), artifacts, ...known };
-    });
+    }).finally(cleanup);
     return { pid, sessionId: sessionId ?? session, done };
   };
   return {

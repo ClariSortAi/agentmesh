@@ -48,7 +48,7 @@ const grant = (repos, route) => [...repos, { path: route.workspace, community: r
 
 function ready({ db, host }, { target, action_tier }, current) {
   const now = Date.now();
-  const row = db.prepare("SELECT c.harness FROM agent_cards c JOIN work_workers w ON w.agent=c.name WHERE c.name=? AND c.host=? AND c.health='ok' AND w.confined=1 AND c.last_heartbeat BETWEEN ? AND ? AND w.at BETWEEN ? AND ?")
+  const row = db.prepare("SELECT c.harness FROM agent_cards c JOIN work_workers w ON w.agent=c.name WHERE c.name=? AND c.host=? AND c.health='ok' AND w.confined=1 AND w.replies_only=0 AND c.last_heartbeat BETWEEN ? AND ? AND w.at BETWEEN ? AND ?")
     .get(target, host, now - 60000, now, now - 60000, now);
   if (!row || row.harness === 'remote-a2a') return false;
   const settings = current.agents[target];

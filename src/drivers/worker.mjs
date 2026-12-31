@@ -1,9 +1,10 @@
 // Runs queued tasks with the agents on this machine, one at a time per agent, and answers mail for the agents that opted in.
 import { hostname } from 'node:os';
 import { MeshError, tx } from '../core/db.mjs';
-import { MAX_BODY, claimWake, endWake, markMail, nextMail, post, readThread } from '../core/forum.mjs';
+import { MAX_BODY, hasMailAnswer, markMail, readThread, returnMail } from '../core/forum.mjs';
 import { processStamp } from '../core/process.mjs';
-import { OWNER, SYSTEM, maxTier } from '../core/scopes.mjs';
+import { claimMail, expireMail, finishMail } from '../core/routing.mjs';
+import { OWNER, SYSTEM, canSee, maxTier } from '../core/scopes.mjs';
 import { LEASE_MS, announce, attachWorker, claim, finish, getTask, isHeld, pause, processEnded, reap, renewLease, reportProgress, taskRequest } from '../core/tasks.mjs';
 import { claudeCode } from './claude-code.mjs';
 import { codex } from './codex.mjs';
@@ -177,15 +178,22 @@ export function startWorker(db, agents, { host = hostname(), pollMs = 1000, leas
   }
 
   /** Answers one message. The agent sees that thread only, so nothing from another community can end up in its reply. */
-  async function answerMail(name, { driver, settings }, mail, wakeId) {
+  async function answerMail(name, { driver, settings }, { mail, wakeId }, minutes, replyOnly) {
     try {
+      const wanted = () => !stopping && db.prepare('SELECT 1 FROM wakes WHERE id=? AND ended IS NULL AND until>?').get(wakeId, Date.now())
+        && canSee(db, name, mail.community) && canSee(db, mail.sender, mail.community)
+        && (replyOnly || driver.confined || maxTier(db, mail.sender) > 0) && !hasMailAnswer(db, name, mail.id);
       const { messages } = readThread(db, name, mail.thread);
       const thread = mailContext(messages, mail.id);
-      const task = { id: `mail-${wakeId}`, target: name, requester: mail.sender, action_tier: 0, target_mode: 'fresh', workspace: null, community: mail.community, input_prompt: '', prompt: mailPrompt(name, mail, thread) };
-      const run = await driver.start(task), { ok, summary, question } = await supervise({ driver, settings }, task, run.done, { minutes: MAIL_MINUTES }), body = (question ?? summary ?? '').trim();
-      if (!ok && !question) console.error(`agentmesh: ${name} could not answer message #${mail.id}: ${body}`);
-      else if (body && body !== 'NO_REPLY') post(db, name, { re: mail.id, body: body.slice(0, MAX_BODY), to: /^@([a-z0-9][a-z0-9-]{0,31})(?![a-z0-9-])/.exec(body)?.[1] });
-    } catch (error) { console.error(`agentmesh: ${name} could not answer message #${mail.id}:`, error); } finally { endWake(db, wakeId); }
+      const task = { id: `mail-${wakeId}`, target: name, requester: mail.sender, action_tier: 0, target_mode: 'fresh', workspace: null,
+        community: mail.community, replyOnly, input_prompt: '', prompt: mailPrompt(name, mail, thread) };
+      const run = await driver.start(task), result = await supervise({ driver, settings }, task, run.done, { minutes, wanted });
+      if (!wanted()) return;
+      const body = (result.question ?? result.summary ?? '').trim();
+      if (!result.ok && !result.question) console.error(`agentmesh: ${name} could not answer message #${mail.id}`);
+      else if (body && body !== 'NO_REPLY') returnMail(db, name, mail, body.slice(0, MAX_BODY));
+    } catch (error) { console.error(`agentmesh: ${name} could not answer message #${mail.id}:`, error); }
+    finally { finishMail(db, name, mail.id, wakeId); }
   }
 
   const track = promise => { const run = promise.catch(error => console.error('agentmesh: a run ended badly:', error)).finally(() => runs.delete(run)); runs.add(run); return run; };
@@ -193,47 +201,62 @@ export function startWorker(db, agents, { host = hostname(), pollMs = 1000, leas
     for (const [name, agent] of Object.entries(agents)) {
       if (stopping || busy.has(name)) continue;
       try {
-        const task = claim(db, name, { host, leaseMs });
+        const task = !agent.settings.repliesOnly && claim(db, name, { host, leaseMs });
         if (task) {
           const run = track(work(name, agent, task));
           if (task.target_mode !== 'live_only' || agent.driver.harness === 'remote-a2a') { busy.add(name); run.finally(() => busy.delete(name)); } // Waiting for an open session does not keep the agent from other work.
           continue;
         }
         if (!agent.settings.wake || agent.driver.harness === 'remote-a2a') continue;
-        if (agent.driver.harness === 'codex' && agent.driver.nudge) {
+        if (!agent.settings.repliesOnly && agent.driver.harness === 'codex' && agent.driver.nudge) {
           const pushed = pushWork(db,{ agent:name, host },(id,text) => agent.driver.nudge({ session_id:id },text));
           if (pushed) { track(pushed); continue; }
         }
-        const check = claimCheck(db,name,agent.driver);
+        const check = !agent.settings.repliesOnly && claimCheck(db,name,agent.driver);
         if (check) {
           busy.add(name);
           track(runCheck(db,agent,check,supervise)).finally(() => busy.delete(name));
           continue;
         }
-        const mail = nextMail(db, name, { trustedOnly: !agent.driver.confined }), wakeId = mail && claimWake(db, name, { hops: mail.hops + 1, runMs: MAIL_MINUTES * 60_000 });
-        if (!wakeId) continue; // Nothing waits, or a limit was reached; the message stays and is tried again.
-        markMail(db, name, mail.id);
+        const replyOnly = known[name]?.replyOnly;
+        if (!known[name]?.ok || agent.driver.replyAvailable && !replyOnly) continue;
+        const minutes = Math.min(MAIL_MINUTES, agent.settings.minutes ?? MAIL_MINUTES);
+        const picked = claimMail(db, name, { confined: replyOnly || agent.driver.confined, wakeSince: agent.settings.wakeSince, runMs: minutes * 60_000 });
+        if (!picked) continue;
         busy.add(name);
-        track(answerMail(name, agent, mail, wakeId)).finally(() => busy.delete(name));
+        track(answerMail(name, agent, picked, minutes, replyOnly)).finally(() => busy.delete(name));
       } catch (error) { console.error(`agentmesh: looking for work for ${name} failed; trying again:`, error); }
     }
   };
 
-  const known = {};
-  const checkHealth = () => Promise.all(Object.entries(agents).map(async ([name, { driver }]) => { known[name] = await driver.health(); }));
+  const known = Object.create(null), advertised = new Map();
+  const checkHealth = () => Promise.all(Object.entries(agents).map(async ([name, { driver, settings }]) => {
+    const health = await driver.health();
+    const ok = health.ok && (!settings.wake || !driver.signedIn || await driver.signedIn());
+    const replyOnly = !!(ok && settings.wake && driver.replyAvailable && await driver.replyAvailable(health.detail));
+    known[name] = { ok, replyOnly };
+  }));
   const heartbeat = () => {
+    if (stopping) return;
     try {
       for (const [name, { driver, settings }] of Object.entries(agents)) {
         db.prepare(`INSERT INTO agent_cards (name, host, harness, skills_json, health, last_heartbeat) VALUES (:name, :host, :harness, :skills, :health, :now)
           ON CONFLICT(name) DO UPDATE SET host = excluded.host, harness = excluded.harness, skills_json = excluded.skills_json, health = excluded.health, last_heartbeat = excluded.last_heartbeat`)
           .run({ name, host, harness: driver.harness, skills: JSON.stringify(settings.skills), health: !known[name] ? 'starting' : known[name].ok ? 'ok' : 'error', now: Date.now() });
-        workerBeat(db,name,settings.wake && driver.harness !== 'remote-a2a',driver.confined);
+        const at = workerBeat(db, name, settings.wake && driver.harness !== 'remote-a2a', driver.confined, known[name]?.replyOnly, settings.repliesOnly);
+        if (at !== null) advertised.set(name, at);
+        expireMail(db, name);
       }
     } catch (error) { console.error('agentmesh: could not record the heartbeat:', error); }
   };
   heartbeat();
   void checkHealth().then(heartbeat);
   tick();
-  const timers = [setInterval(tick, pollMs), setInterval(heartbeat, 20_000), setInterval(() => void checkHealth(), healthMs)];
-  return { async stop() { stopping = true; timers.forEach(clearInterval); await Promise.all(runs); } };
+  const timers = [setInterval(tick, pollMs), setInterval(heartbeat, 20_000), setInterval(() => void checkHealth().then(heartbeat), healthMs)];
+  return { async stop() {
+    stopping = true;
+    timers.forEach(clearInterval);
+    for (const [name, at] of advertised) db.prepare('DELETE FROM work_workers WHERE agent=? AND at=?').run(name, at);
+    await Promise.all(runs);
+  } };
 }

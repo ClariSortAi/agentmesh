@@ -135,6 +135,13 @@ export function roomFinder({ scope_rules: list = [], default_community: other, i
   };
 }
 
+/** Native clients create their session stores on first use. A missing explicit override is still a setup error. */
+export function hasSessionStore(file, check, description) {
+  if (statSync(file, { throwIfNoEntry: false })) return true;
+  if (check.home) throw new Error(`There is no ${description} here; set "home" in the check`);
+  return false;
+}
+
 /**
  * Turns sessions into one report per community. A session: { id, at, active, folders, project, branch, repository, title, names, step, goal, checkout }.
  * checkout is the folder of its repository, and leaves here only as a code. A goal is { text, at }, or a function that gets a redactor and a test for private
