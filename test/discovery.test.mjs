@@ -23,7 +23,7 @@ import { OWNER, canSee, defineCommunity, grantTier, maxTier } from '../src/core/
 import { listSessions, saveSessions } from '../src/core/sessions.mjs';
 import { connectText } from '../src/core/setup.mjs';
 import { claim, delegate, finish } from '../src/core/tasks.mjs';
-import { connection } from '../src/core/work-routes.mjs';
+import { connection, joinWork } from '../src/core/work-routes.mjs';
 import { installedPrograms, isTemporary } from '../src/discovery/connect.mjs';
 import { lastChange, parsePorts } from '../src/discovery/evidence.mjs';
 import { findAgents, lineOf } from '../src/discovery/harnesses.mjs';
@@ -432,6 +432,45 @@ test('an agent that stops leaves the board after a while, and what it wrote stay
   assert.deepEqual([names(db), inbox(db, 'claude-shop-2').length], [['alpha', 'claude-shop-2'], 0], 'and does not get the mail of the old one');
 });
 
+test('a check-in after process exit follows the mailbox clock and a new process gets a new name', t => {
+  const { db } = mesh(t), now = Date.now();
+  syncRoster(db, [agent(1)], { all: true, now: now - 2 * HOUR });
+  syncRoster(db, [], { now: now - HOUR });
+  touch(db, 'claude-shop');
+  assert.equal(programs(db).has('claude-shop'), false);
+  assert.equal(agentNow(db, OWNER, listAgents(db)[0]).from, 'contact');
+  assert.deepEqual(retireStopped(db, { now: now + HOUR }), []);
+  assert.deepEqual(retireStopped(db, { now: now + 8 * 24 * HOUR }), ['claude-shop']);
+  assert.deepEqual(syncRoster(db, [agent(2)], { all: true }).joined, ['claude-shop-2']);
+});
+
+test('a fresh worker heartbeat outlives an old discovered process without losing the worker card', t => {
+  const { db } = mesh(t), now = Date.now();
+  syncRoster(db, [agent(1)], { all: true, now: now - 2 * HOUR });
+  syncRoster(db, [], { now: now - HOUR });
+  db.prepare("UPDATE agent_cards SET host='home', harness='worker', last_heartbeat=?, health='ok' WHERE name='claude-shop'").run(now);
+  const verify = () => {
+    const card = listAgents(db)[0];
+    assert.deepEqual([card.host, card.harness, card.health, card.meta], ['home', 'worker', 'ok', null]);
+    assert.equal(programs(db).has('claude-shop'), false);
+  };
+  verify();
+  syncRoster(db, [], { now });
+  verify();
+  assert.deepEqual(retireStopped(db, { now: now + HOUR, known: new Set(['claude-shop']) }), []);
+  assert.deepEqual(retireStopped(db, { now: now + 8 * 24 * HOUR }), ['claude-shop']);
+});
+
+test('active listeners and connected work routes hold their names only while the lease lasts', t => {
+  const { db } = mesh(t);
+  defineCommunity(db, { name: 'review', restricted: true, members: ['receiver', 'alpha'] });
+  openLive(db, { ...connection(), me: 'receiver', kind: 'mcp-events' }, { community: 'review', from: ['alpha'], once: true });
+  joinWork(db, { ...connection(), me: 'worker' }, { project: 'shop', label: 'Review' });
+  const now = Date.now();
+  assert.deepEqual(retireStopped(db, { now, quiet: 0 }), []);
+  assert.deepEqual(retireStopped(db, { now: now + 24 * HOUR, quiet: 0 }).sort(), ['receiver', 'worker']);
+});
+
 test('making contact brings an agent back at once', t => {
   const { db } = mesh(t), now = Date.now();
   touch(db, 'script'); touch(db, 'other');
@@ -560,6 +599,19 @@ test('a terminal that an agent opened is told apart from one that a person opene
     proc(12, 'C:\\Users\\me\\.local\\bin\\claude.exe', { ppid: 3 }), proc(13, `"${shell}" -c x`, { ppid: 12 }), proc(14, node, { ppid: 13 }), proc(22, '"C:\\Programs\\cursor\\Cursor.exe"', { ppid: 1 }), proc(23, `"${shell}"`, { ppid: 22 }), proc(24, node, { ppid: 23 })];
   const finder = discovery(db, { config: config({ discovery: { ignore: ['claude-code'] } }), look: options => scan({ ...options, list: async () => processes, ports: async () => [], claudeHomes: [join(tmpdir(), 'no-such-home')] }) });
   assert.deepEqual([await finder.startedBy(4), await finder.startedBy(14), await finder.startedBy(24)], [null, 'Claude Code', 'Cursor'], 'also one that the settings keep off the board, and an editor that may have an agent in it');
+});
+
+test('a configured webhook retains its own address between listener leases', async t => {
+  const { db, home } = mesh(t);
+  const bot = agent(1, { base: ['grok', 'bot'], spot: 'bot', harness: 'grok-bot' });
+  syncRoster(db, [bot], { all: true, now: T0 });
+  syncRoster(db, [], { now: T0 + MIN });
+  const settings = config({ grokBot: { webhookFile: join(home, 'webhook.json'), from: '*' } });
+  const find = discovery(db, { config: settings, home, look: async () => ({ agents: [{ ...bot, pid: 2 }], processes: [] }) });
+  const scan = await find.look({ all: true });
+  assert.deepEqual(scan.left, []);
+  assert.deepEqual(scan.joined, ['grok-bot-2']);
+  assert.equal(routeFor(db, { me: 'alpha' }, { to: 'grok-bot' }).status, 'blocked', 'configuration alone cannot establish a working route');
 });
 
 test('the settings keep agents with a driver or "keep", and a program that is found does not get the name of one', async t => {

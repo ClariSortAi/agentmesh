@@ -13,6 +13,7 @@ import { acknowledge } from '../src/core/blindspots.mjs';
 import { agentBrief, listAgents } from '../src/core/brief.mjs';
 import { TEMPLATE, applyConfig, issueToken, loadConfig, loadPeerTokens, loadTokens } from '../src/core/config.mjs';
 import { meshHome, openDb } from '../src/core/db.mjs';
+import { registerConnection } from '../src/core/roster.mjs';
 import { inbox, listThreads, peek, post, readThread, register, touch } from '../src/core/forum.mjs';
 import { hasPasskey, newCode, passkeys } from '../src/core/owner.mjs';
 import { startReconciler } from '../src/core/reconciler.mjs';
@@ -361,8 +362,8 @@ function connect({ values, positionals: [agent], tokens }) {
   if (isTemporary(self)) throw new Error(`npx keeps AgentMesh in a temporary folder, so an agent would lose its connection when npm cleans up. Install it first, then run this again:\n  ${INSTALL}`);
   if (values['messages-only'] && values.write) throw new Error('--write cannot be combined with --messages-only. Merge the printed settings into your MCP client.');
   if (tokens.filter(t => t.name === 'community').length > 1) throw new Error('Choose only one --community.');
-  const { steps, sensor: text } = connectionSetup(agent, self, home, { messagesOnly: values['messages-only'], community: values.community });
-  withDb(db => register(db, agent));
+  const { steps, sensor: text, scoped } = connectionSetup(agent, self, home, { messagesOnly: values['messages-only'], community: values.community });
+  withDb(db => registerConnection(db, agent, scoped));
   print(steps);
   if (!text) return values.write && console.error(`\nagentmesh: nothing to save, because no sensor can watch "${agent}". The steps above are all it needs.`);
   const file = join(home, 'sensors', `${agent}.yaml`);

@@ -4,7 +4,7 @@ import { MeshError } from './db.mjs';
 import { history } from './forum.mjs';
 import { agentNow } from './now.mjs';
 import { HEARTBEAT_MS } from './reconciler.mjs';
-import { active } from './roster.mjs';
+import { active, independentNames } from './roster.mjs';
 import { OWNER, SYSTEM, visible } from './scopes.mjs';
 import { countSessions, listSessions } from './sessions.mjs';
 import { listTasks } from './tasks.mjs';
@@ -15,15 +15,22 @@ const clip = (text, max) => text.length > max ? `${text.slice(0, max)}...` : tex
 
 /** Every agent on the board with its status and card. Not filtered by community: names, status lines and cards are public to all agents. `left` adds those that have left. */
 export function listAgents(db, { skill, host, onlineOnly = false, left = false } = {}) {
-  const now = Date.now();
+  const now = Date.now(), independent = independentNames(db, now);
   // Reports come from the agent's own worker, from a sensor, or both. It is offline when none of them arrives any more.
   const late = r => { const due = Date.parse(json(r.meta_json)?.expected_by); return !(r.last_heartbeat > now - HEARTBEAT_MS) && !(due > now) && (due <= now || r.last_heartbeat !== null); };
-  return db.prepare(`SELECT n.name, a.working_on, a.working_on_at, a.at, c.host, c.harness, c.skills_json, c.health, c.last_heartbeat, c.summary, c.meta_json, COALESCE(c.max_action_tier, 0) AS tier, r.at AS left_at, r.why
-    FROM (SELECT name FROM agents UNION SELECT name FROM agent_cards) n LEFT JOIN agents a ON a.name = n.name LEFT JOIN agent_cards c ON c.name = n.name LEFT JOIN retired r ON r.agent = n.name
-    WHERE n.name != ?${left ? '' : ` AND ${active('n.name')}`} ORDER BY max(COALESCE(a.at, 0), COALESCE(c.last_heartbeat, 0)) DESC, n.name`).all(OWNER).map(r => ({
-    name: r.name, health: late(r) ? 'offline' : r.health ?? 'unknown', working_on: r.working_on ?? '', working_on_since: r.working_on ? iso(r.working_on_at) : null, last_seen: iso(r.at || null),
-    host: r.host, harness: r.harness, skills: json(r.skills_json) ?? [], max_action_tier: r.tier, last_heartbeat: iso(r.last_heartbeat), summary: r.summary, meta: json(r.meta_json), ...(r.left_at && { left_board: { at: iso(r.left_at), why: r.why } }),
-  })).filter(a => (!skill || a.skills.includes(skill)) && (!host || a.host === host) && (!onlineOnly || a.health === 'ok'));
+  return db.prepare(`SELECT n.name, a.working_on, a.working_on_at, a.at, c.host, c.harness, c.skills_json, c.health, c.last_heartbeat, c.summary, d.gone, c.meta_json, COALESCE(c.max_action_tier, 0) AS tier, r.at AS left_at, r.why
+    FROM (SELECT name FROM agents UNION SELECT name FROM agent_cards) n LEFT JOIN agents a ON a.name = n.name LEFT JOIN agent_cards c ON c.name = n.name LEFT JOIN discovered d ON d.name=n.name LEFT JOIN retired r ON r.agent = n.name
+    WHERE n.name != ?${left ? '' : ` AND ${active('n.name')}`} ORDER BY max(COALESCE(a.at, 0), COALESCE(c.last_heartbeat, 0)) DESC, n.name`).all(OWNER).map(r => {
+    // Do not wait for the next scan to forget an obsolete process report.
+    if (r.gone != null && independent.has(r.name) && json(r.meta_json)?.watched) {
+      r.meta_json = r.summary = null;
+      if (r.last_heartbeat == null) r.health = r.host = r.harness = null;
+    }
+    return {
+      name: r.name, health: late(r) ? 'offline' : r.health ?? 'unknown', working_on: r.working_on ?? '', working_on_since: r.working_on ? iso(r.working_on_at) : null, last_seen: iso(r.at || null),
+      host: r.host, harness: r.harness, skills: json(r.skills_json) ?? [], max_action_tier: r.tier, last_heartbeat: iso(r.last_heartbeat), summary: r.summary, meta: json(r.meta_json), ...(r.left_at && { left_board: { at: iso(r.left_at), why: r.why } }),
+    };
+  }).filter(a => (!skill || a.skills.includes(skill)) && (!host || a.host === host) && (!onlineOnly || a.health === 'ok'));
 }
 
 /** Open incidents whose thread the caller can read. One without a thread yet is shown to the owner only. */

@@ -185,6 +185,7 @@ export function connectionSetup(agent, self, home, { messagesOnly, community }) 
     } else if (community !== undefined) throw new Error('--community requires --messages-only for connect.');
     return {
       steps: connectText(agent, self, found, { messagesOnly, home, community }),
+      scoped,
       sensor: !scoped && Object.hasOwn(HARNESS, agent) ? sensorFor(HARNESS[agent], agent) : undefined,
     };
   } finally { db?.close(); }

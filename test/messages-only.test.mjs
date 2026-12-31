@@ -9,6 +9,10 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { openDb } from '../src/core/db.mjs';
+import { agentNow } from '../src/core/now.mjs';
+import { listAgents } from '../src/core/brief.mjs';
+import { register, touch } from '../src/core/forum.mjs';
+import { ignoreFound, programs, retireStopped, syncRoster } from '../src/core/roster.mjs';
 import { liveRoute } from '../src/core/live.mjs';
 import { defineCommunity } from '../src/core/scopes.mjs';
 
@@ -45,6 +49,52 @@ test('connect defaults Claude Desktop to the same six-tool config as explicit me
   const code = connect(home, 'claude-code');
   assert.match(code, /claude mcp add --scope user agentmesh -e AGENTMESH_AGENT=auto/);
   assert.doesNotMatch(code, /--messages-only|claude_desktop_config/);
+});
+
+test('explicit messaging setup recovers a stale process without faking contact or overriding removal', t => {
+  const home = mkdtempSync(join(tmpdir(), 'mesh-reconnect-')), db = openDb(join(home, 'mesh.db'));
+  t.after(() => { db.close(); rmSync(home, { recursive: true, force: true, maxRetries: 5 }); });
+  const day = 86400000, now = Date.now(), name = 'claude-desktop';
+  discoverDesktop(db, name);
+  register(db, name);
+  syncRoster(db, [], { now: now - day });
+  assert.deepEqual(retireStopped(db, { now }), [name]);
+  desktopSettings(home, name);
+  const card = () => listAgents(db).find(a => a.name === name);
+  assert.deepEqual([card().last_seen, card().health, card().meta, card().summary], [null, 'unknown', null, null]);
+  assert.equal(programs(db).has(name), false);
+  assert.equal(agentNow(db, 'owner', card()).state, 'unknown');
+  touch(db, name);
+  const seen = card().last_seen;
+  syncRoster(db, [], { now: now + day });
+  assert.deepEqual(retireStopped(db, { now: now + 8 * day }), []);
+  assert.equal(card().last_seen, seen);
+  assert.equal(db.prepare('SELECT meta_json FROM agent_cards WHERE name=?').get(name).meta_json, null);
+  assert.equal(agentNow(db, 'owner', card()).from, 'contact');
+  // The owner can ignore a process even after automatic retirement, without replacing the old reason.
+  discoverDesktop(db, 'other');
+  register(db, 'other');
+  syncRoster(db, [], { now: now - day });
+  assert.deepEqual(retireStopped(db, { now }), ['other']);
+  ignoreFound(db, 'other');
+  assert.throws(() => connect(home, 'other', '--messages-only'), /disconnected/);
+  db.prepare('INSERT INTO retired(agent,at,why) VALUES(?,?,?)').run(name, now, 'Disconnected');
+  assert.throws(() => connect(home, name), /disconnected/);
+  assert.deepEqual(listAgents(db), []);
+});
+
+test('a scoped mailbox can return after quiet retirement and revert to normal cleanup', t => {
+  const home = mkdtempSync(join(tmpdir(), 'mesh-quiet-')), db = openDb(join(home, 'mesh.db'));
+  t.after(() => { db.close(); rmSync(home, { recursive: true, force: true, maxRetries: 5 }); });
+  const name = 'desk', day = 86400000;
+  touch(db, name);
+  const later = { now: Date.now() + 15 * day, quiet: 14 * day };
+  assert.deepEqual(retireStopped(db, later), [name]);
+  connect(home, name, '--messages-only');
+  assert.deepEqual(listAgents(db).map(a => a.name), [name]);
+  assert.deepEqual(retireStopped(db, later), []);
+  connect(home, name);
+  assert.deepEqual(retireStopped(db, later), [name]);
 });
 
 test('connect refuses ambiguous scopes and unavailable rooms before creating a hub or registering an agent', t => {

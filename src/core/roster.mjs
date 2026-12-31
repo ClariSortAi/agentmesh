@@ -4,11 +4,54 @@ import { register } from './forum.mjs';
 import { sameStart } from './process.mjs';
 import { HEARTBEAT_MS } from './reconciler.mjs';
 import { OWNER, SYSTEM } from './scopes.mjs';
+import { CONNECTION_TTL } from './work-routes.mjs';
 
 const MINUTE = 60_000, DAY = 86_400_000;
 const iso = ms => new Date(ms).toISOString();
 /** SQL condition for agents that are on the board now. */
 export const active = column => `${column} NOT IN (SELECT agent FROM retired)`;
+
+const stopped = 'Its program was closed';
+const silent = quiet => `Nothing was heard from it for ${Math.round(quiet / DAY)} days`;
+// Registration is local metadata, never proof of contact, delivery or permission.
+const fixed = "json_extract(a.status_json, '$.mailbox') IS 'messages-only'";
+const leased = `SELECT agent FROM live_sessions WHERE closed IS NULL AND expires>?
+  UNION SELECT agent FROM work_routes WHERE kind='connection' AND retired IS NULL AND seen>?`;
+
+// The first process to use a name may no longer represent it. Never hand the name to another PID.
+export function independentNames(db, now = Date.now()) {
+  return new Set(db.prepare(`SELECT a.name FROM agents a LEFT JOIN discovered d ON d.name=a.name LEFT JOIN agent_cards c ON c.name=a.name
+    WHERE ${fixed} OR a.at>d.gone OR c.last_heartbeat>d.gone UNION ${leased}`).all(now, now - CONNECTION_TTL).map(r => r.name));
+}
+
+// Keep tiers, capabilities and worker heartbeats. Only discovery owns the watched report.
+function clearWatched(db, name) {
+  db.prepare(`UPDATE agent_cards SET summary=NULL, meta_json=NULL,
+    host=CASE WHEN last_heartbeat IS NOT NULL THEN host END, harness=CASE WHEN last_heartbeat IS NOT NULL THEN harness END,
+    health=CASE WHEN last_heartbeat IS NOT NULL THEN health END
+    WHERE name=? AND json_extract(meta_json,'$.watched')=1`).run(name);
+}
+
+/** Only an explicit local connect can restore a scoped address after automatic cleanup.
+ * A tool call or a fresh process must never restore an address the owner took off the board. */
+export function registerConnection(db, name, scoped) {
+  tx(db, () => {
+    if (!scoped) {
+      register(db, name);
+      db.prepare(`UPDATE agents AS a SET status_json=json_remove(status_json,'$.mailbox') WHERE name=? AND ${fixed}`).run(name);
+      return;
+    }
+    const left = db.prepare('SELECT why FROM retired WHERE agent=?').get(name);
+    const row = db.prepare('SELECT gone, ignored FROM discovered WHERE name=?').get(name);
+    const automatic = left && (left.why === stopped && row?.gone != null || /^Nothing was heard from it for \d+ days$/.test(left.why));
+    if (row?.ignored || left && !automatic)
+      throw new MeshError('forbidden', 'This agent was disconnected. Restore it on the board before connecting.');
+    register(db, name);
+    db.prepare("UPDATE agents SET status_json=json_set(COALESCE(status_json,'{}'),'$.mailbox','messages-only') WHERE name=?").run(name);
+    if (row?.gone != null) clearWatched(db, name);
+    if (left) db.prepare('DELETE FROM retired WHERE agent=?').run(name);
+  });
+}
 
 /** One running program is known by its process id together with its start time, because the id alone is given to another program later. */
 const isSame = (row, agent) => row.harness === agent.harness && row.pid === agent.pid && sameStart(row.started, agent.started);
@@ -36,7 +79,7 @@ function nameFor(db, agent, reserved) {
 /** The card of an agent that nothing else reports on. Every agent can read a card, so it does not name a private project. */
 function writeCard(db, row, host, now, every) {
   const where = row.place ? ` in ${row.hidden ? 'a private project' : row.place}` : '', ended = row.gone !== null;
-  const doing = ended ? 'Its program was closed' : { working: `Working${where}`, waiting: `Waiting for an answer${where}` }[row.state] ?? (where ? `Open${where}` : 'Its program is running');
+  const doing = ended ? stopped : { working: `Working${where}`, waiting: `Waiting for an answer${where}` }[row.state] ?? (where ? `Open${where}` : 'Its program is running');
   const meta = { watched: true, now: { state: ended ? 'ended' : row.state, doing, at: iso(ended ? row.gone : row.state_at) }, running_since: iso(row.started), checked_at: iso(now), expected_by: iso(now + 3 * every) };
   db.prepare(`INSERT INTO agent_cards (name, host, harness, max_action_tier, health, summary, meta_json) VALUES (:name, :host, :harness, 0, 'ok', :summary, :meta) ON CONFLICT(name) DO UPDATE SET host = excluded.host, harness = CASE WHEN last_heartbeat > :fresh THEN harness ELSE excluded.harness END,
     summary = excluded.summary, meta_json = excluded.meta_json, health = CASE WHEN last_heartbeat > :fresh THEN health ELSE 'ok' END
@@ -54,11 +97,14 @@ export function syncRoster(db, found, { now = Date.now(), host = null, joinAfter
     const rows = db.prepare('SELECT * FROM discovered ORDER BY slot').all(), rowOf = new Map(), result = { joined: [], known: [], waiting: 0 };
     const away = db.prepare('SELECT 1 FROM retired WHERE agent = ?');
     for (const agent of found) { const row = rows.find(r => r.gone === null && isSame(r, agent)) ?? rows.find(r => isSame(r, agent)); if (row) rowOf.set(agent, row); } // An editor is only found while its agent is busy, so a process can be back after a while.
-    const kept = new Set(rowOf.values()), ended = [];
+    const kept = new Set(rowOf.values()), ended = [], independent = independentNames(db, now);
     for (const row of rows.filter(r => !kept.has(r))) {
       if (!row.name && !row.ignored) { db.prepare('DELETE FROM discovered WHERE id = ?').run(row.id); continue; } // It was never on the board, so there is nothing to keep.
       if (row.gone === null) db.prepare('UPDATE discovered SET gone = ? WHERE id = ?').run(row.gone = now, row.id);
-      if (row.name && !away.get(row.name)) writeCard(db, row, host, now, every);
+      if (row.name && !away.get(row.name)) {
+        if (independent.has(row.name)) clearWatched(db, row.name);
+        else writeCard(db, row, host, now, every);
+      }
       ended.push(row);
     }
     // Several exits can share a scan time. Prefer the process seen most recently, then the newest start and slot.
@@ -136,10 +182,14 @@ const retire = (db, name, why, now) => db.prepare('INSERT OR IGNORE INTO retired
 export function retireStopped(db, { now = Date.now(), after = 15 * MINUTE, quiet = 7 * DAY, keep = new Set(), known = new Set() } = {}) {
   return tx(db, () => db.prepare(`SELECT n.name, a.at, c.last_heartbeat AS beat, json_extract(c.meta_json, '$.checked_at') AS checked, d.id, d.gone FROM (SELECT name FROM agents UNION SELECT name FROM agent_cards) n
     LEFT JOIN agents a ON a.name = n.name LEFT JOIN agent_cards c ON c.name = n.name LEFT JOIN discovered d ON d.name = n.name
-    WHERE n.name NOT IN ('${OWNER}', '${SYSTEM}') AND ${active('n.name')} AND NOT EXISTS (SELECT 1 FROM tasks WHERE target = n.name AND state IN ('working', 'input_required'))`).all().filter(({ name, at, beat, checked, id, gone }) => {
-    if (keep.has(name) || id && gone === null || !id && known.has(name)) return false;
-    const life = Math.max(at ?? 0, beat ?? 0, id ? gone : Date.parse(checked) || 0); // A sensor can read the files of a program that is closed, so its report is no sign of life for one we can see.
-    return life > 0 && now - life >= (id ? after : quiet) && retire(db, name, id ? 'Its program was closed' : `Nothing was heard from it for ${Math.round(quiet / DAY)} days`, now);
+    WHERE n.name NOT IN ('${OWNER}', '${SYSTEM}') AND ${active('n.name')} AND NOT ${fixed}
+      AND NOT EXISTS (SELECT 1 FROM tasks WHERE target = n.name AND state IN ('working', 'input_required'))
+      AND n.name NOT IN (${leased})`).all(now, now - CONNECTION_TTL).filter(({ name, at, beat, checked, id, gone }) => {
+    // A later check-in belongs to the mailbox, independent of the old process.
+    const watched = id && !(gone != null && Math.max(at ?? 0, beat ?? 0) > gone);
+    if (keep.has(name) || id && gone === null || !watched && known.has(name)) return false;
+    const life = Math.max(at ?? 0, beat ?? 0, watched ? gone : Date.parse(checked) || 0); // A sensor can read the files of a program that is closed, so its report is no sign of life for one we can see.
+    return life > 0 && now - life >= (watched ? after : quiet) && retire(db, name, watched ? stopped : silent(quiet), now);
   }).map(({ name }) => name));
 }
 
@@ -155,5 +205,9 @@ export function rosterView(db, { now = Date.now(), joinAfter = 2 * MINUTE, auto 
 }
 
 /** What the owner's board adds to an agent that was found running. `connected` means that it has been in touch since it was started, so it can read its messages. */
-export const programs = db => new Map(db.prepare('SELECT d.*, a.at AS contact FROM discovered d LEFT JOIN agents a ON a.name = d.name WHERE d.name IS NOT NULL').all()
-  .map(d => [d.name, { id: d.id, harness: d.harness, label: d.label, place: d.place, since: iso(d.started), ended: d.gone === null ? null : iso(d.gone), connected: d.contact >= d.started }]));
+export function programs(db) {
+  const independent = independentNames(db);
+  return new Map(db.prepare('SELECT d.*, a.at AS contact FROM discovered d LEFT JOIN agents a ON a.name = d.name WHERE d.name IS NOT NULL').all()
+    .filter(d => d.gone === null || !independent.has(d.name))
+    .map(d => [d.name, { id: d.id, harness: d.harness, label: d.label, place: d.place, since: iso(d.started), ended: d.gone === null ? null : iso(d.gone), connected: d.contact >= d.started }]));
+}
