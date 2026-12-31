@@ -1,7 +1,7 @@
 // A private stdio connection to our own Codex App Server. Never attach to a desktop or a daemon.
-import { existsSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { resolve } from 'node:path';
+import { isAbsolute, join, relative, resolve, sep, toNamespacedPath } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { findCommand, killTree, spawnTree } from '../core/process.mjs';
@@ -20,18 +20,47 @@ const incompatible = () => new Error('Codex could not verify a message-only sess
 const refusal = () => new Error('This Codex thread is not the idle conversation created for this peer. Use --new to start a separate one.');
 const validId = id => typeof id === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id);
 
-function flags(servers) {
+function inside(root, path) {
+  const part = relative(toNamespacedPath(root), toNamespacedPath(path));
+  return !isAbsolute(part) && part !== '..' && !part.startsWith('..' + sep);
+}
+
+/** The desktop profile may authenticate an in-memory turn. On-disk conversations need their own login and state. */
+export function codexStorage({ home, persistent, saved }) {
+  const ordinary = resolve(homedir(), '.codex');
+  if (!persistent) {
+    if (saved) throw refusal();
+    const root = resolve(process.env.CODEX_HOME || ordinary);
+    return { root, ephemeral: true, env: { CODEX_HOME: root }, flags: [] };
+  }
+  const root = join(realpathSync.native(home), 'codex-sessions', 'profile');
+  const global = existsSync(ordinary) ? realpathSync.native(ordinary) : ordinary;
+  if (inside(global, root) || inside(root, global) || (existsSync(root) && realpathSync.native(root) !== root)) throw incompatible();
+  const sqlite = join(root, 'sqlite');
+  const auth = lstatSync(join(root, 'auth.json'), { throwIfNoEntry: false });
+  if (!auth) throw new Error('For --persistent, sign in separately with "codex login" using CODEX_HOME set to ' + root
+    + ' and CODEX_SQLITE_HOME set to ' + sqlite + '.');
+  if (!auth.isFile() || auth.nlink !== 1) throw incompatible();
+  for (const dir of [sqlite, join(root, 'sessions')]) {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    if (realpathSync.native(dir) !== dir) throw incompatible();
+  }
+  return { root, ephemeral: false, env: { CODEX_HOME: root, CODEX_SQLITE_HOME: sqlite },
+    flags: ['--config', 'sqlite_home=' + JSON.stringify(sqlite), '--config', 'cli_auth_credentials_store="file"'] };
+}
+
+function flags(servers, storage) {
   // TOML tables merge. Passing an empty table alone leaves the user's MCP servers enabled.
   const mcp = servers.map(name => JSON.stringify(name) + '={enabled=false}').join(',');
   return ['app-server', '--stdio', '--enable', 'skip_host_skill_discovery', ...codexMailFlags(profile),
-    '--config', 'notify=[]', '--config', 'mcp_servers={' + mcp + '}'];
+    '--config', 'notify=[]', '--config', 'mcp_servers={' + mcp + '}', '--config', 'history.persistence="none"', ...storage.flags];
 }
 
-function stdio(cwd, servers) {
+function stdio(cwd, servers, storage) {
   const [program, ...before] = findCommand('codex');
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
-    !/^(CODEX_(?!HOME$)|AGENTMESH_|MCP_|CLAUDE_|CLAUDECODE$)/i.test(name)));
-  const child = spawnTree(program, [...before, ...flags(servers)], { cwd, env, stdio: 'pipe' });
+    !/^(CODEX_(?!SQLITE_HOME$)|AGENTMESH_|MCP_|CLAUDE_|CLAUDECODE$|OPENAI_)/i.test(name)));
+  const child = spawnTree(program, [...before, ...flags(servers, storage)], { cwd, env: { ...env, ...storage.env }, stdio: 'pipe' });
   const pending = new Map(), closed = Promise.withResolvers();
   let sequence = 0, ended = false, onEvent, onDisconnect;
   function finish() {
@@ -69,7 +98,8 @@ function stdio(cwd, servers) {
     finally { clearTimeout(timer); pending.delete(id); }
   }
   async function config() {
-    await request('initialize', { clientInfo: { name: originator, version: '1.0.0' }, capabilities: { experimentalApi: true } });
+    const init = await request('initialize', { clientInfo: { name: originator, version: '1.0.0' }, capabilities: { experimentalApi: true } });
+    if (!init.codexHome || resolve(init.codexHome) !== storage.root) throw incompatible();
     emit({ method: 'initialized', params: {} });
     return (await request('config/read', { cwd })).config;
   }
@@ -140,7 +170,9 @@ function stdio(cwd, servers) {
   return { config, request, turn, close, alive: () => !ended };
 }
 
-function verifyConfig(config) {
+function verifyConfig(config, storage) {
+  if (config.history?.persistence !== 'none' || (!storage.ephemeral && (config.cli_auth_credentials_store !== 'file'
+      || !config.sqlite_home || resolve(config.sqlite_home) !== storage.env.CODEX_SQLITE_HOME))) throw incompatible();
   const policy = config.permissions?.[profile], fs = policy?.filesystem;
   if (config.default_permissions !== profile || policy?.extends || policy?.workspace_roots || policy?.network?.enabled !== false
       || fs?.[':workspace_roots'] !== 'read' || Object.keys(fs).some(k => k !== ':workspace_roots' && fs[k] != null)
@@ -152,9 +184,13 @@ function verifyConfig(config) {
 }
 
 // A saved id alone is not authorization to take over a session. Check provenance before resuming.
-export function ownedThread(thread, cwd, saved) {
-  if (!validId(thread?.id) || thread.originator !== originator || thread.cwd !== cwd || thread.ephemeral || thread.forkedFromId
+export function ownedThread(thread, cwd, saved, storage) {
+  if (!validId(thread?.id) || thread.originator !== originator || thread.cwd !== cwd || thread.ephemeral !== storage.ephemeral || thread.forkedFromId
       || thread.parentThreadId || thread.attachedToThreadId || !['idle', 'notLoaded'].includes(thread.status?.type)) throw refusal();
+  if (storage.ephemeral && (thread.path != null || saved)) throw refusal();
+  if (thread.path && !inside(join(storage.root, 'sessions'), thread.path)) throw refusal();
+  if (saved && (!thread.path || !existsSync(thread.path)
+      || toNamespacedPath(realpathSync.native(thread.path)) !== toNamespacedPath(resolve(thread.path)))) throw refusal();
   if (saved && (thread.id !== saved.id || thread.modelProvider !== saved.provider)) throw refusal();
 }
 
@@ -162,37 +198,40 @@ export function ownedTip(saved, tip) {
   if (!saved.lastTurn || tip?.id !== saved.lastTurn || !['completed', 'interrupted', 'failed'].includes(tip.status)) throw refusal();
 }
 
-export async function openCodex({ cwd, saved, tools, allowGlobalRules }) {
-  if ((await cliOutput(['codex'], ['--version'])).trim() !== 'codex-cli 0.169.0')
+export async function openCodex({ cwd, home, persistent, saved, tools, outgoing, allowGlobalRules }) {
+  const storage = codexStorage({ home, persistent, saved });
+  if ((await cliOutput(['codex'], ['--version'], { cwd, env: storage.env })).trim() !== 'codex-cli 0.169.0')
     throw new Error('Native Codex sessions require the verified Codex CLI 0.169.0. Other clients can use normal AgentMesh mail.');
-  const home = process.env.CODEX_HOME || resolve(homedir(), '.codex');
-  const globalRules = ['AGENTS.md', 'AGENTS.override.md'].map(name => resolve(home, name));
+  const globalRules = ['AGENTS.md', 'AGENTS.override.md'].map(name => resolve(storage.root, name));
   const consent = () => new Error('Codex loads your global instructions. Only add --allow-global-rules if this peer can share that context.');
   if (!allowGlobalRules && globalRules.some(existsSync)) throw consent();
   // This first connection inspects effective settings only. No thread or MCP connection is started.
-  const inventory = stdio(cwd, []);
+  const inventory = stdio(cwd, [], storage);
   let names;
   try { names = Object.keys((await inventory.config()).mcp_servers ?? {}); }
   finally { await inventory.close(); }
-  const app = stdio(cwd, names);
+  const app = stdio(cwd, names, storage);
   try {
-    verifyConfig(await app.config());
-    if (!(await app.request('account/read', {})).account) throw new Error('Sign in using codex login first.');
+    verifyConfig(await app.config(), storage);
+    const { account } = await app.request('account/read', {});
+    if (persistent && account?.type !== 'chatgpt') throw new Error('Sign in separately to the AgentMesh Codex profile with ChatGPT.');
+    if (!account) throw new Error('Sign in using codex login first.');
     const mcp = await app.request('mcpServerStatus/list', { detail: 'toolsAndAuthOnly', limit: 100 });
     if (mcp.nextCursor || mcp.data.some(server => Object.keys(server.tools).length)) throw incompatible();
     if (saved) {
       if (!validId(saved.id)) throw refusal();
       const { thread } = await app.request('thread/read', { threadId: saved.id });
-      ownedThread(thread, cwd, saved);
+      ownedThread(thread, cwd, saved, storage);
       const { data } = await app.request('thread/turns/list', { threadId: saved.id, itemsView: 'notLoaded', limit: 1 });
       ownedTip(saved, data[0]);
     }
     const policy = { cwd, runtimeWorkspaceRoots: [cwd], approvalPolicy: 'never', permissions: profile, developerInstructions: instructions };
     const settings = saved
       ? await app.request('thread/resume', { ...policy, threadId: saved.id, excludeTurns: true })
-      : await app.request('thread/start', { ...policy, environments: [], selectedCapabilityRoots: [], ephemeral: false, dynamicTools: tools });
+      : await app.request('thread/start', { ...policy, environments: [], selectedCapabilityRoots: [],
+        ephemeral: storage.ephemeral, dynamicTools: (outgoing || persistent) ? tools : [] });
     const { thread } = settings;
-    ownedThread(thread, cwd, saved);
+    ownedThread(thread, cwd, saved, storage);
     if (settings.activePermissionProfile?.id !== profile || settings.sandbox?.type !== 'readOnly' || settings.sandbox.networkAccess
         || settings.approvalPolicy !== 'never' || settings.cwd !== cwd || settings.runtimeWorkspaceRoots.some(x => x !== cwd)
         || settings.modelProvider !== 'openai' || (saved && settings.model !== saved.model)) throw incompatible();

@@ -21,7 +21,7 @@ const tools = [
 
 const string = { type: 'string' }, flag = { type: 'boolean' };
 export const sessionFlags = {
-  community: string, ask: string, key: string, title: string, once: flag, new: flag, 'allow-global-rules': flag,
+  community: string, ask: string, key: string, title: string, once: flag, persistent: flag, new: flag, 'allow-global-rules': flag,
 };
 
 export function sessionOptions(args, me) {
@@ -29,17 +29,18 @@ export function sessionOptions(args, me) {
     ? parseArgs({ args, allowPositionals: true, tokens: true, options: sessionFlags }) : args;
   const flags = tokens.filter(t => t.kind === 'option').map(t => t.name);
   if (new Set(flags).size !== flags.length || positionals.length !== 1 || [me, 'auto'].includes(positionals[0]) || (values.ask !== undefined && values.once)
-      || (values.ask === undefined && (values.key !== undefined || values.title !== undefined)))
-    throw new Error('Usage: agentmesh ' + (me === 'codex' ? 'codex' : 'claude') + '-session <peer> [--community room] [--once | --ask <question|-> [--key id] [--title title]] [--new]' + (me === 'codex' ? ' [--allow-global-rules]' : ''));
+      || (values.new && !values.persistent) || (values.ask === undefined && (values.key !== undefined || values.title !== undefined)))
+    throw new Error('Usage: agentmesh ' + (me === 'codex' ? 'codex' : 'claude') + '-session <peer> [--community room] [--once | --ask <question|-> [--key id] [--title title]] [--persistent [--new]]' + (me === 'codex' ? ' [--allow-global-rules]' : ''));
   if (values['allow-global-rules'] && me !== 'codex') throw new Error('Claude Code sessions always exclude global instructions.');
   if (values.key !== undefined && !/^[\w.:-]{1,120}$/.test(values.key)) throw new Error('Use a short, distinct request key.');
   if (values.title !== undefined && (!values.title.trim() || values.title.length > 160)) throw new Error('Use a short title.');
   return { peer: assertAgent(positionals[0]), community: assertName(values.community ?? 'general', 'Community'),
-    body: values.ask, title: values.title, key: values.key ?? randomUUID(), fresh: values.new, once: values.once, allowGlobalRules: values['allow-global-rules'] };
+    body: values.ask, title: values.title, key: values.key ?? randomUUID(), persistent: !!values.persistent,
+    fresh: values.new, once: values.once, allowGlobalRules: values['allow-global-rules'] };
 }
 
 // SQLite exclusive mode retains the writer lock across commits. A second listener cannot race the same thread.
-export function sessionStore(home, { peer, community, fresh }, me) {
+export function sessionStore(home, { peer, community, fresh, persistent }, me) {
   const base = join(realpathSync.native(home), me + '-sessions');
   const root = join(base, digest([me, peer, community]));
   const cwd = join(root, 'workspace'), file = join(root, 'owner.db');
@@ -52,13 +53,16 @@ export function sessionStore(home, { peer, community, fresh }, me) {
     throw new Error('Native sessions need a dedicated empty folder.');
   const db = new DatabaseSync(file);
   try {
-    db.exec('PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE; CREATE TABLE IF NOT EXISTS current (slot INTEGER PRIMARY KEY, id TEXT, model TEXT, provider TEXT, lastTurn TEXT); COMMIT');
-    if (fresh) db.exec('DELETE FROM current');
-    const saved = db.prepare('SELECT * FROM current WHERE slot=1').get();
+    db.exec('PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE');
+    // Default listeners use the file only as a lock. Do not read old bindings from desktop-backed builds.
+    if (!persistent) return { cwd, close: () => db.close() };
+    db.exec('CREATE TABLE IF NOT EXISTS retained (slot INTEGER PRIMARY KEY, id TEXT, model TEXT, provider TEXT, lastTurn TEXT); COMMIT');
+    if (fresh) db.exec('DELETE FROM retained');
+    const saved = db.prepare('SELECT * FROM retained WHERE slot=1').get();
     return {
       cwd, saved,
       save({ id, model, provider }, turnId) {
-        db.prepare('INSERT OR REPLACE INTO current VALUES(1,?,?,?,?)').run(id, model, provider, turnId);
+        db.prepare('INSERT OR REPLACE INTO retained VALUES(1,?,?,?,?)').run(id, model, provider, turnId);
       },
       close: () => db.close(),
     };
@@ -95,6 +99,7 @@ export function outgoing(db, who, { peer, body, title, key, community }, signal)
 // Codex supplies its turn id at acceptance, so even an interrupted turn can be verified on restart.
 // Claude Code supplies its durable id at completion.
 async function recordedTurn(app, store, prompt, { accepted, ...options }) {
+  if (!store.save) return app.turn(prompt, { ...options, accepted });
   let saved;
   const result = await app.turn(prompt, { ...options, accepted(id) {
     if (id) { store.save(app, id); saved = id; }
@@ -107,7 +112,9 @@ async function recordedTurn(app, store, prompt, { accepted, ...options }) {
 async function send(db, who, app, store, options, stop) {
   // Avoid spending a turn on an unavailable route. A retry can still recover an existing question.
   const route = routeFor(db, who, { to: options.peer, community: options.community });
-  if (route.status !== 'automatic' && !db.prepare('SELECT 1 FROM direct_asks WHERE sender=? AND retry_key=?').get(who.me, options.key))
+  const prior = db.prepare('SELECT request FROM direct_asks WHERE sender=? AND retry_key=?').get(who.me, options.key);
+  if (prior && !store.saved) throw new Error('That key belongs to an earlier session. Check question #' + prior.request + ' on the board.');
+  if (route.status !== 'automatic' && !prior)
     throw new Error('No immediate route to ' + options.peer + '. ' + route.reason);
   const signal = AbortSignal.any([stop, AbortSignal.timeout(240_000)]);
   const request = outgoing(db, who, options, signal);
@@ -180,7 +187,7 @@ export async function runLiveSession(me, openProvider, args, { home = meshHome()
     requireCommunity(db, me, options.community);
     requireCommunity(db, options.peer, options.community);
     store = sessionStore(home, options, me);
-    app = await openProvider({ cwd: store.cwd, saved: store.saved, tools, peer: options.peer, community: options.community,
+    app = await openProvider({ home, persistent: options.persistent, cwd: store.cwd, saved: store.saved, tools, peer: options.peer, community: options.community,
       outgoing: !!options.body, allowGlobalRules: options.allowGlobalRules });
     const who = { me, kind: me, binding: nativeKey(me, app.id) };
     if (controller.signal.aborted) return;

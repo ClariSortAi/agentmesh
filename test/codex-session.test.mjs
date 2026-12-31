@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { ownedThread, ownedTip } from '../src/drivers/codex-session.mjs';
+import { codexStorage, ownedThread, ownedTip } from '../src/drivers/codex-session.mjs';
 import { outgoing, sessionOptions, sessionStore } from '../src/drivers/live-session.mjs';
 
 const codex = args => sessionOptions(args, 'codex');
@@ -14,9 +14,12 @@ test('an explicit peer and a single mode are required, and no external thread id
   assert.equal(opts.peer, peer);
   assert.equal(opts.community, 'review');
   assert.equal(opts.once, true);
+  assert.equal(opts.persistent, false);
+  assert.equal(codex([peer, '--persistent']).persistent, true);
+  assert.equal(sessionOptions(['codex', '--persistent'], peer).persistent, true);
   assert.equal(opts.allowGlobalRules, undefined);
   for (const args of [[], ['codex'], ['owner'], ['auto'], ['*'], [peer, 'other'], [peer, '--ask', 'one', '--ask', 'two'],
-    [peer, '--thread', 'existing'], [peer, '--key', 'x'], [peer, '--once', '--ask', 'one'], [peer, '--community', '../']])
+    [peer, '--new'], [peer, '--thread', 'existing'], [peer, '--key', 'x'], [peer, '--once', '--ask', 'one'], [peer, '--community', '../']])
     assert.throws(() => codex(args));
   assert.throws(() => sessionOptions(['codex', '--allow-global-rules'], peer));
 });
@@ -24,9 +27,15 @@ test('an explicit peer and a single mode are required, and no external thread id
 test('--new forgets the previous conversation even if the listener exits before receiving anything', t => {
   const home = mkdtempSync(join(tmpdir(), 'mesh-conversation-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
-  const open = (...args) => sessionStore(home, codex([peer, ...args]), 'codex');
+  const open = (...args) => sessionStore(home, codex([peer, '--persistent', ...args]), 'codex');
   const initial = open();
   try { initial.save({ id: 'prior', model: 'prior', provider: 'openai' }, 'prior-turn'); } finally { initial.close(); }
+  const temporary = sessionStore(home, codex([peer]), 'codex');
+  try {
+    assert.equal(temporary.save, undefined);
+    assert.equal(temporary.saved, undefined);
+    assert.throws(() => open(), /already running/);
+  } finally { temporary.close(); }
   const resumed = open();
   try { assert.equal(resumed.saved.lastTurn, 'prior-turn'); } finally { resumed.close(); }
   for (const args of [['--new'], []]) {
@@ -60,13 +69,48 @@ test('the same peer has one writer, different rooms and agents have different wo
   assert.throws(() => sessionStore(home, options, 'codex'), /empty folder/);
 });
 
-test('resumption refuses desktop, busy, forked, mismatched and misplaced threads', () => {
+test('temporary Codex sessions require explicit in-memory status, no file and no stored id', () => {
+  const storage = codexStorage({});
+  assert.equal(storage.ephemeral, true);
+  assert.throws(() => codexStorage({ saved: {} }), /idle conversation/);
+  const thread = { id: 'cc08784a-a9f1-4b00-9e29-a30a05fc2108', ephemeral: true, path: null, originator: 'agentmesh_session',
+    cwd: 'private', status: { type: 'idle' } };
+  ownedThread(thread, thread.cwd, undefined, storage);
+  for (const mismatch of [{ ephemeral: undefined }, { ephemeral: false }, { path: 'saved.jsonl' }])
+    assert.throws(() => ownedThread({ ...thread, ...mismatch }, thread.cwd, undefined, storage), /idle conversation/);
+});
+
+test('persistent Codex sessions require a separate login and isolate both state directories', t => {
+  const home = realpathSync.native(mkdtempSync(join(tmpdir(), 'mesh-profile-')));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const options = { home, persistent: true };
+  assert.throws(() => codexStorage(options), /sign in separately/);
+  const root = join(home, 'codex-sessions', 'profile');
+  mkdirSync(root, { recursive: true });
+  const file = join(root, 'auth.json');
+  writeFileSync(file, '');
+  const storage = codexStorage(options);
+  assert.equal(storage.ephemeral, false);
+  assert.deepEqual(storage.env, { CODEX_HOME: root, CODEX_SQLITE_HOME: join(root, 'sqlite') });
+  linkSync(file, join(home, 'shared'));
+  assert.throws(() => codexStorage(options), /message-only/);
+});
+
+test('resumption refuses desktop, busy, forked, mismatched and misplaced threads', t => {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'mesh-profile-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const storage = { root, ephemeral: false };
+  mkdirSync(join(root, 'sessions'));
+  const path = join(root, 'sessions', 'thread.jsonl');
+  writeFileSync(path, '');
   const saved = { id: 'cc08784a-a9f1-4b00-9e29-a30a05fc2108', provider: 'openai' };
-  const thread = { id: saved.id, modelProvider: saved.provider, originator: 'agentmesh_session', cwd: 'private', status: { type: 'idle' } };
-  for (const mismatch of [{ id: 'other' }, { status: { type: 'active' } }, { originator: 'desktop' }, { cwd: 'another' },
+  const thread = { id: saved.id, path, ephemeral: false, modelProvider: saved.provider, originator: 'agentmesh_session', cwd: 'private', status: { type: 'idle' } };
+  ownedThread(thread, thread.cwd, saved, storage);
+  for (const mismatch of [{ id: 'other' }, { path: null }, { path: join(root, 'elsewhere') },
+    { status: { type: 'active' } }, { originator: 'desktop' }, { cwd: 'another' },
     { modelProvider: 'other' }, { ephemeral: true }, { forkedFromId: 'existing' }, { parentThreadId: 'existing' }, { attachedToThreadId: 'existing' }])
-    assert.throws(() => ownedThread({ ...thread, ...mismatch }, thread.cwd, saved), /idle conversation/);
-  assert.throws(() => ownedThread(thread, thread.cwd, { ...saved, id: 'different' }));
+    assert.throws(() => ownedThread({ ...thread, ...mismatch }, thread.cwd, saved, storage), /idle conversation/);
+  assert.throws(() => ownedThread(thread, thread.cwd, { ...saved, id: 'different' }, storage));
 });
 
 test('a model cannot redirect a request, change the question, acknowledge ahead, or use an unrelated tool', async () => {
