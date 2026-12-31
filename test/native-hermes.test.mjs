@@ -5,10 +5,10 @@ import { hermesReply, hermesReplyReader } from '../src/drivers/native-hermes.mjs
 const build = 'Hermes Agent v1.0.7+1512.g0d5dd17 (2026.9.24) · stable · local 0d5dd178f2ae';
 const status = '  Model:        gpt-test\n  Provider:     ChatGPT or Codex Subscription\n  Providers:    Other\n';
 const loggedIn = 'openai-codex: logged in\n';
-const reply = { replyOnly: true, action_tier: 0, target_mode: 'fresh', workspace: null };
+const reply = { replyOnly: true, action_tier: 0, target_mode: 'fresh', workspace: null, prompt: 'Review this.' };
 
 function client({ settings, version = build, current = status, auth = loggedIn } = {}) {
-  return hermesReply({ settings, probe: async (command, args) => {
+  return hermesReply({ settings: { tier: 0, repliesOnly: true, ...settings }, probe: async (command, args) => {
     assert.deepEqual(command, ['hermes']);
     if (args[0] === '--version') return version;
     if (args[0] === 'status') return current;
@@ -25,7 +25,6 @@ test('Hermes accepts only the verified native CLI and a signed-in, explicitly se
   assert.equal(await driver.signedIn(), true);
   assert.equal(await driver.replyAvailable(build.replace('1512', '1513')), false);
   assert.equal(await driver.replyAvailable(build.replace('0d5dd178f2ae', 'unknown')), false);
-  assert.equal(await client({ settings: { command: ['hermes', '--profile', 'another'] } }).replyAvailable(), false);
   assert.equal(await client({ settings: { model: 'other' } }).signedIn(), false);
   assert.equal(await client({ current: status.replace('gpt-test', 'auto') }).signedIn(), false);
   assert.equal(await client({ current: status + status }).signedIn(), false);
@@ -33,11 +32,22 @@ test('Hermes accepts only the verified native CLI and a signed-in, explicitly se
   assert.equal(await client({ auth: 'openai-codex: logged out' }).signedIn(), false);
 });
 
+test('Hermes requires explicit tier-zero reply settings and the native command', async () => {
+  for (const settings of [{ command: ['hermes', '--profile', 'another'] }, { command: ['other'] }, { tier: 1 },
+    { tier: undefined }, { repliesOnly: false }, { repliesOnly: undefined }]) {
+    const driver = client({ settings });
+    assert.equal(await driver.replyAvailable(), false);
+    assert.equal(await driver.signedIn(), false);
+    await assert.rejects(driver.start(reply), /reply-only/);
+  }
+});
+
 test('a task, resume, unauthenticated launch or unrecognized upgrade cannot start Hermes', async () => {
   const driver = client();
   await assert.rejects(driver.start(reply), /reply-only/);
   await driver.signedIn();
-  for (const invalid of [{ replyOnly: false }, { target_mode: 'worktree' }, { action_tier: 1 }, { workspace: '.' }, { session_id: 'old' }])
+  for (const invalid of [{ replyOnly: false }, { target_mode: 'worktree' }, { action_tier: 1 }, { workspace: '.' }, { session_id: 'old' },
+    { reply: 'more' }, { prompt: ' ' }, { prompt: undefined }])
     await assert.rejects(driver.start({ ...reply, ...invalid }), /reply-only/);
   await assert.rejects(driver.resume(reply, 'new'), /reply-only/);
   const upgraded = client({ version: 'Hermes Agent v2' });

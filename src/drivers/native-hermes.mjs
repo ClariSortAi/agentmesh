@@ -2,7 +2,7 @@
 // With this build, --toolsets= can implicitly add x_search when an xAI account is present.
 // context_engine is an explicit selection. The built-in safe-mode compressor has zero tools.
 import { stripVTControlCharacters } from 'node:util';
-import { Refused, cliDriver, cliOutput, taskPrompt } from './interface.mjs';
+import { Refused, cliDriver, cliOutput } from './interface.mjs';
 
 const provider = 'openai-codex';
 const verified = /^Hermes Agent v1\.0\.7\+1512\.g0d5dd17 \(2026\.9\.24\).*\blocal 0d5dd178f2ae\s*$/;
@@ -38,11 +38,12 @@ export function hermesReplyReader(model) {
 }
 
 export function hermesReply({ settings = {}, home, probe = cliOutput }) {
-  const command = settings.command ?? ['hermes'];
+  const command = ['hermes'];
+  const configured = settings.tier === 0 && settings.repliesOnly === true && !settings.command;
   let model;
   const refuse = () => { throw new Refused('Hermes requires a supported, signed-in reply-only worker'); };
   const replyAvailable = async version => {
-    if (command.length !== 1 || process.env.HERMES_TUI_GATEWAY_URL) return false;
+    if (!configured || process.env.HERMES_TUI_GATEWAY_URL) return false;
     try {
       const detail = version ?? (await probe(command, ['--version'])).trim().split(/\r?\n/, 1)[0];
       return verified.test(detail);
@@ -54,7 +55,7 @@ export function hermesReply({ settings = {}, home, probe = cliOutput }) {
       if (!model || task.replyOnly !== true || session || reply) refuse();
       const clean = Object.fromEntries(Object.keys(process.env).filter(name => /^HERMES_(?!HOME$)/i.test(name)).map(name => [name, undefined]));
       return {
-        reader: hermesReplyReader(model), input: taskPrompt(task),
+        reader: hermesReplyReader(model), input: task.prompt,
         args: ['chat', '--oneshot', '--safe-mode', '--ignore-rules', '--ignore-user-config', '--quiet', '--format', 'stream-json',
           '--provider', provider, '--model', model, '--reasoning', 'low', '--source', 'tool', '--max-turns', '1',
           '--toolsets=context_engine', '--query-file', '-'],
@@ -68,14 +69,14 @@ export function hermesReply({ settings = {}, home, probe = cliOutput }) {
     replyAvailable,
     async start(task) {
       // Reject task launches before the shared driver can create a worktree. Check for upgrades since the heartbeat.
-      if (task.replyOnly !== true || task.action_tier !== 0 || task.target_mode !== 'fresh' || task.workspace || task.session_id
-          || !model || !await replyAvailable()) refuse();
+      if (!configured || task?.replyOnly !== true || task.action_tier !== 0 || task.target_mode !== 'fresh' || task.workspace || task.session_id
+          || task.reply || typeof task.prompt !== 'string' || !task.prompt.trim() || !model || !await replyAvailable()) refuse();
       return driver.start(task);
     },
     resume: async () => refuse(),
     async signedIn() {
       model = null;
-      if (command.length !== 1 || process.env.HERMES_TUI_GATEWAY_URL) return false;
+      if (!configured || process.env.HERMES_TUI_GATEWAY_URL) return false;
       try {
         const selected = currentModel(await probe(command, ['status']));
         if (!selected || settings.model && selected !== settings.model) return false;
