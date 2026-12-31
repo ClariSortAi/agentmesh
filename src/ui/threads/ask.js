@@ -51,7 +51,8 @@ function requestPrompt(sender,request) {
     'with the same id and received set to reply.id. Never post to the room as a fallback.';
 }
 function askInHarness(agents,{from='owner',to='',re=null,check=false}={}) {
-  const ranked=agents.filter(a=>!isClosed(a)&&a.name!=='owner'&&a.name!=='agentmesh').sort(orderAgents);
+  const available=rows=>rows.filter(a=>!isClosed(a)&&a.name!=='owner'&&a.name!=='agentmesh').sort(orderAgents);
+  let ranked=available(agents);
   const caller=el('select'),callee=el('select');caller.id='caller';callee.id='callee';
   fillAgents(caller,ranked.filter(a=>ownerStatus(a)!=='blocked'),from,{sender:true});
   fillAgents(callee,ranked,to,{byRoute:from==='owner'});
@@ -102,20 +103,39 @@ function askInHarness(agents,{from='owner',to='',re=null,check=false}={}) {
       (re?'Anyone in the original room can read this reply.':'Everyone in the general room can read this request.');
     prompt.textContent=review.hidden?'':work?checkPrompt(sender,target,text,project.value.trim(),version.value.trim(),criterion.value.trim(),key):requestPrompt(sender,request());
   }
-  async function preview(){
+  function connectionHelp(a){
+    const more=el('a','source',ic('arrow-up-right'),'Connections in new tab');
+    more.href='/#connect';more.target='_blank';more.rel='noopener';
+    const retry=btn('plain','Check again');retry.id='checkRoute';retry.onclick=()=>preview(true);
+    const step=a&&connectionStep(a);
+    const manual=!step&&a&&needsConnection(a)&&/^[a-z0-9][a-z0-9-]{0,31}$/.test(a.name);
+    return el('details','askConnect',el('summary','','Connect agents'),
+      step||(manual?div('connectionStep',p('Follow the setup instructions from this command. Restart the agent and have it check its inbox.'),
+        el('code','snippet','agentmesh connect '+a.name)):p('Choose another session or check the agent’s connection.')),
+      div('dialogActions',more,retry));
+  }
+  async function preview(refresh=false){
     const ticket=++serial,sender=caller.value,target=callee.value;
     route=null;routeBox.replaceChildren();update();
     if(!sender||!target||sender===target)return;
-    const a=chosen(target);
-    if((!owner()&&(!chosen(sender)||ownerStatus(chosen(sender))==='blocked'))||!a){
-      const connect=btn('plain','Connect agents');connect.onclick=()=>roster();
-      routeBox.append(deliveryLabel('blocked'),p('A selected agent is unavailable. Choose an open session.'),connect);
-      return;
-    }
-    const query=new URLSearchParams({to:target});
-    if(!owner())query.set('source',sender);
     routeBox.append(p('Checking delivery…'));
     try{
+      if(refresh){
+        const data=await api('/api/agents');
+        if(ticket!==serial||!pane.isConnected)return;
+        ranked=available(data.agents);
+        fillAgents(caller,ranked.filter(a=>ownerStatus(a)!=='blocked'),sender,{sender:true});
+        fillAgents(callee,ranked,target,{byRoute:owner()});
+      }
+      const a=chosen(target);
+      const badSender=!owner()&&(!chosen(sender)||ownerStatus(chosen(sender))==='blocked');
+      if(badSender||!a){
+        routeBox.replaceChildren(deliveryLabel('blocked'),p('The selected '+(badSender?'sender':'recipient')+' is unavailable.'),
+          connectionHelp(badSender?chosen(sender):a));
+        return;
+      }
+      const query=new URLSearchParams({to:target});
+      if(!owner())query.set('source',sender);
       const result=await api('/api/route?'+query);
       if(ticket!==serial||!pane.isConnected)return;
       if(!Object.hasOwn(delivery,result.status))throw Error('The hub returned an unknown delivery method.');
@@ -124,14 +144,11 @@ function askInHarness(agents,{from='owner',to='',re=null,check=false}={}) {
       const reason=mailbox?'The recipient must check its work inbox. Keep the sending session open.':
         route.reason+(route.retryAt?' Retry after '+moment(route.retryAt)+'.':'');
       routeBox.replaceChildren(deliveryLabel(mailbox?'check-in':route.status),p(reason));
-      if(route.status==='blocked'){
-        const connect=btn('plain','Connect agents');connect.onclick=()=>routeHelp(a);
-        routeBox.append(connect);
-      }
+      if(route.status==='blocked')routeBox.append(connectionHelp(a));
     }catch(err){
       if(ticket!==serial||!pane.isConnected)return;
       route=null;
-      const retry=btn('plain','Retry');retry.onclick=preview;
+      const retry=btn('plain','Retry');retry.onclick=()=>preview(true);
       routeBox.replaceChildren(p(err.message),retry);
     }
     update();

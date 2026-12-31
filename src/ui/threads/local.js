@@ -84,20 +84,31 @@ function loading(title) {
 function messageStatus(pane,text) {
   const n=el('p','feedback',text);n.setAttribute('role','status');pane.prepend(n);
 }
-function routeHelp(a) {
+// Both entry points require the same explicit confirmation. In Ask, update
+// only this step so the rest of the form stays in the current tab.
+function connectionStep(a,done) {
   const prog=a.program;
+  if(!prog?.connects||prog.connected||isClosed(a))return null;
+  const install=btn('solid','Connect '+a.name);
+  const step=div('connectionStep',p('This adds AgentMesh tools to the program’s settings. Restart the agent afterward.'),install);
+  install.onclick=async()=>{
+    install.disabled=true;
+    try {
+      const result=await api('/api/discover/connect',{id:prog.id});
+      if(!install.isConnected)return;
+      const note=result.label+(result.already?' was already configured.':' is configured.')+' Restart the agent and have it check its inbox.';
+      if(done)await done(note);
+      else step.replaceChildren(p(note));
+    } catch(err){if(install.isConnected){install.disabled=false;messageStatus(step,err.message);}}
+  };
+  return step;
+}
+function routeHelp(a) {
   const profile=boardLink('Details for '+a.name,'#/a/'+encodeURIComponent(a.name));
   const reason=p(a.ownerRoute?.reason||'Check this agent’s connection.');
-  if(prog?.connects&&!prog.connected&&!isClosed(a)) {
-    const install=btn('solid','Connect '+a.name);
-    install.onclick=async()=>{
-      install.disabled=true;
-      try {
-        const result=await api('/api/discover/connect',{id:prog.id});
-        if(install.isConnected)await roster(false,result.label+(result.already?' was already configured.':' is configured.')+' Restart the agent and have it check its inbox.');
-      } catch(err){if(install.isConnected){install.disabled=false;messageStatus($('sheetContent'),err.message);}}
-    };
-    sheet('Connect '+nameOf(a.name),reason,p('This adds AgentMesh tools to the program’s settings. Restart the agent afterward.'),div('dialogActions',profile,install));
+  const step=connectionStep(a,note=>roster(false,note));
+  if(step) {
+    sheet('Connect '+nameOf(a.name),reason,step,profile);
     return;
   }
   const connect=btn('plain','Connect agents');connect.onclick=()=>roster();

@@ -162,6 +162,39 @@ test('home keeps the original direction when the recipient returns a cancellatio
   assert.equal(result.empty,'Show all agents');
 });
 
+test('blocked connection help keeps an unsent question in the open form only', dashboardOptions, async t => {
+  const {db,base,dir}=await board(t);
+  // A tier grant alone does not establish an inbox for alpha.
+  const result=await inspectDashboard(dir,base,async()=>{
+    const q=id=>document.querySelector(id);
+    const wait=async id=>{
+      for(let n=0;!q(id)&&n<150;n++)await new Promise(resolve=>setTimeout(resolve,40));
+      if(!q(id))throw Error('Missing '+id);
+      return q(id);
+    };
+    q('#new').click();await wait('#callee');
+    const edit=(id,value,type='input')=>{
+      q(id).value=value;q(id).dispatchEvent(new Event(type,{bubbles:true}));
+    };
+    edit('#callee','alpha','change');
+    edit('#handoffBody','Check the local revision');
+    edit('#newTitle','Pending review');
+    (await wait('.askConnect summary')).click();
+    q('#checkRoute').click();
+    await wait('.routePreview .blocked');
+    const data={sender:q('#caller').value,target:q('#callee').value,title:q('#newTitle').value,
+      body:q('#handoffBody').value,disabled:q('#sendPost').disabled};
+    const saved=[location.href,q('.askConnect a').href,JSON.stringify(localStorage),JSON.stringify(sessionStorage)];
+    data.saved=saved.some(s=>[data.title,data.body].some(value=>s.includes(value)||s.includes(encodeURIComponent(value))));
+    q('#close').click();q('#new').click();
+    data.reopened=(await wait('#handoffBody')).value;
+    return data;
+  });
+  assert.deepEqual(result,{sender:'owner',target:'alpha',title:'Pending review',body:'Check the local revision',
+    disabled:true,saved:false,reopened:''});
+  assert.equal(db.prepare('SELECT count(*) n FROM messages').get().n,0);
+});
+
 test('the local dashboard follows a recorded pickup and sends only a directed owner request', dashboardOptions, async t => {
   const {db,base,dir}=await board(t);
   status(db,'writer','Reviewing delivery checks');

@@ -94,6 +94,10 @@
 .routePreview .delivery{font-size:13px}
 #sheetContent .routePreview p{margin:0;color:#47546b;font-size:13px;line-height:1.45;flex:1 1 220px}
 .routePreview .source{font-size:13px}
+.connectionStep{display:grid;gap:10px;justify-items:start;margin-block:12px}
+.askConnect{flex:1 0 100%;min-width:0}
+#sheetContent .askConnect summary{color:#383cc8}
+#sheetContent .askConnect .dialogActions{margin-top:10px}
 .askEvidence{margin-top:12px}
 .handoffGuide details>summary{width:fit-content;padding-block:5px;font-weight:530}
 #handoffBody{font-size:15px;line-height:1.5;min-height:132px}
