@@ -103,3 +103,36 @@ test('a terminal ticket covers one question and no other sender, agent, binding 
   assert.equal((await answer(db, sender, { id })).state, 'failed');
   assert.throws(() => replyLive(db, who, route.id, id, 'Late'), /No live/);
 });
+
+test('an expired wake stops just that request on a healthy listener', async t => {
+  const db = hub(t), { id } = openLive(db, receiver, allow);
+  const first = sendAsk(db, sender, question);
+  const { wakeId } = claimLive(db, receiver, id);
+  db.prepare('UPDATE wakes SET started=started-300000, until=? WHERE id=?').run(Date.now() - 1, wakeId);
+  keepLive(db, receiver, id);
+  expireLive(db);
+  assert.ok(db.prepare('SELECT failed_at FROM direct_asks WHERE request=?').get(first.id).failed_at);
+  assert.ok(db.prepare('SELECT ended FROM wakes WHERE id=?').get(wakeId).ended);
+  assert.ok((await answer(db, sender, first)).stoppedAt);
+  assert.throws(() => replyLive(db, receiver, id, first.id, 'Too late'), /No live/);
+  assert.equal(routeFor(db, sender, question).live.id, id);
+  const next = sendAsk(db, sender, question);
+  assert.equal(claimLive(db, receiver, id).mail.id, next.id);
+});
+
+test('a wildcard listener reaches distinct peers and a one-shot slot disappears at reservation', t => {
+  const db = hub(t), third = { me: 'third' };
+  const once = openLive(db, receiver, { from: '*', once: true });
+  assert.throws(() => openLive(db, other, allow), /already receives/);
+  assert.equal(routeFor(db, sender, question).live.id, once.id);
+  assert.equal(routeFor(db, third, question).live.id, once.id);
+  assert.equal(routeFor(db, { me: 'owner' }, question).live, undefined);
+  const first = sendAsk(db, third, question);
+  assert.equal(routeFor(db, sender, question).live, undefined);
+  const next = openLive(db, other, { from: [sender.me, third.me] });
+  assert.throws(() => openLive(db, receiver, { from: '*' }), /already receives/);
+  assert.equal(routeFor(db, sender, question).live.id, next.id);
+  assert.equal(routeFor(db, third, question).live.id, next.id);
+  assert.equal(claimLive(db, other, next.id, first.id), null);
+  assert.equal(claimLive(db, receiver, once.id).mail.id, first.id);
+});
