@@ -47,12 +47,17 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
-      - name: Pack it and take its notes from the changelog
+      - name: Package the release and extract its changelog
         run: |
           npm pack
           sha256sum *.tgz > SHA256SUMS.txt
           awk -v version="${GITHUB_REF_NAME#v}" '/^## /{on = ($2 == version); next} on' CHANGELOG.md > notes.md
           test -s notes.md
+      - name: Start the exact package that will be attached to the release
+        run: |
+          npm install --prefix "$RUNNER_TEMP/install" --no-save --ignore-scripts --no-audit --no-fund ./*.tgz
+          node scripts/check-package.mjs "$RUNNER_TEMP/install/node_modules/@clarisortai/agentmesh"
+          sha256sum -c SHA256SUMS.txt
       - env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" --verify-tag --title "AgentMesh $GITHUB_REF_NAME" --notes-file notes.md *.tgz SHA256SUMS.txt

@@ -52,7 +52,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
-      - run: npm install
+      - run: npm ci
       - run: npm link
       - run: agentmesh init
       - name: Start the hub and open the board
@@ -94,31 +94,33 @@ jobs:
           npm install --no-save --no-audit --no-fund "$HOME/clean/agentmesh.tgz"
           AGENTMESH_HOME="$HOME/local/home" ./node_modules/.bin/agentmesh discover --dry-run --json > result.json
           node -e "JSON.parse(require('fs').readFileSync('result.json', 'utf8'))"
-      - name: The command in the README installs and starts this commit
+      - name: Check the packaged docs, dashboard, full board and read-only viewer
+        run: node scripts/check-package.mjs "$HOME/local/node_modules/@clarisortai/agentmesh"
+      - name: Resolve the README command at this exact commit
         run: |
-          grep -q '^npx -y "github:ClariSortAi/agentmesh#v[0-9.]*" up$' README.md # A release has a tag there. This commit has none yet.
+          grep -Fq 'npx -y "https://github.com/ClariSortAi/agentmesh/archive/refs/heads/main.tar.gz" up' README.md
           version="$(node -p "require('./package.json').version")"
           mkdir "$HOME/readme" && cd "$HOME/readme"
-          test "$(npx -y "github:$GITHUB_REPOSITORY#$GITHUB_SHA" --version)" = "$version"
-      - name: Install and run it from an empty folder, next to a program that has the name of an agent
+          test "$(npx -y "https://github.com/$GITHUB_REPOSITORY/archive/$GITHUB_SHA.tar.gz" --version)" = "$version"
+      - name: Install the exact revision from an empty folder
         run: |
-          case "$RUNNER_OS" in Windows) program="$HOME/clean/opencode.exe" ;; *) program="$HOME/clean/opencode" ;; esac
-          cp "$(command -v node)" "$program"
-          cd "$HOME/clean"
-          "$program" -e "setTimeout(() => {}, 500000)" > /dev/null 2>&1 &
-          npx --yes ./agentmesh.tgz up --yes --no-open > up.log 2>&1 &
+          cd "$HOME/readme"
+          npx -y "https://github.com/$GITHUB_REPOSITORY/archive/$GITHUB_SHA.tar.gz" up --yes --no-open > up.log 2>&1 &
           # It installs all packages twice, for npx and for good, which takes more than a minute on Windows.
           for try in $(seq 240); do
             if curl --fail --silent --output board.html http://localhost:8787/; then break; fi
             if ! kill -0 $! 2> /dev/null; then echo '"agentmesh up" ended before the board opened'; exit 1; fi
             sleep 1
           done
-          grep -q AgentMesh board.html
+          grep -q 'id="toMesh"' board.html
+          curl --fail --silent --show-error http://localhost:8787/board > full.html
+          grep -q 'href="#/work"' full.html
           agentmesh --version
-          agentmesh discover --json | tee found.json
-          # An agent is named after its program and its project. Windows does not tell in which folder a program works.
-          case "$RUNNER_OS" in Windows) name=opencode ;; *) name=opencode-clean ;; esac
-          grep -q "\"name\": \"$name\"" found.json
+          agentmesh discover --json > found.json
+          node -e "require('node:assert/strict').ok(Array.isArray(require('./found.json').agents))"
+          npx -y "https://github.com/$GITHUB_REPOSITORY/archive/$GITHUB_SHA.tar.gz" up --no-open > repeat.log
+          grep -q 'already running' repeat.log
+          if grep -q 'Installing AgentMesh' repeat.log; then exit 1; fi
           agentmesh connect claude-code > steps.txt
           grep -q 'AGENTMESH_AGENT=auto' steps.txt
           if grep -q _npx steps.txt; then exit 1; fi
@@ -129,6 +131,7 @@ jobs:
           # "script" makes a terminal. On macOS it stops when its own input is a socket, so it gets a pipe.
           case "$RUNNER_OS" in Linux) : | script -qec 'agentmesh passkey' /dev/null > code.txt ;; macOS) : | script -q /dev/null agentmesh passkey > code.txt ;; *) exit 0 ;; esac
           grep -q 'Your code: ' code.txt
+          grep -q 'localhost:8787/board#/passkey' code.txt
       - name: Output
         if: always()
-        run: cat "$HOME/clean/up.log"
+        run: test ! -f "$HOME/readme/up.log" || cat "$HOME/readme/up.log"

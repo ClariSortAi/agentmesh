@@ -24,6 +24,17 @@ export async function boardDom(browser, flags, url) {
   const exit = once(child, 'exit');
   const [, , , input, output] = child.stdio;
   const messages = replies(output);
+  // Events can arrive before the reply to Page.navigate. Retain document readiness
+  // by loader so the initial about:blank can never satisfy the board wait.
+  const ready = new Set();
+  async function receive() {
+    const { value, done } = await messages.next();
+    if (done) throw new Error('Chromium exited during ' + stage + '\n' + errors);
+    if (value.method === 'Page.lifecycleEvent' && value.params.name === 'DOMContentLoaded') {
+      ready.add(value.params.loaderId);
+    }
+    return value;
+  }
   const timer = setTimeout(() => {
     output.destroy(new Error('Chromium timeout during ' + stage + '\n' + errors));
   }, 22_000);
@@ -33,8 +44,7 @@ export async function boardDom(browser, flags, url) {
     await new Promise((resolve, reject) => input.write(JSON.stringify({ id, method, params, sessionId }) + '\0',
       error => error ? reject(error) : resolve()));
     while (true) {
-      const { value, done } = await messages.next();
-      if (done) throw new Error('Chromium exited during ' + method + '\n' + errors);
+      const value = await receive();
       if (value.id !== id) continue;
       if (value.error) throw new Error(method + ': ' + value.error.message);
       return value.result;
@@ -44,8 +54,13 @@ export async function boardDom(browser, flags, url) {
     const { targetId } = await send('Target.createTarget', { url:'about:blank' });
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
     const page = (method, params) => send(method, params, sessionId);
-    const { errorText } = await page('Page.navigate', { url });
-    if (errorText) throw new Error('Board navigation failed: ' + errorText);
+    await page('Page.enable');
+    await page('Page.setLifecycleEventsEnabled', { enabled: true });
+    const { errorText, loaderId } = await page('Page.navigate', { url });
+    if (errorText || !loaderId) throw new Error('Board navigation failed: ' + (errorText ?? 'missing loader'));
+    stage = 'board document';
+    while (!ready.has(loaderId)) await receive();
+    await page('Page.bringToFront');
     // The board applies names and discovery labels together. Check readiness
     // and take the snapshot in one read so no node ID crosses a navigation.
     while (true) {
