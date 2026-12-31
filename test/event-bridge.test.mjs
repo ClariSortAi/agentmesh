@@ -240,6 +240,25 @@ test('renewals reuse a verified slot, cap the lease, and keep serving a permitte
   } finally { receiver.stop(); }
 });
 
+test('an immediate refresh after lease loss acquires one working slot and cancels recovery', async t => {
+  const {db,home} = fixture(t), cfg = config(), store = subscriptionFile(home,cfg);
+  const input = target();
+  const row = { ...filterSubscription(input,cfg), verified:Date.now(), until:Date.now()+20000 };
+  store.save(row);
+  const receiver = eventReceiver(db,cfg,store);
+  try {
+    const slots = () => db.prepare('SELECT id,expires FROM live_sessions WHERE closed IS NULL').all();
+    const original = slots()[0];
+    db.prepare('UPDATE live_sessions SET expires=0 WHERE id=?').run(original.id);
+    assert.equal((await receiver.subscribe(input)).id,row.id);
+    const [renewed] = slots();
+    assert.ok(renewed.expires>Date.now());
+    assert.notEqual(renewed.id,original.id);
+    assert.equal((await receiver.subscribe(input)).id,row.id);
+    assert.deepEqual(slots().map(s=>s.id),[renewed.id]);
+  } finally { receiver.stop(); }
+});
+
 test('a leftover lease delays restart without stealing the old slot or disabling the new one', async t => {
   const {db,home} = fixture(t), cfg = config(), store = subscriptionFile(home,cfg);
   const row = { ...filterSubscription(target(),cfg),verified:Date.now(),until:Date.now()+30000 };

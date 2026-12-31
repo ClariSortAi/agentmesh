@@ -193,13 +193,26 @@ export function eventReceiver(db, config, store) {
       row.until = Date.now()+row.ttl;
       const entry = tx(db,() => {
         if (!permitted(row)) throw expired();
-        const slot = active ?? attach(row);
-        if (active) renewLease(slot,row);
+        let slot = active;
+        if (slot) {
+          try { renewLease(slot,row); }
+          catch (e) {
+            if (e.code !== 'not_found') throw e;
+            closeLive(db,slot.who,slot.slot);
+            slot = undefined;
+          }
+        }
+        slot ??= attach(row);
         store.save(row);
         return slot;
       });
+      if (active && entry !== active) active.cancel.abort();
+      // The old lease may have lapsed while verification was in flight.
+      // A successful refresh owns the slot and supersedes any pending restore.
+      restoring = undefined;
       entry.row = row;
       active = entry;
+      renew = Date.now()+5000;
       return { id:row.id,refreshBefore:new Date(row.until).toISOString(),cursor:null,truncated:false };
     } finally { verifying = undefined; }
   }
@@ -270,7 +283,7 @@ export function eventReceiver(db, config, store) {
     try {
       const now = Date.now();
       if (restoring) {
-        if (now < renew) return;
+        if (verifying || now < renew) return;
         // A previous process may have left a 30 s lease. Wait for release
         // without stealing it or reactivating a canceled subscription.
         renew = now+2000;
