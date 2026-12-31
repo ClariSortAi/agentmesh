@@ -3,7 +3,7 @@
 import { lstatSync, readFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { MeshError, tx } from '../core/db.mjs';
-import { readThread } from '../core/forum.mjs';
+import { readThread, touch } from '../core/forum.mjs';
 import { claimLive, closeLive, failLive, keepLive, openLive, readLive, replyLive } from '../core/live.mjs';
 
 const me = 'grok-bot', kind = 'grok-webhook';
@@ -91,6 +91,7 @@ export function grokRequest(db, actor, request, reply) {
   }
   return tx(db, () => {
     readLive(db, who, row.live_id, request);
+    touch(db, actor);
     const { thread, messages } = readThread(db, actor, request);
     return { delivery: kind, thread, messages: [messages[0]] };
   });

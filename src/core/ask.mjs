@@ -19,7 +19,12 @@ export function routeFor(db, { me, binding }, { to, community = 'general' }) {
 
 // Native sessions use stable transport IDs. A messages-only connection is
 // intentionally narrower: restarting it does not grant access to older mail.
-const stableBinding = who => ['claude-code', 'codex', 'messages-only'].includes(who.kind) ? who.binding : null;
+function stableBinding(who) {
+  if (!['claude-code', 'codex', 'messages-only'].includes(who.kind)) return null;
+  if (typeof who.binding !== 'string' || !/^[a-f0-9]{64}$/.test(who.binding))
+    throw new MeshError('forbidden', 'Use the original AgentMesh connection.');
+  return who.binding;
+}
 
 export function sendAsk(db, who, { to, body, title, community = 'general', key, expected }) {
   const { me, binding, proven = false } = who;
@@ -72,6 +77,7 @@ function lookup(db, who, id) {
     LEFT JOIN wakes w ON w.id=d.wake_id
     LEFT JOIN ingested_keys k ON k.key='wake:'||q.recipient||':'||q.id
     LEFT JOIN messages a ON ${matching}
+      AND (d.live_id IS NULL OR EXISTS (SELECT 1 FROM message_sessions b2 WHERE b2.post=a.id AND b2.binding=l.binding))
     WHERE d.request=:id AND d.sender=:me AND q.sender=:me AND ${visible('q')}
     ORDER BY a.id LIMIT 1`).get({ me: who.me, id, now: Date.now() });
   if (!row || ((row.binding || who.kind === 'messages-only') && row.binding !== stableBinding(who)))
