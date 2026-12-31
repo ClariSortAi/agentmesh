@@ -7,18 +7,19 @@ import { assertSession, cliDriver, cliOutput, loginReady, replyPrompt, taskPromp
 
 const run = promisify(execFile);
 
-// Regular Codex tasks stay unconfined. Only a separate, ephemeral mail turn gets this profile.
+// Regular Codex tasks stay unconfined. Both native sessions and fresh mail turns use this narrower profile.
 // A generic read-only sandbox can read the machine. Grant read solely in a new empty directory.
 const config = (key, value) => ['--config', `${key}=${JSON.stringify(value)}`];
-const disabled = ['shell_tool', 'unified_exec', 'view_image', 'browser_use', 'browser_use_external', 'computer_use', 'apps',
+export const disabledForMail = ['shell_tool', 'unified_exec', 'view_image', 'browser_use', 'browser_use_external', 'computer_use', 'apps',
   'remote_plugin', 'plugins', 'hooks', 'memories', 'goals', 'multi_agent', 'multi_agent_v2', 'image_generation',
   'skill_search', 'tool_suggest', 'shell_snapshot', 'in_app_browser', 'in_app_local_automation'];
 const windows = process.platform === 'win32' ? config('windows.sandbox', 'unelevated') : [];
-const replyLimits = ['--strict-config', '--ignore-user-config', '--ignore-rules', '--ephemeral',
-  ...disabled.flatMap(name => ['--disable', name]), ...config('default_permissions', 'agentmesh'),
-  '--config', 'permissions.agentmesh.filesystem={":workspace_roots"="read"}', ...config('permissions.agentmesh.network.enabled', false),
+export const codexMailFlags = profile => [
+  ...disabledForMail.flatMap(name => ['--disable', name]), ...config('default_permissions', profile),
+  '--config', `permissions.${profile}.filesystem={":workspace_roots"="read"}`, ...config(`permissions.${profile}.network.enabled`, false),
   ...config('approval_policy', 'never'), ...config('web_search', 'disabled'), ...config('project_doc_max_bytes', 0),
   ...config('skills.include_instructions', false), ...config('include_environment_context', false), ...windows];
+const replyLimits = ['--strict-config', '--ignore-user-config', '--ignore-rules', '--ephemeral', ...codexMailFlags('agentmesh')];
 
 /** Reject older or unrecognized clients without trying a less restrictive flag set. */
 export async function codexReplyAvailable(command = ['codex'], version) {

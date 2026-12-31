@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
-import { answer, sendAsk } from '../core/ask.mjs';
+import { answer, routeFor, sendAsk } from '../core/ask.mjs';
 import { meshHome, openDb } from '../core/db.mjs';
 import { MAX_BODY } from '../core/forum.mjs';
 import { claimLive, closeLive, failLive, keepLive, openLive, readLive, replyLive } from '../core/live.mjs';
@@ -89,6 +89,10 @@ export function outgoing(db, who, { peer, body, title, key, community }, signal)
 }
 
 async function send(db, who, app, store, options, stop) {
+  // Avoid spending a turn on an unavailable route. A retry can still recover an existing question.
+  const route = routeFor(db, who, { to: options.peer, community: options.community });
+  if (route.status !== 'automatic' && !db.prepare('SELECT 1 FROM direct_asks WHERE sender=? AND retry_key=?').get(who.me, options.key))
+    throw new Error('No immediate route to ' + options.peer + '. ' + route.reason);
   const signal = AbortSignal.any([stop, AbortSignal.timeout(240_000)]);
   const request = outgoing(db, who, options, signal);
   const prompt = 'Outgoing request. Call agent_ask once with exactly ' + JSON.stringify({ to: options.peer, body: options.body })
@@ -104,7 +108,7 @@ async function send(db, who, app, store, options, stop) {
 
 async function receive(db, who, app, store, options, controller, print) {
   const { peer, community, once } = options, { signal } = controller;
-  const { id } = openLive(db, who, { from: [peer], community });
+  const { id } = openLive(db, who, { from: [peer], community, once: !!once });
   const beat = setInterval(() => {
     try { keepLive(db, who, id); } catch (error) { controller.abort(error); }
   }, 5_000);

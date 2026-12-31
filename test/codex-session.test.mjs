@@ -1,0 +1,54 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { ownedThread } from '../src/drivers/codex-session.mjs';
+import { outgoing, sessionOptions, sessionStore } from '../src/drivers/live-session.mjs';
+
+const codex = args => sessionOptions(args, 'codex');
+const peer = 'claude-code';
+
+test('an explicit peer and a single mode are required, and no external thread id can be supplied', () => {
+  const opts = codex([peer, '--once', '--community', 'review']);
+  assert.equal(opts.peer, peer);
+  assert.equal(opts.community, 'review');
+  assert.equal(opts.once, true);
+  assert.equal(opts.allowGlobalRules, undefined);
+  for (const args of [[], ['codex'], ['owner'], ['*'], [peer, 'other'], [peer, '--ask', 'one', '--ask', 'two'],
+    [peer, '--thread', 'existing'], [peer, '--key', 'x'], [peer, '--once', '--ask', 'one'], [peer, '--community', '../']])
+    assert.throws(() => codex(args));
+  assert.throws(() => sessionOptions(['codex', '--allow-global-rules'], peer));
+});
+
+test('the same peer has one writer, different rooms and agents have different workspaces', t => {
+  const home = mkdtempSync(join(tmpdir(), 'mesh-conversation-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const options = codex([peer]), store = sessionStore(home, options, 'codex');
+  const room = sessionStore(home, { ...options, community: 'other' }, 'codex');
+  const other = sessionStore(home, { ...options, peer: 'hermes' }, 'codex');
+  const caller = sessionStore(home, { ...options, peer: 'codex' }, peer);
+  try {
+    assert.equal(new Set([store.cwd, room.cwd, other.cwd, caller.cwd]).size, 4);
+    assert.throws(() => sessionStore(home, options, 'codex'), /already running/);
+  } finally { for (const session of [store, room, other, caller]) session.close(); }
+  writeFileSync(join(store.cwd, 'AGENTS.md'), 'No project rules belong here.');
+  assert.throws(() => sessionStore(home, options, 'codex'), /empty folder/);
+});
+
+test('resumption refuses desktop, busy, forked, mismatched and misplaced threads', () => {
+  const saved = { id: 'cc08784a-a9f1-4b00-9e29-a30a05fc2108', provider: 'openai' };
+  const thread = { id: saved.id, modelProvider: saved.provider, originator: 'agentmesh_session', cwd: 'private', status: { type: 'idle' } };
+  for (const mismatch of [{ id: 'other' }, { status: { type: 'active' } }, { originator: 'desktop' }, { cwd: 'another' },
+    { modelProvider: 'other' }, { ephemeral: true }, { forkedFromId: 'existing' }, { parentThreadId: 'existing' }, { attachedToThreadId: 'existing' }])
+    assert.throws(() => ownedThread({ ...thread, ...mismatch }, thread.cwd, saved), /idle conversation/);
+  assert.throws(() => ownedThread(thread, thread.cwd, { ...saved, id: 'different' }));
+});
+
+test('a model cannot redirect a request, change the question, acknowledge ahead, or use an unrelated tool', async () => {
+  const request = outgoing(null, null, { peer, body: 'Approved question' }, new AbortController().signal);
+  for (const [name, args] of [['agent_answer', { id: 1, received: 2 }],
+    ['agent_ask', { to: 'other', body: 'Approved question' }], ['agent_ask', { to: peer, body: 'Unapproved' }], ['shell', {}]])
+    await assert.rejects(request.call(name, args), /exact authorized/);
+  assert.equal(request.receipt, undefined);
+});
