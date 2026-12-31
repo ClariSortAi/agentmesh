@@ -516,6 +516,7 @@ function presence(a) {
   const { state, at, from } = a.known, when = at ? ago(at) : 'earlier';
   if (state === 'working') return { lamp: 'working', word: 'Working' };
   if (state === 'waiting') return { lamp: 'waiting', word: 'Waiting on you' };
+  if (a.peerListeners?.length) return { lamp: 'on', word: 'Listening for agents' };
   if (state === 'running') return { lamp: 'on', word: 'Running' };
   if (state === 'ended') return { lamp: '', word: `Closed ${when}` };
   if (state === 'silent') return { lamp: 'bad', word: 'Not reporting' };
@@ -980,7 +981,7 @@ function drawAgent() {
   setClass(box, `av ${a ? a.now.lamp : ''}`);
   setText($('agent-h'), name); setText($('agent-write'), `Ask ${name}`);
   const gone = !a && S.gone.find(x => x.name === name);
-  $('agent-write').hidden = !a || !!a.program?.ended;
+  $('agent-write').hidden = !a || !canSelect(a);
   drawProgram(a, gone);
   if (!a) { setText($('agent-meta'), gone ? `Not on the board any more. ${gone.why}, ${ago(gone.at)}.` : S.ready ? 'No agent has used this name yet.' : ''); $('agent-say').replaceChildren(); delete $('agent-say').dataset.key; $('agent-sess-h').hidden = $('agent-sess').hidden = true; if (gone) drawLog(name); else { $('agent-log').replaceChildren(); setText($('agent-log-h'), ''); agentKey = ''; } return; }
   $('agent-meta').replaceChildren(h('span', { class: `flag ${a.now.lamp}` }, a.now.word), a.lastSeen && a.lastSeen !== a.workerHeartbeat && a.known.from !== 'contact' ? timeEl(String(a.lastSeen), 'last contact ') : '',
@@ -1280,7 +1281,7 @@ function replyForm(re, from, { visibleLabel, onCancel, onDone }) {
 const C = { form: $('composer'), title: $('c-title'), body: $('c-body'), room: $('c-room'), who: $('c-who'), err: $('c-error'), submit: $('c-submit'), broadcast: $('c-broadcast'), key: crypto.randomUUID() };
 const picked = () => [...C.who.querySelectorAll('input:checked')].map(b => b.value);
 const askAgent = name => location.assign('/#ask?to='+encodeURIComponent(name));
-const canSelect = a => !a.program?.ended && a.known?.state!=='ended';
+const canSelect = a => !!a.peerListeners?.length || (!a.program?.ended && a.known?.state!=='ended');
 const ownerRoute = name => S.agents.find(a=>a.name===name && canSelect(a))?.ownerRoute;
 let whoKey = null;
 function syncWho() {

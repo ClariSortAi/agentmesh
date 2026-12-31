@@ -33,8 +33,9 @@ async function refreshTitles(changed) {
 }
 const activeState=s=>s==='working'||s==='waiting';
 const ownerStatus=a=>a.ownerRoute?.status||'blocked';
-const needsConnection=a=>a.ownerRoute?.code==='unavailable'||(!!a.program&&!a.program.connected&&!a.answers&&ownerStatus(a)==='blocked');
-const isClosed=a=>!!a.program?.ended||a.now?.state==='ended';
+const listening=a=>!!a.peerListeners?.length;
+const needsConnection=a=>!listening(a)&&(a.ownerRoute?.code==='unavailable'||(!!a.program&&!a.program.connected&&!a.answers&&ownerStatus(a)==='blocked'));
+const isClosed=a=>!listening(a)&&(!!a.program?.ended||a.now?.state==='ended');
 const discoveredOnly=a=>a.program&&!a.program.connected&&needsConnection(a)&&!activeState(a.now?.state);
 const rankRoute=a=>['automatic','queued','check-in','blocked'].indexOf(ownerStatus(a));
 const orderAgents=(a,b)=>rankRoute(a)-rankRoute(b)||nameOf(a.name).localeCompare(nameOf(b.name),undefined,{numeric:true});
@@ -101,7 +102,7 @@ async function refreshAttention(){
   }finally{attentionPending=false;homeStatus();}
 }
 function refreshAgents(force=false) {
-  if((!atHome()&&rosterAt)||rosterPending||(!force&&Date.now()-rosterAt<4000))return;
+  if((!atHome()&&rosterAt&&!$('rosterAgents'))||rosterPending||(!force&&Date.now()-rosterAt<4000))return;
   if(atHome())refreshAttention();
   rosterPending=true;
   api('/api/agents',undefined,false).then(data=>{
@@ -111,8 +112,8 @@ function refreshAgents(force=false) {
     rosterData=data;rosterAt=Date.now();rosterFailed=false;
     noteHarnesses(data.agents.map(a=>a.harness==='native-antigravity'?{...a,harness:'agy'}:a));
     if(first&&frame){drawList();if(meshOpen())drawMesh();else if(story)graph(false);}
-    const digest=JSON.stringify([data.setup,data.agents.map(a=>[a.name,a.now,a.ownerRoute,a.program,a.lastSeen,a.health]),Math.floor(rosterAt/30000)]);
-    if(force||restored||digest!==rosterDigest){rosterDigest=digest;renderAgents();}
+    const digest=JSON.stringify([data.setup,data.agents.map(a=>[a.name,a.now,a.ownerRoute,a.peerListeners,a.program,a.lastSeen,a.health]),Math.floor(rosterAt/30000)]);
+    if(force||restored||digest!==rosterDigest){rosterDigest=digest;renderAgents();refreshRosterRows(data.agents);}
     else for(const t of $('agentList').querySelectorAll('time'))t.textContent=ago(Date.parse(t.dateTime));
   }).catch(err=>{
     console.warn('AgentMesh agent refresh failed',err.name);
@@ -126,7 +127,7 @@ function showAutoHelp(){
     head('Enable local workers'),
     p('Let supported, signed-in agents answer in read-only mode. Replies use your model quota. Stop the hub when it’s idle, then run this in a terminal.'),
     el('code','snippet','agentmesh up --auto-reply'),
-    p('Choose a recipient in Ask to see how your request will reach it. A worker can answer for its own address. A separate session may still need to check in.'),find);
+    p('Listening for agents means a connection accepts requests from eligible peers. Choose the sender and recipient in Ask to check that exact route.'),find);
 }
 // A forum thread can hold several independent requests. Only a return to
 // the exact sender on the exact parent settles that leg. Keep the original
@@ -209,7 +210,7 @@ function agentRow(a){
   const name=nameOf(a.name),closed=isClosed(a),state=closed?'ended':a.now?.state;
   const live=activeState(state);
   const label=live?(state==='waiting'?'Waiting':'Working'):closed?'Closed':
-    a.health==='offline'||state==='silent'?'Offline':state==='open'?'Session open':
+    !listening(a)&&(a.health==='offline'||state==='silent')?'Offline':state==='open'?'Session open':
     state==='running'?'Running':state==='idle'?'Idle':homeTime(a)?'Last seen':'No activity yet';
   const identity=span('agentIdentity',avatar(a.name),el('b','',name));
   const info=span('agentWork');
@@ -229,9 +230,9 @@ function agentRow(a){
     }
   }
   const delivery=ownerStatus(a);
-  if(!closed&&delivery!=='automatic'){
-    const hint=delivery==='check-in'?'Check-in only':delivery==='queued'?'Queue only':needsConnection(a)?'Not connected':'Cannot receive';
-    const note=span('routeException',hint);note.title=a.ownerRoute?.reason||'';info.append(note);
+  if(!closed&&(listening(a)||delivery!=='automatic')){
+    const text=listening(a)?'Listening for agents':delivery==='check-in'?'Check-in only':delivery==='queued'?'Queue only':needsConnection(a)?'Not connected':'Cannot receive';
+    const note=span('routeException',text);note.title=hint(a);info.append(note);
   }
   const status=span('agentState '+state,span('',label),homeClock(homeTime(a)));
   const action=btn('feedRow',identity,info,status,ic('chevron-right'));
@@ -303,6 +304,7 @@ function renderAgents(){
   const active=[],others=[],offline=[],unconnected=[];
   for(const a of agents){
     if(activeState(a.now?.state)&&!isClosed(a))active.push(a);
+    else if(listening(a))others.push(a);
     else if(discoveredOnly(a)){if(query)unconnected.push(a);}
     else if(isClosed(a)||a.health==='offline'||a.now?.state==='silent')offline.push(a);
     else if(ownerStatus(a)==='blocked')unconnected.push(a);

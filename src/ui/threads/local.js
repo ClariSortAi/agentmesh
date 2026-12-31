@@ -71,6 +71,11 @@ async function poll() {
 function hint(a) {
   if(isClosed(a))return 'Session closed';
   const route=a.ownerRoute;
+  if(listening(a)){
+    const detail=({automatic:'Your questions can start automatically.',queued:'Your questions will queue.',
+      'check-in':'Your messages wait for check-in.',blocked:'You cannot send from this board.'})[route?.status];
+    return 'Listening for agents. '+(detail||'Choose a sender in Ask to check delivery.');
+  }
   return route?delivery[route.status][0]+' · '+route.reason:'Waiting for delivery information';
 }
 function field(caption,input) {
@@ -88,7 +93,7 @@ function messageStatus(pane,text) {
 // only this step so the rest of the form stays in the current tab.
 function connectionStep(a,done) {
   const prog=a.program;
-  if(!prog?.connects||prog.connected||isClosed(a))return null;
+  if(!prog?.connects||prog.connected||isClosed(a)||listening(a))return null;
   const install=btn('solid','Connect '+a.name);
   const step=div('connectionStep',p('This adds AgentMesh tools to the program’s settings. Restart the agent afterward.'),install);
   install.onclick=async()=>{
@@ -117,12 +122,22 @@ function routeHelp(a) {
 function rosterRow(a) {
   const card=div('rosterRow',avatar(a.name),div('agentBlurb',el('b','',a.name),span('',hint(a))));
   const prog=a.program,blocked=ownerStatus(a)==='blocked';
-  const action=btn('plain',blocked?(prog?.connects&&!prog.connected?'Connect':'Details'):'Ask');
+  const action=btn('plain',blocked?(prog?.connects&&!prog.connected&&!listening(a)?'Connect':'Details'):'Ask');
   action.onclick=()=>blocked?routeHelp(a):compose(a.name);
+  action.dataset.rosterAgent=a.name;
   label(action,action.textContent+' '+a.name);card.append(action);
   const row=div('agentEntry',card);
-  if(prog&&!prog.connects&&!prog.connected&&!isClosed(a))row.append(el('code','','agentmesh connect '+a.name));
+  if(prog&&!prog.connects&&!prog.connected&&!isClosed(a)&&!listening(a))row.append(el('code','','agentmesh connect '+a.name));
   return row;
+}
+function refreshRosterRows(agents) {
+  const list=$('rosterAgents');
+  if(!list)return;
+  const focus=document.activeElement?.dataset?.rosterAgent;
+  const open=agents.filter(a=>!isClosed(a)).sort(orderAgents);
+  list.replaceChildren(...(open.length?[head('On this board'),...open.map(rosterRow)]:[
+    head('Nothing running yet?'),p('Open an agent such as Claude Code or Codex and scan again. For manual setup, run this in your terminal and follow the instructions.'),el('code','snippet','agentmesh connect codex')]));
+  if(focus)([...list.querySelectorAll('button')].find(b=>b.dataset.rosterAgent===focus)||$('scan')).focus({preventScroll:true});
 }
 async function roster(scan=false,note='') {
   const pane=loading('Connect agents');
@@ -150,14 +165,9 @@ async function roster(scan=false,note='') {
         pane.append(div('rosterRow',div('agentBlurb',el('b','',program.label),span('',program.place||program.why||'Check this program before adding it.')),add));
       }
     }
-    const open=agents.filter(a=>!isClosed(a));
-    if(open.length) {
-      pane.append(head('On this board'));
-      for(const a of open.sort(orderAgents)) pane.append(rosterRow(a));
-    } else {
-      pane.append(head('Nothing running yet?'),p('Open an agent such as Claude Code or Codex and scan again. For manual setup, run this in your terminal and follow the instructions.'),el('code','snippet','agentmesh connect codex'));
-    }
-    pane.append(boardLink('Manage connections','#/agents'));
+    const list=div('');list.id='rosterAgents';
+    pane.append(list,boardLink('Manage connections','#/agents'));
+    refreshRosterRows(agents);
   } catch(err){pane.replaceChildren(p(err.message),boardLink('Check agent settings','#/agents'));}
 }
 function localThread(g) {

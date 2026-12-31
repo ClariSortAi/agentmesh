@@ -142,6 +142,7 @@ function askInHarness(agents,{from='owner',to='',re=null,check=false}={}) {
       route=result;
       const mailbox=isCheck()&&route.status!=='blocked';
       const reason=mailbox?'The recipient must check its work inbox. Keep the sending session open.':
+        owner()&&route.status==='check-in'&&listening(a)?hint({...a,ownerRoute:route}):
         route.reason+(route.retryAt?' Retry after '+moment(route.retryAt)+'.':'');
       routeBox.replaceChildren(deliveryLabel(mailbox?'check-in':route.status),p(reason));
       if(route.status==='blocked')routeBox.append(connectionHelp(a));

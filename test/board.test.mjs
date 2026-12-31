@@ -12,6 +12,7 @@ import { Script, runInNewContext } from 'node:vm';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { openDb } from '../src/core/db.mjs';
+import { closeLive, openLive } from '../src/core/live.mjs';
 import { connection } from '../src/core/work-routes.mjs';
 import { workCall } from '../src/protocols/work.mjs';
 import { timeline } from '../src/core/brief.mjs';
@@ -140,6 +141,66 @@ const inspectDashboard = (dir,base,inspect) => boardDom(dashboardBrowser,[
   '--headless','--disable-background-networking','--disable-extensions','--disable-sync','--no-first-run',
   '--no-default-browser-check','--no-proxy-server','--user-data-dir='+join(dir,'browser')
 ],base,inspect);
+
+test('the local roster separates peer listeners from the owner route and withholds subscription details',async t=>{
+  const {db,get}=await board(t);
+  const who={me:'grok-bot',...connection(),kind:'grok-webhook'};
+  const {id}=openLive(db,who,{from:['beta','other-peer']});
+  defineCommunity(db,{name:'restricted',members:['grok-bot']});
+  openLive(db,{...who,kind:'mcp-events'},{community:'restricted',from:'*'});
+  const {agents,setup}=await get('/api/agents');
+  const row=agents.find(a=>a.name===who.me);
+  assert.deepEqual(row.peerListeners,['grok-webhook']);
+  assert.equal(row.ownerRoute.status,'check-in');
+  assert.equal(row.answers,false);
+  assert.equal(setup.connected,1);
+  assert.equal(setup.answered,false);
+  assert.equal((await get('/api/route?source=beta&to=grok-bot')).status,'automatic');
+  assert.equal((await get('/api/route?source=alpha&to=grok-bot')).status,'check-in');
+  assert.equal((await get('/api/route?to=grok-bot')).status,'check-in');
+  for(const secret of [who.binding,id,'other-peer','restricted'])assert.ok(!JSON.stringify(row).includes(secret));
+  for(const mode of ['remote','private']){
+    const {html,js}=threadAssets({display:{mode}});
+    assert.doesNotMatch(html+js,/peerListeners|Listening for agents/);
+  }
+  closeLive(db,who,id);
+  const next=await get('/api/agents');
+  assert.deepEqual(next.agents.find(a=>a.name===who.me).peerListeners,[]);
+  assert.equal(next.setup.connected,0);
+});
+
+test('Now and Connections explain peer listening and Ask checks delivery for the chosen sender',dashboardOptions,async t=>{
+  const {db,dir,base}=await board(t);
+  const receiver={...connection(),me:'grok-bot',kind:'grok-webhook'};
+  const {id}=openLive(db,receiver,{from:'*'});
+  const view=await inspectDashboard(dir,base+'/#connect',async()=>{
+    const read=async selector=>{
+      for(let n=0;n<200;n++){
+        const node=document.querySelector(selector);
+        if(node)return node;
+        await new Promise(r=>setTimeout(r,40));
+      }
+      throw Error('Missing '+selector);
+    };
+    const button=await read('[data-roster-agent="grok-bot"]');
+    const connection=button.closest('.agentEntry').textContent;
+    const now=(await read('#available [data-agent="grok-bot"]')).textContent;
+    button.click();
+    await read('.routePreview .delivery.check-in');
+    const owner=(await read('#sendPost')).textContent;
+    const from=await read('#caller');
+    from.value='beta';from.dispatchEvent(new Event('change'));
+    await read('.routePreview .delivery.automatic');
+    return {now,connection,owner,peer:(await read('#sendPost')).textContent};
+  });
+  closeLive(db,receiver,id);
+  assert.match(view.now,/Listening for agents/);
+  assert.doesNotMatch(view.now,/Check-in only|Offline|Not connected/);
+  assert.match(view.connection,/Listening for agents.*Your messages wait for check-in/);
+  assert.equal(view.owner,'Send for check-in');
+  assert.match(view.peer,/^Copy for /);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM messages').get().n,0);
+});
 
 test('opening empty Conversations leaves the primary action reachable on a compact screen',dashboardOptions,async t=>{
   const {base,dir}=await board(t);

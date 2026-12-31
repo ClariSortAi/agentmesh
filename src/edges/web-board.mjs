@@ -18,6 +18,7 @@ import { MAX_BODY, lastWake, listCommunities, listThreads, pinThread, post, read
 import { HEARTBEAT_MS, reconcile } from '../core/reconciler.mjs';
 import { MAX_NOTE, acknowledge, bringBack, spots } from '../core/blindspots.mjs';
 import { agentNow } from '../core/now.mjs';
+import { activeReceivers } from '../core/live.mjs';
 import { programs, rosterView } from '../core/roster.mjs';
 import { hasPasskey } from '../core/owner.mjs';
 import { check, checkHeaders, checkJson, checkQuery, claimInvalid, headerClaims, refused } from '../core/refusals.mjs';
@@ -138,7 +139,7 @@ export function serveBoard({ db, home, host = hostname(), starts = [], discovery
     }
     if (path === '/api/discover') return discovery?.view() ?? rosterView(db, { auto: false });
     if (path === '/api/agents') {
-      const running = programs(db);
+      const running = programs(db), receivers = activeReceivers(db);
       const agents = listAgents(db).filter(a => a.name !== SYSTEM).map(a => {
         const p = running.get(a.name);
         return {
@@ -148,16 +149,18 @@ export function serveBoard({ db, home, host = hostname(), starts = [], discovery
           lastSeen: a.last_seen ?? a.last_heartbeat, workerHeartbeat: a.last_heartbeat, health: a.health,
           summary: a.summary, harness: a.harness, wake: lastWake(db, a.name),
           answers: starts.includes(a.name) && a.health === 'ok' && Date.parse(a.last_heartbeat) > Date.now() - HEARTBEAT_MS,
+          peerListeners: receivers.get(a.name) ?? [],
           ownerRoute: routeFor(db, boardWork, { to: a.name }),
           sessions: listSessions(db, OWNER, { agent: a.name, once: true })
         };
       });
+      // A listener can accept questions from peers without accepting one from the board.
       // Discovery and sensor reports alone cannot establish a working connection.
       const senders = new Set(db.prepare(`SELECT DISTINCT sender FROM messages WHERE recipient IS NOT NULL
         AND sender!=recipient AND trust_level!='untrusted_artifact' AND ${visible()}`).all({ me: OWNER }).map(r => r.sender));
       const enabled = a => ['automatic','queued'].includes(a.ownerRoute.status);
       return { agents, setup: { answered: hasExchange(db), auto: agents.some(enabled),
-        connected: agents.filter(a => enabled(a) || senders.has(a.name)).length } };
+        connected: agents.filter(a => enabled(a) || a.peerListeners.length || senders.has(a.name)).length } };
     }
     if (path === '/api/attention') return { checks:workOverview(db,boardWork), tasks: listTasks(db, OWNER, { state: 'input_required', limit: 100 }), ...spots(db, OWNER) };
     const thread = /^\/api\/threads\/(\d{1,15})$/.exec(path)?.[1];
