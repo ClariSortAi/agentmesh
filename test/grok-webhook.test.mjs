@@ -7,9 +7,11 @@ import { join } from 'node:path';
 import { answer, routeFor, sendAsk } from '../src/core/ask.mjs';
 import { openDb } from '../src/core/db.mjs';
 import { inbox, nextMail, post, readThread, register, withReceipts } from '../src/core/forum.mjs';
-import { claimLive, closeLive, openLive } from '../src/core/live.mjs';
+import { claimLive, closeLive, openLive, recordWebhookAcceptance } from '../src/core/live.mjs';
 import { digest } from '../src/core/work-routes.mjs';
 import { grokRequest, startGrokWebhook } from '../src/drivers/grok-webhook.mjs';
+import { conversations } from '../src/edges/conversations.mjs';
+import { inspectConversation } from '../src/edges/inspect.mjs';
 
 const client = { me: 'reviewer' };
 const bot = { me: 'grok-bot', kind: 'grok-webhook', binding: digest('dispatcher') };
@@ -23,8 +25,20 @@ test('Grok routing requires an exact live reservation, explicit CLI read, matchi
   assert.equal(routeFor(db, { me:'owner' }, input).status, 'check-in');
   assert.equal(routeFor(db, client, input).code, 'webhook');
   const { id } = sendAsk(db, client, input);
+  const inspect = () => inspectConversation(db, { key:'m'+id });
+  assert.equal(recordWebhookAcceptance(db, bot, slot, id), false);
   assert.equal(grokRequest(db, bot.me, id), undefined);
   const { wakeId } = claimLive(db, bot, slot);
+  assert.equal(recordWebhookAcceptance(db, { ...bot, binding:digest('other') }, slot, id), false);
+  assert.equal(recordWebhookAcceptance(db, bot, slot, id + 1), false);
+  assert.equal(inspect().route.webhookAcceptedAt, undefined);
+  const before = Date.now();
+  assert.equal(recordWebhookAcceptance(db, bot, slot, id), true);
+  const accepted = inspect().route.webhookAcceptedAt;
+  assert.ok(before <= accepted && accepted <= Date.now());
+  assert.equal(recordWebhookAcceptance(db, bot, slot, id), false);
+  assert.equal(inspect().state, 'sent');
+  assert.doesNotMatch(JSON.stringify(conversations(db)), /webhookAcceptedAt/);
   assert.equal(nextMail(db, bot.me), undefined);
   assert.equal(grokRequest(db, 'other', id), undefined);
   assert.equal(grokRequest(db, bot.me, id + 1), undefined);
@@ -53,8 +67,43 @@ test('Grok routing requires an exact live reservation, explicit CLI read, matchi
   assert.equal(result.reply.id, sent.id);
   assert.equal(result.reply.body, reply.body);
   assert.equal((await answer(db, client, { id, received: sent.id })).state, 'received');
+  assert.equal(inspect().route.webhookAcceptedAt, accepted);
   closeLive(db, bot, slot);
   assert.equal(routeFor(db, client, input).status, 'check-in');
+});
+
+test('late or unrelated webhook receipts cannot insert another delivery stage', t => {
+  for (const kind of ['grok-webhook', 'codex']) {
+    const db = openDb(':memory:'), who = { ...bot, kind };
+    t.after(() => db.close());
+    register(db, client.me);
+    const slot = openLive(db, who, { from:'*' }).id;
+    const { id } = sendAsk(db, client, input);
+    claimLive(db, who, slot);
+    if (kind === 'grok-webhook') assert.ok(grokRequest(db, bot.me, id));
+    assert.equal(recordWebhookAcceptance(db, who, slot, id), false);
+    closeLive(db, who, slot);
+    assert.equal(recordWebhookAcceptance(db, who, slot, id), false);
+    assert.equal(inspectConversation(db, { key:'m'+id }).route.webhookAcceptedAt, undefined);
+  }
+});
+
+test('an optional MCP webhook receipt cannot fail or consume its reservation', t => {
+  const db = openDb(':memory:'), who = { me:'recipient', kind:'mcp-webhook', binding:digest('subscription') };
+  t.after(() => db.close());
+  register(db, client.me);
+  const slot = openLive(db, who, { from:[client.me] }).id;
+  const { id } = sendAsk(db, client, { ...input, to:who.me });
+  const { wakeId } = claimLive(db, who, slot);
+  db.exec("CREATE TRIGGER refuse BEFORE UPDATE OF route ON direct_asks BEGIN SELECT RAISE(ABORT,'refused'); END");
+  assert.equal(recordWebhookAcceptance(db, who, slot, id), false);
+  db.exec('DROP TRIGGER refuse');
+  assert.equal(recordWebhookAcceptance(db, who, slot, id), true);
+  assert.equal(inspectConversation(db, { key:'m'+id }).state, 'sent');
+  const wake = db.prepare('SELECT seen_at, ended FROM wakes WHERE id=?').get(wakeId);
+  assert.equal(wake.seen_at, null);
+  assert.equal(wake.ended, null);
+  closeLive(db, who, slot);
 });
 
 test('a retired bot stays retired, even after an idle listener tries to renew', t => {

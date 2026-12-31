@@ -4,7 +4,7 @@ import { lstatSync, readFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { MeshError, tx } from '../core/db.mjs';
 import { readThread, touch } from '../core/forum.mjs';
-import { claimLive, closeLive, failLive, keepLive, openLive, readLive, replyLive } from '../core/live.mjs';
+import { claimLive, closeLive, failLive, keepLive, openLive, readLive, recordWebhookAcceptance, replyLive } from '../core/live.mjs';
 
 const me = 'grok-bot', kind = 'grok-webhook';
 const endpoint = /^https:\/\/api2\.cursor\.sh\/automations\/webhook\/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
@@ -49,8 +49,9 @@ export function startGrokWebhook(db, settings) {
         headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
         body: JSON.stringify({ event: 'agentmesh.ask', id: request }),
       });
-      await response.body?.cancel().catch(() => {});
       // The provider defines 200 as accepted and every other code as no run started.
+      if (!stopped && response.status === 200) recordWebhookAcceptance(db, who, id, request);
+      await response.body?.cancel().catch(() => {});
       if (stopped || response.status === 200) return;
       failLive(db, who, id, request);
       console.error('agentmesh: Grok Bot declined #' + request + ' (HTTP ' + response.status + ').');

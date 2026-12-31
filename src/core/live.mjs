@@ -149,6 +149,28 @@ export function claimedMail(db, who, id, request) {
   return mail;
 }
 
+// Record the first confirmed HTTP response while the matching webhook still
+// awaits pickup. A delayed response must never be backdated ahead of a read.
+export function recordWebhookAcceptance(db, who, slot, request) {
+  if (!['grok-webhook', 'mcp-webhook'].includes(who.kind) || !Number.isSafeInteger(request)) return false;
+  const at = Date.now();
+  try {
+    return tx(db, () => {
+      const mail = claimedMail(db, who, slot, request);
+      if (mail.at > at) return false;
+      return db.prepare(`UPDATE direct_asks SET route=json_set(route,'$.webhookAcceptedAt',:at)
+        WHERE request=:request AND live_id=:slot AND json_type(route,'$.webhookAcceptedAt') IS NULL
+          AND EXISTS (SELECT 1 FROM wakes WHERE id=:wake AND started<=:at AND seen_at IS NULL)`)
+        .run({ request, slot, wake:mail.wake, at }).changes === 1;
+    });
+  } catch (error) {
+    // An optional receipt must never end delivery or retry a successful POST.
+    if (!(error instanceof MeshError && error.code === 'not_found'))
+      console.error('agentmesh: Could not save the webhook acceptance time.');
+    return false;
+  }
+}
+
 export function readLive(db, who, id, request) {
   return tx(db, () => {
     const mail = claimedMail(db, who, id, request);
