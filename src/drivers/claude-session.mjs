@@ -1,8 +1,9 @@
 // One private Claude Code stream per peer. A live receiver has zero tools. Only
 // an explicit outgoing question gets the two in-process AgentMesh MCP tools.
 import { randomUUID } from 'node:crypto';
+import { createReadStream, existsSync, readdirSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { findCommand, killTree, spawnTree } from '../core/process.mjs';
@@ -18,6 +19,34 @@ const incompatible = () => new Error('Claude Code could not confirm an isolated 
 const stopped = () => new Error('The Claude Code session stopped before returning a confirmed answer.');
 const wrongThread = () => new Error('This Claude Code conversation is unavailable or already open. Use --new for a separate one.');
 const names = ['agent_ask', 'agent_answer'];
+
+// A person can continue a native conversation while its listener is stopped.
+// Only resume a transcript whose last conversational event is the assistant
+// message we stored. Stream the one assigned file and keep no message content.
+export async function verifyClaudeTip(profile, cwd, saved) {
+  if (!uuid(saved.id) || !uuid(saved.lastTurn) || saved.provider !== 'firstParty' || !/^claude-[\w.-]+$/.test(saved.model)) throw wrongThread();
+  let tip;
+  try {
+    // Claude Code encodes a long project path as the first 200 characters plus a hash.
+    const projects = join(profile, 'projects'), slug = cwd.replace(/[^a-zA-Z0-9]/g, '-');
+    const folders = slug.length <= 200 ? [slug] : readdirSync(projects).filter(name => name.startsWith(slug.slice(0, 200)));
+    const files = folders.map(name => join(projects, name, saved.id + '.jsonl')).filter(existsSync);
+    if (files.length !== 1) throw wrongThread();
+    const [file] = files;
+    if (realpathSync.native(file) !== file) throw wrongThread();
+    const input = createReadStream(file);
+    try {
+      for await (const line of createInterface({ input })) {
+        if (!line.trim()) continue;
+        const event = JSON.parse(line);
+        if (!['user', 'assistant', 'attachment', 'system'].includes(event.type)) continue;
+        if (event.sessionId !== saved.id || event.cwd !== cwd || event.entrypoint !== 'sdk-cli' || event.isSidechain) throw wrongThread();
+        tip = event.type === 'assistant' && event.uuid;
+      }
+    } finally { input.destroy(); }
+  } catch { throw wrongThread(); }
+  if (tip !== saved.lastTurn) throw wrongThread();
+}
 
 // The SDK control protocol carries MCP over the same private stdin/stdout pair.
 // Nothing listens on a port and peer-supplied strings cannot choose a tool.
@@ -35,6 +64,8 @@ async function mcp(request, tools, current) {
     try {
       const answer = await current.tool(params.name, params.arguments);
       result = { content: [{ type: 'text', text: JSON.stringify(answer) }] };
+    } catch {
+      result = { isError: true, content: [{ type: 'text', text: 'The request was refused or interrupted. Only the exact question and its confirmed reply are available.' }] };
     } finally { current.busy = false; }
   } else throw incompatible();
   return { mcp_response: { jsonrpc, id, result } };
@@ -42,24 +73,27 @@ async function mcp(request, tools, current) {
 
 export async function openClaude({ cwd, saved, tools, outgoing = false }) {
   const id = saved?.id ?? randomUUID();
-  if (saved) {
-    const active = openSessions(join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'sessions'));
-    if (!uuid(saved.id) || !uuid(saved.lastTurn) || !/^claude-[\w.-]+$/.test(saved.model) || saved.provider !== 'firstParty'
-        || active.unknown || active.ids.has(id)) throw wrongThread();
-  }
   if (!await loginReady(['claude'], 'claude', ['auth', 'status', '--json'])) throw new Error('Sign in to Claude Code with "claude auth login".');
+  const profile = realpathSync.native(resolve(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')));
+  if (saved) {
+    const active = openSessions(join(profile, 'sessions'));
+    if (!uuid(id) || active.unknown || active.ids.has(id)) throw wrongThread();
+    await verifyClaudeTip(profile, cwd, saved);
+  }
   const exposed = outgoing ? tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) : [];
   const allowed = outgoing ? names.map(name => 'mcp__agentmesh__' + name) : [];
   const flags = ['--print', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--replay-user-messages',
-    '--safe-mode', '--restricted', '--strict-mcp-config', '--disable-slash-commands', '--permission-mode', 'dontAsk', '--tools', '',
+    '--safe-mode', '--setting-sources', '', '--restricted', '--strict-mcp-config', '--disable-slash-commands', '--permission-mode', 'dontAsk', '--tools', '',
+    '--settings', JSON.stringify({ crossSessionInbound: 'refuse', permissions: { deny: ['SendMessage', 'ListAgents'] } }),
     '--permission-prompts', 'none', '--max-turns', outgoing ? '8' : '2', '--effort', 'low', '--system-prompt', instructions,
     ...(saved ? ['--resume', id, '--model', saved.model] : ['--session-id', id]), ...(outgoing ? ['--allowedTools', allowed.join(',')] : [])];
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
-    !/^(?:CODEX_|MCP_|AGENTMESH_|CLAUDECODE$|CLAUDE_CODE_(?:SESSION|CHILD|ENTRYPOINT|EXECPATH|MESSAGING|BRIDGE|STARTER))/i.test(name)));
+    !/^(?:CODEX_|MCP_|AGENTMESH_|CLAUDECODE$|CLAUDE_CODE_(?:SESSION|CHILD|ENTRYPOINT|EXECPATH|MESSAGING|BRIDGE|STARTER|PROJECT_DIR_NAME))/i.test(name)));
   const [executable, ...prefix] = findCommand('claude');
-  const child = spawnTree(executable, [...prefix, ...flags], { cwd, env: { ...env, ENABLE_TOOL_SEARCH: 'false', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' }, stdio: 'pipe' });
+  const child = spawnTree(executable, [...prefix, ...flags], { cwd, env: { ...env, CLAUDE_CONFIG_DIR: profile,
+    ENABLE_TOOL_SEARCH: 'false', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' }, stdio: 'pipe' });
   const init = randomUUID(), ready = Promise.withResolvers(), closed = Promise.withResolvers();
-  let ended = false, broken = false, current, model = saved?.model;
+  let ended = false, broken = false, started = false, current, model = saved?.model;
   const alive = () => !ended && !broken;
   const send = event => child.stdin.write(JSON.stringify(event) + '\n');
   const fail = error => {
@@ -101,20 +135,22 @@ export async function openClaude({ cwd, saved, tools, outgoing = false }) {
           event.mcp_servers?.length !== Number(outgoing) || event.mcp_servers.some(s => s.name !== 'agentmesh' || s.source !== 'sdk' || s.status !== 'connected')) throw incompatible();
       if (!event.model || (model && event.model !== model)) throw wrongThread();
       model = event.model;
-      current.started = true;
+      started = true;
     }
     if (event.type === 'user' && event.isReplay && event.uuid === current.uuid) {
-      if (!current.started || current.accepted) throw incompatible();
+      if (!started || current.accepted) throw incompatible();
       current.accept?.();
       current.accepted = true;
     }
-    if (event.type === 'assistant') for (const part of event.message.content) {
-      if (part.type === 'tool_use' && !allowed.includes(part.name)) throw incompatible();
+    if (event.type === 'assistant') {
+      if (event.user_message_uuid !== current.uuid || !current.accepted) throw incompatible();
+      for (const part of event.message.content) if (part.type === 'tool_use' && !allowed.includes(part.name)) throw incompatible();
+      current.lastTurn = event.uuid;
     }
     if (event.type !== 'result') return;
-    if (!current.accepted || current.busy || event.user_message_uuid !== current.uuid || !uuid(event.uuid)
+    if (!current.accepted || current.busy || event.user_message_uuid !== current.uuid || !uuid(current.lastTurn)
         || event.subtype !== 'success' || event.is_error !== false || event.permission_denials?.length || !event.result?.trim()) throw stopped();
-    current.resolve({ turnId: event.uuid, text: event.result.trim() });
+    current.resolve({ turnId: current.lastTurn, text: event.result.trim() });
   }
   createInterface({ input: child.stdout }).on('line', line => {
     try { void receive(JSON.parse(line)).catch(fail); } catch { fail(incompatible()); }
