@@ -2,8 +2,9 @@
 // repairs missed polls. Only new event IDs may animate when following the mesh.
 let backlog=[], lastActors='', currentSignature='', lastListDraw=0;
 function stopLiveSteps(){clearTimeout(liveTimer);liveTimer=0;backlog=[];}
+const feedHealthy=()=>online && !!frame && Date.now()-lastGood < 18000;
 function showStatus() {
-  const healthy=online && !!frame && Date.now()-lastGood < 18000;
+  const healthy=feedHealthy();
   $('light').className=healthy?'light':'light off';
   pressed($('live'),meshOpen());
   $('status').textContent='Live map';
@@ -44,7 +45,7 @@ function showStart(missing=false) {
   const p=el('p','',missing?'Search the available history or return to incoming conversations.':
     'When one agent asks another for help, its question and the answer will appear here.');
   const actions=div('welcomeActions');
-  if(missing){const live=btn('solid','Go live');live.onclick=follow;actions.prepend(live);}
+  if(missing){const live=btn('solid','Live map');live.onclick=()=>openMesh();actions.prepend(live);}
   else if(currentHost.welcome)currentHost.welcome(actions,h,p);
   else h.textContent='Waiting for the first exchange';
   $('start').replaceChildren(svgLogo(),h,p,actions);
@@ -126,7 +127,7 @@ function receive(view) {
     }
     added.sort((a,b)=>a.at-b.at||a.post-b.post||Number(a.k.startsWith('p'))-Number(b.k.startsWith('p')));
     if(meshOpen()){
-      refreshMesh(true,document.hidden||!following?[]:added);showStatus();return;
+      refreshMesh(true,document.hidden?[]:added);showStatus();return;
     }
     if(following && added.length && document.hidden) {
       stopLiveSteps();catchUp();
@@ -167,7 +168,7 @@ function clearDisplay() {
   pauseAll();stopLiveSteps();clearTimeout(toastTimer);clearMesh();
   if($('big').open)$('big').close();
   if($('sheet').open)$('sheet').close();
-  for(const id of ['graph','ticks','line','root','messages','ending','context','jump','list','sheetContent','largeText','sr','dialogTitle','start','target','source','toast','crumbName','clock','catchup','status','legend','remaining'])$(id)?.replaceChildren();
+  for(const id of ['graph','ticks','line','root','messages','ending','context','jump','list','sheetContent','largeText','sr','dialogTitle','start','target','source','toast','crumbName','clock','catchup','replies','foldAll','total','numSaved','legend','remaining'])$(id)?.replaceChildren();
   $('toast').hidden=true;$('catchup').hidden=true;$('scrub').removeAttribute('aria-valuetext');
   $('scrub').value=0;$('scrub').max=0;$('fill').style.width='0%';
   saved.clear();fold.clear();tab='all';active='';story=null;selected=null;frame=null;online=false;
@@ -175,9 +176,12 @@ function clearDisplay() {
   $('scrub').disabled=false;$('article').hidden=true;$('right').hidden=true;
   clearFilters();updateFilters();navState(!compact.matches);setTraffic(true);
   label($('live'),'Open live map');pressed($('live'),false);
+  $('status').textContent='Live map';$('light').className='light off';$('crumbLabel').textContent='Threads';
+  saveState();
   document.title=isRemoteViewer?'Remote viewer · AgentMesh':'AgentMesh';
 }
-$('live').onclick=()=>openMesh();$('catchup').onclick=()=>openMesh();
+$('live').onclick=()=>openMesh();
+$('catchup').onclick=()=>feedHealthy()?openMesh():currentHost.refresh?.();
 window.addEventListener('hashchange',()=>{
   if(!frame)return;
   const id=location.hash.slice(1);

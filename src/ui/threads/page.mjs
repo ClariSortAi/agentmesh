@@ -22,7 +22,7 @@ export function threadAssets({ display = null } = {}) {
   const js = [
     "(()=>{\n'use strict';", 'const isRemoteViewer = ' + (remote || display?.ephemeral === true) + ';',
     'const marks = ' + safeLiteral(marks) + ', licenses = ' + safeLiteral(read('CREDITS.txt')) + ';',
-    'const viewerHome = ' + Boolean(display) + ';',
+    'const viewerHome = ' + (mode !== 'local') + ';',
     ...['model','threads','traffic','mesh','live','controls'].map(x=>read(x+'.js')),
     mode === 'local' ? read('local.js') : display.controller,
     'navState(!compact.matches);currentHost.start();\n})();'

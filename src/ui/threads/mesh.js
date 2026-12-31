@@ -1,6 +1,19 @@
 // Every line and every moving dot has a corresponding event in the feed.
 // A heartbeat only adds a status light. It never creates a conversation.
 let meshFocus='', meshOrder=[], meshDigest='';
+const transferKinds=new Set(['request','task','revised','handoff','reply','replied']);
+const hasRoute=e=>!e.system&&e.from&&e.to&&e.from!==e.to&&(e.reply===true||transferKinds.has(e.kind));
+const meshSender=e=>e.system?(releaseStates.has(e.kind)?'Publisher':'System'):nameOf(e.from);
+function meshIncludes({entry,step}) {
+  if(!meshFocus)return true;
+  if(hasRoute(step))return step.from===meshFocus||step.to===meshFocus;
+  if(step.system)return entry.people.includes(meshFocus);
+  if(step.from===meshFocus)return true;
+  // A receipt belongs to its parent transfer, never to another leg of the same thread.
+  const parent=entry.g.events.find(e=>e.k===step.parent);
+  return parent ? parent.from===meshFocus||parent.to===meshFocus :
+    entry.people.length===2 && entry.people.includes(meshFocus);
+}
 const meshOpen=()=>!$('mesh').hidden;
 function exitMesh() {
   $('mesh').hidden=true;$('main').hidden=false;
@@ -25,6 +38,8 @@ function meshStatus(healthy) {
   if(!meshOpen()||!frame)return;
   $('meshState').textContent=healthy?'Connected':'Reconnecting';
   $('meshState').classList.toggle('paused',!healthy);
+  $('meshRoutes').classList.toggle('paused',!healthy);
+  if(!healthy)for(const n of $('meshRoutes').querySelectorAll('.netFlight'))n.remove();
   $('meshSync').textContent=(healthy?'Updated ':'Last check ')+moment(frame.checked);
 }
 function meshActivity(){
@@ -33,7 +48,7 @@ function meshActivity(){
     const g=entry.g;
     for(const step of g.events) {
       events.push({entry,step});
-      if(step.picked)events.push({entry,step:{at:step.picked,k:'p'+step.post,from:step.to,kind:'picked'}});
+      if(step.picked)events.push({entry,step:{at:step.picked,k:'p'+step.post,parent:step.k,post:step.post,from:step.to,kind:'picked'}});
     }
   }
   // Sort newest first, preserving the recorded order for simultaneous receipts.
@@ -42,12 +57,12 @@ function meshActivity(){
 function meshPosition(i,n) {
   if(n===1)return [50,50];
   if(n===2)return [i?78:22,48];
-  if(n>10){
+  if(n>8){
     const cols=Math.ceil(Math.sqrt(n*1.35)),rows=Math.ceil(n/cols);
     return [(i%cols+.5)*100/cols,(Math.floor(i/cols)+.46)*100/rows];
   }
   const a=i*2*Math.PI/n-Math.PI/2;
-  return [50+37*Math.cos(a),48+37*Math.sin(a)];
+  return [50+37*Math.cos(a),46+34*Math.sin(a)];
 }
 function meshArc(points,event,lit,fresh,pending) {
   const {from,to}=event;
@@ -81,17 +96,28 @@ function drawMesh(added=[]) {
   if(!actors.has(meshFocus))meshFocus='';
   meshOrder=[...new Set([...meshOrder.filter(a=>actors.has(a)),...actors])];
   const names=meshOrder;
-  const selectedEvents=meshFocus?events.filter(({entry})=>entry.people.includes(meshFocus)):events;
+  const selectedEvents=events.filter(meshIncludes);
   const links=new Map(), hot=new Set();
   const last=selectedEvents[0],recent=last?.entry.g;
+  const incoming=new Set(added.map(a=>a.key+'/'+a.k));
   for(const {step:e,entry} of selectedEvents){
-    if(!e.from||!e.to||e.system||e.from===e.to)continue;
-    if(meshFocus&&e.from!==meshFocus&&e.to!==meshFocus)continue;
-    const key=JSON.stringify([e.from,e.to]);
-    const fresh=added.some(a=>a.key===entry.id&&a.k===e.k);
-    const highlight=entry.g===recent||fresh||!!meshFocus;
+    if(!hasRoute(e))continue;
+    const key=e.from+'>'+e.to;
+    const receipt=e.kind==='reply'&&(direct(entry.g)||entry.g.type==='work')
+      ? entry.g.events.find(m=>m.kind==='received'&&m.parent===e.k) : undefined;
+    const pending=(direct(entry.g)||entry.g.type==='work')&&e.kind==='reply'&&!receipt;
+    const arrived=incoming.has(entry.id+'/'+e.k)||(receipt&&incoming.has(entry.id+'/'+receipt.k));
+    const fresh=!!arrived&&!pending;
+    const highlight=entry.g===recent||fresh||!!meshFocus||ongoing(entry.g);
     if(highlight){hot.add(e.from);hot.add(e.to);}
-    if(!links.has(key)||fresh)links.set(key,{e,highlight,fresh,pending:(direct(entry.g)||entry.g.type==='work')&&e.kind==='reply'&&!entry.g.events.some(m=>m.kind==='received'&&m.at>=e.at)});
+    // Rows are newest first. Preserve the newest direction and delivery state
+    // even when the same route appears several times in one refresh.
+    const prior=links.get(key);
+    if(!prior)links.set(key,{e,highlight,fresh,pending});
+    else {
+      prior.highlight ||= highlight;
+      if(!prior.pending)prior.fresh ||= fresh;
+    }
   }
   const focused=document.activeElement?.dataset?.member;
   const points=new Map(names.map((a,i)=>[a,meshPosition(i,names.length).map((n,j)=>n*(j?5:7))]));
@@ -105,8 +131,8 @@ function drawMesh(added=[]) {
     pressed(b,meshFocus===a);
     return label(b,(meshFocus===a?'Show all agents':'Filter by '+nameOf(a))+(beats.has(a)?' · Recent heartbeat':''));
   });
-  $('meshRoutes').classList.toggle('dense',names.length>10);
-  $('meshRoutes').style.minHeight=names.length>10?(Math.ceil(names.length/Math.ceil(Math.sqrt(names.length*1.35)))*96)+'px':'';
+  $('meshRoutes').classList.toggle('dense',names.length>8);
+  $('meshRoutes').style.minHeight=names.length>8?(Math.ceil(names.length/Math.ceil(Math.sqrt(names.length*1.35)))*96)+'px':'';
   $('meshRoutes').replaceChildren(canvas,...nodes);
   for(const mo of canvas.querySelectorAll('animateMotion'))mo.beginElement?.();
   if(focused)nodes.find(n=>n.dataset.member===focused)?.focus({preventScroll:true});
@@ -115,7 +141,7 @@ function drawMesh(added=[]) {
   $('meshHeading').textContent=meshFocus?nameOf(meshFocus):'Latest activity';
   const rows=selectedEvents.slice(0,60).map(({step:e,entry},i)=>{
     const info=explain(entry.g,e);
-    const subject=e.system?'Publisher':nameOf(e.from);
+    const subject=meshSender(e);
     const labelLine=span('netPair',subject,e.to?ic('arrow-right'):null,e.to?nameOf(e.to):null);
     const when=dayLabel(e.at)===dayLabel(frame.checked)?moment(e.at):dayLabel(e.at);
     const row=btn('netRow',span('netMeta',labelLine,el('time','',when)),span('netEvent',info.headline),span('netTopic',entry.title));
@@ -124,19 +150,19 @@ function drawMesh(added=[]) {
     if(i===0&&ongoing(entry.g))row.classList.add('inProgress');
     return row;
   });
-  const prev=document.activeElement?.dataset?.event;
+  const prev=document.activeElement?.dataset;
   if(!rows.length)rows.push(div('netEmpty','Waiting for the first exchange. New handoffs will appear here.'));
   $('meshLog').replaceChildren(...rows);
-  if(prev)rows.find(b=>b.dataset.event===prev)?.focus({preventScroll:true});
+  if(prev?.event)rows.find(b=>b.dataset.thread===prev.thread&&b.dataset.event===prev.event)?.focus({preventScroll:true});
   if(added.length&&$('meshLog').scrollTop<90)$('meshLog').scrollTop=0;
   if(last){
     const {entry,step}=last;
-    $('meshLatest').textContent=(step.system?'Publisher':nameOf(step.from))+(step.to?' → '+nameOf(step.to):'')+' · '+explain(entry.g,step).headline;
+    $('meshLatest').textContent=meshSender(step)+(step.to?' → '+nameOf(step.to):'')+' · '+explain(entry.g,step).headline;
   } else $('meshLatest').textContent='Waiting for traffic';
 }
 function refreshMesh(changed,added=[]) {
   if(!meshOpen())return;
-  const digest=JSON.stringify([frame.actors,frame.beats.map(b=>b.name),dayLabel(frame.checked)]);
+  const digest=JSON.stringify([frame.actors,frame.beats.map(b=>b.name),dayLabel(frame.checked),list.filter(x=>ongoing(x.g)).map(x=>x.id)]);
   if(changed||digest!==meshDigest){meshDigest=digest;drawMesh(added);}
 }
 function clearMesh() {
@@ -152,13 +178,19 @@ $('meshAll').onclick=()=>{meshFocus='';$('meshLog').scrollTop=0;drawMesh()};
 $('meshLog').onclick=ev=>{
   const row=ev.target.closest('[data-thread]');
   if(!row)return;
-  const next=dataFor(row.dataset.thread);
-  if(!next)return;
+  const leg=list.find(x=>x.id===row.dataset.thread);
+  if(!leg)return;
+  const family=dataFor(rootKey(leg.g));
+  const next=family?.data.events.some(e=>e.id===row.dataset.event)?family:dataFor(leg.id);
   const step=next.data.events.findIndex(e=>e.id===row.dataset.event);
   if(step<0)return;
-  selectTopic(row.dataset.thread,{step});drawList();
+  selectTopic(next.entry.id,{step});drawList();
   if(step>0)go(step,{focus:true,animate:false});
   $('live').focus({preventScroll:true});
 };
-$('threadsView').onclick=()=>{follow();if(compact.matches)navState(true)};
+$('threadsView').onclick=()=>{
+  follow();navState(true);
+  if(compact.matches)$('hideNav').focus({preventScroll:true});
+  else $('live').focus({preventScroll:true});
+};
 $('toMesh').onclick=()=>openMesh();

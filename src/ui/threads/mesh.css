@@ -15,6 +15,8 @@
 .netView{flex:1;min-height:0;overflow:auto;display:flex;align-items:stretch;justify-content:center;background:radial-gradient(circle,#8497e32b .9px,transparent 1px) center/21px 21px;scrollbar-width:thin}
 #meshRoutes{position:relative;width:100%;max-width:1100px;min-height:300px;container-type:inline-size}
 .netArc{color:var(--sent);opacity:.28}
+#meshRoutes.paused .member.awake:after{display:none}
+#meshRoutes.paused .member.recent{box-shadow:0 0 0 5px #192445,0 0 0 6px #97afe255}
 .netArc .cord{stroke-width:1.35}
 .netArc.answer{color:var(--back)}
 .netArc.pending .cord{stroke-dasharray:5 5}
@@ -29,7 +31,7 @@
 .member.recent,.member:hover,.member:focus-visible{box-shadow:0 0 0 5px #182341,0 0 0 7px #97b4ff,0 0 26px 6px #7b96ff6b}
 .member[aria-pressed=true]{box-shadow:0 0 0 5px #182341,0 0 0 7px #74e8c5}
 .dense .member{--face:40px}
-.dense .memberName{max-width:15cqw;font-size:12px}
+.dense .memberName{max-width:22cqw;font-size:12px}
 .netFoot{padding:14px 22px 17px;flex:none;background:#0f1629aa;border-top:1px solid #ffffff16}
 .netFoot strong{display:block;font-size:clamp(14px,1.3vw,19px);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;letter-spacing:-.018em}
 .netFoot .legend{margin:9px 0 0;font-size:12px;gap:16px;flex-wrap:wrap}
@@ -69,6 +71,7 @@
  .member{--face:43px}
 }
 @media(max-width:535px){
+ .top .minilogo{display:none}
  #shell #live{font-size:13px;padding-inline:10px;gap:7px}
  #shell #threadsView{padding-inline:10px;font-size:13px}
  #shell #threadsView .ic{display:none}
@@ -82,7 +85,6 @@
 }
 @media(max-width:390px){
  #mesh{grid-template-rows:clamp(475px,60vh,520px) auto}
- .top .minilogo{display:none}
  #shell #live{padding-inline:7px}
  #shell #toMesh,#big #toMesh{padding-inline:6px;font-size:12px}
  .graphHead h2 .ic{display:none}
