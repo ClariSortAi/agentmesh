@@ -143,7 +143,9 @@ export async function openClaude({ cwd, saved, tools, outgoing = false }) {
       current.accepted = true;
     }
     if (event.type === 'assistant') {
-      if (event.user_message_uuid !== current.uuid || !current.accepted) throw incompatible();
+      // Intermediate tool calls can omit the initiating user id. The final
+      // result below must always carry it and match this turn.
+      if (!current.accepted || (event.user_message_uuid != null && event.user_message_uuid !== current.uuid)) throw incompatible();
       for (const part of event.message.content) if (part.type === 'tool_use' && !allowed.includes(part.name)) throw incompatible();
       current.lastTurn = event.uuid;
     }
