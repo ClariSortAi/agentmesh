@@ -436,6 +436,10 @@ test('blocked connection help keeps an unsent question in the open form only', d
     data.saved=saved.some(s=>[data.title,data.body].some(value=>s.includes(value)||s.includes(encodeURIComponent(value))));
     q('#close').click();q('#new').click();
     data.reopened=(await wait('#handoffBody')).value;
+    // A sender can ask from its own session before it accepts any incoming mail.
+    edit('#caller','alpha','change');edit('#callee','beta','change');edit('#handoffBody','Can we connect?');
+    await wait('.routePreview .delivery.check-in');
+    if(q('#sendPost').textContent!=='Copy for alpha'||q('#sendPost').disabled)throw Error('Missing outgoing route');
     return data;
   });
   assert.deepEqual(result,{sender:'owner',target:'alpha',title:'Pending review',body:'Check the local revision',
@@ -484,6 +488,8 @@ test('the local dashboard follows a recorded pickup and sends only a directed ow
   assert.equal(result.native,'Copy for writer');
   assert.match(result.prepared,/agent_answer/);
   assert.match(result.prepared,/agentmesh ask -/);
+  assert.ok(result.prepared.includes('POST /v1/ask')&&result.prepared.includes('POST /v1/answer'));
+  assert.match(result.prepared,/private receipt/);
   assert.match(result.prepared,/reply\.from is beta, reply\.to is writer/);
   assert.match(result.prepared,/agentmesh answer <id> --received <reply\.id>/);
   const draft=JSON.parse(result.prepared.split('\n')[1]);
