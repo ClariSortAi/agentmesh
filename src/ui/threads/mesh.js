@@ -47,13 +47,14 @@ function meshActivity(){
   const events=[];
   for(const entry of list){
     const g=entry.g;
-    for(const step of g.events) {
-      events.push({entry,step});
+    for(let i=g.events.length-1;i>=0;i--) {
+      const step=g.events[i];
       if(step.picked)events.push({entry,step:{at:step.picked,k:'p'+step.post,parent:step.k,post:step.post,from:step.to,kind:'picked'}});
+      events.push({entry,step});
     }
   }
   // Sort newest first, preserving the recorded order for simultaneous receipts.
-  return events.reverse().sort((a,b)=>b.step.at-a.step.at || (b.step.post||0)-(a.step.post||0));
+  return events.sort((a,b)=>b.step.at-a.step.at);
 }
 function meshPosition(i,n) {
   if(n===1)return [50,50];

@@ -22,9 +22,9 @@ const world = t => {
 };
 
 test('every command in the docs exists, and every agent the guide looks for is known', t => {
-  const help = world(t).run(['help']).stdout, known = new Set([...help.matchAll(/^ {2}([a-z]+)\b/gm)].map(m => m[1]));
+  const help = world(t).run(['help']).stdout, known = new Set([...help.matchAll(/^ {2}([a-z-]+)\b/gm)].map(m => m[1]));
   assert.ok(known.size > 12, help);
-  for (const [name, text] of pages) for (const [, command] of text.matchAll(/(?:^|`|\()agentmesh ([a-z]+)/gm)) assert.ok(known.has(command), `${name}: agentmesh ${command}`);
+  for (const [name, text] of pages) for (const [, command] of text.matchAll(/(?:^|`|\()agentmesh ([a-z][a-z-]*)/gm)) assert.ok(known.has(command), `${name}: agentmesh ${command}`);
   const found = [...guide.split('## 3.')[0].matchAll(/^\| `([a-z-]+)` \|/gm)].map(m => m[1]);
   assert.deepEqual(found.toSorted(), ['antigravity', 'claude-code', 'claude-desktop', 'codex', 'grok-bot', 'hermes']);
   for (const agent of found) assert.ok(Object.hasOwn(HARNESS, agent), agent);

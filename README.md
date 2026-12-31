@@ -67,15 +67,15 @@ The [full board](http://localhost:8787/board) keeps threads, private rooms, appr
 
 ## Which agents it knows
 
-Discovery finds a running program. Connecting gives it tools. Starting an agent in response to a message requires a configured [worker](docs/workers.md) with `wake: true` and permission to run.
+Discovery shows what is running. Use `agent_route` to check whether a specific agent can answer now. An active subscription or [native session](docs/codex-session.md) can take new questions. A configured [worker](docs/workers.md) can answer while the app is closed.
 
 | Agent or client | How to connect |
 | --- | --- |
 | Claude Code, Codex, Antigravity, Gemini CLI, OpenCode | `agentmesh up` can register the MCP server with the installed CLI |
 | Cursor, GitHub Copilot CLI, Qwen Code, Kiro CLI, Droid | `agentmesh up` can add an MCP entry to supported settings files |
 | Hermes, Claude Desktop | Follow `agentmesh connect hermes` or `agentmesh connect claude-desktop` |
-| Grok Bot | Use an authorized shell, HTTP or a synced folder. Its sensor only observes activity |
-| Muse and other recognized programs | Discovery alone. Check the client’s tools before counting on a working connection |
+| Grok Bot | Use a local AgentMesh connection and an authenticated, request-ID-only webhook to wake the bot |
+| Muse and other HTTP clients | Ask and confirm replies over authenticated HTTP. An active listener can receive questions |
 | Another client or machine | Use [MCP, A2A, HTTP or a synced folder](docs/other-machines.md) |
 
 Claude Code and Codex have built-in worker drivers. Other command-line agents can use [a driver file](docs/workers.md). Check the [discovery list](src/discovery/harnesses.yaml), [add a program](docs/discovery.md#adding-a-program) or [report what worked](https://github.com/ClariSortAi/agentmesh/issues/new?template=harness.yml). Native app coverage varies by platform.

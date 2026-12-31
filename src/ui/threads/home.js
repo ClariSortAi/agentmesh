@@ -49,12 +49,13 @@ function homeTime(a){
   return Date.parse((!heartbeat&&now?.at)||contact)||0;
 }
 const activityFirst=(a,b)=>Number(activeState(b.now?.state))-Number(activeState(a.now?.state))||
-  homeTime(b)-homeTime(a)||a.name.localeCompare(b.name,undefined,{numeric:true});
+  homeTime(b)-homeTime(a)||Number(b.now?.state==='working')-Number(a.now?.state==='working')||
+  a.name.localeCompare(b.name,undefined,{numeric:true});
 const views=[
   ['all','All',()=>true],
   ['working','Working',a=>a.now?.state==='working'],
   ['waiting','Waiting',a=>a.now?.state==='waiting'],
-  ['automatic','Automatic',a=>ownerStatus(a)==='automatic']
+  ['automatic','Automatic',a=>['automatic','queued'].includes(ownerStatus(a))]
 ];
 let rosterData=null,rosterAt=0,rosterPending=false,rosterFailed=false,rosterDigest='',agentView='all',includeClosed=false;
 const expandedFamilies=new Set();
@@ -83,7 +84,8 @@ function refreshAgents(force=false) {
     if(!Array.isArray(data.agents))throw Error('Agent list unavailable.');
     data.agents=data.agents.filter(a=>a.name!=='owner'&&a.name!=='agentmesh');
     const first=!rosterAt;
-    rosterData=data;rosterAt=Date.now();rosterFailed=false;noteHarnesses(data.agents);
+    rosterData=data;rosterAt=Date.now();rosterFailed=false;
+    noteHarnesses(data.agents.map(a=>a.harness==='native-antigravity'?{...a,harness:'agy'}:a));
     if(first&&frame){drawList();if(meshOpen())drawMesh();else if(story)graph(false);}
     const digest=JSON.stringify([data.setup,data.agents.map(a=>[a.name,a.now,a.ownerRoute,a.program,a.lastSeen]),Math.floor(rosterAt/30000)]);
     if(force||digest!==rosterDigest){rosterDigest=digest;renderAgents();}
@@ -137,7 +139,7 @@ function activityFor(agents){
     const at=new Date(Math.max(g.updated,first.picked||0)).toISOString();
     const ref=first.post?' · #'+first.post:'';
     if(!work.has(first.to))work.set(first.to,{state:'working',doing:'Answering '+nameOf(first.from)+ref,at,live:entry});
-    if(!work.has(first.from))work.set(first.from,{state:'waiting',doing:'For '+nameOf(first.to)+ref,at,live:entry});
+    if(!work.has(first.from))work.set(first.from,{state:'waiting',doing:'For '+nameOf(first.to)+ref,at:new Date(first.at).toISOString(),live:entry});
   }
   return agents.map(a=>{
     if(isClosed(a))return a;

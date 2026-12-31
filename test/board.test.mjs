@@ -266,6 +266,7 @@ test('the local dashboard follows a recorded pickup and sends only a directed ow
     };
     await until(()=>q('[data-agent=beta] .working')&&q('[data-agent=writer] .waiting'));
     const pulse=q('#latestExchange').innerText;
+    const progress=q('#list h2')?.textContent;
     q('#new').click();await until(()=>q('#callee'));
     change('#handoffBody','Which route was selected?','input');
     const needsRecipient=q('#sendPost').disabled;
@@ -279,9 +280,10 @@ test('the local dashboard follows a recorded pickup and sends only a directed ow
     const action=q('#sendPost').textContent;
     q('#sendPost').click();q('#sendPost').click();
     await until(()=>q('#localEvidence .evidenceText'));
-    return {pulse,needsRecipient,distinct,native,prepared,action,shown:q('#localEvidence .evidenceText').textContent};
+    return {pulse,progress,needsRecipient,distinct,native,prepared,action,shown:q('#localEvidence .evidenceText').textContent};
   });
   assert.match(result.pulse,/writer[\s\S]*beta[\s\S]*Picked up/);
+  assert.equal(result.progress,'In progress');
   assert.ok(result.needsRecipient&&result.distinct);
   assert.equal(result.native,'Copy for writer');
   assert.match(result.prepared,/agent_answer/);

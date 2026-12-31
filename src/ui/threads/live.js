@@ -124,12 +124,11 @@ function receive(view) {
     const seen=new Map(before.map(g=>[g.key,new Set(g.events.flatMap(e=>e.picked?[e.k,'p'+e.post]:[e.k]))]));
     const added=[];
     for(const g of view.items)for(const e of g.events) {
+      if(!seen.get(g.key)?.has(e.k)&&(seen.has(g.key)||e.at>=previous.checked-3000))added.push({key:g.key,k:e.k,at:e.at,post:e.post||0});
       if(e.picked && !seen.get(g.key)?.has('p'+e.post) && e.picked>=previous.checked-3000)added.push({key:g.key,k:'p'+e.post,at:e.picked,post:e.post});
-      if(seen.get(g.key)?.has(e.k))continue;
-      if(!seen.has(g.key)&&e.at<previous.checked-3000)continue;
-      added.push({key:g.key,k:e.k,at:e.at,post:e.post||0});
     }
-    added.sort((a,b)=>a.at-b.at||a.post-b.post||Number(a.k.startsWith('p'))-Number(b.k.startsWith('p')));
+    // The hub already orders each exchange. Acknowledgements have no post ID and may share a reply's timestamp.
+    added.sort((a,b)=>a.at-b.at);
     if(meshOpen()){
       refreshMesh(true,document.hidden?[]:added);showStatus();return;
     }
@@ -143,7 +142,7 @@ function receive(view) {
     } else {
       // Keep a selected, pending request on its own newest receipt. Scrubbing
       // away from the end still holds the chosen event in place.
-      const watch=!running&&story&&isEnd()&&currentHost.followReceipt?.(story.record);
+      const watch=!running&&story&&isEnd()&&followReceipt(story.record);
       if(!following)incoming+=added.filter(e=>!watch||e.key!==active).length;
       const record=list.find(t=>t.id===active);
       if(story && !record) {

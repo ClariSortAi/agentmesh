@@ -94,7 +94,9 @@ const returned = new Set(['answered','response','delivered','completed','verifie
 const sourceCount = g => (g.sources||0)+(g.release?.some(e=>e.kind==='published') ? 1 : 0);
 const sourceLabel = g => sourceCount(g)+' '+(sourceCount(g)===1?'source':'sources');
 const categories = { waiting, releases:releaseStates, ready:new Set(['ready']), stopped:needs, returned, delivered:new Set(['delivered','verified']) };
-const ongoing = g => ['pending','working','ready','release_checking','preview_ready','publishing'].includes(g.state) && frame.checked - g.updated < 3600000;
+const ongoing = g => (['pending','working','ready','release_checking','preview_ready','publishing'].includes(g.state) ||
+  (g.type==='post' && g.state==='picked')) && frame.checked - g.updated < 3600000;
+const followReceipt = g => g && (waiting.has(g.state) || g.state==='ready' || (g.type==='post' && g.state==='answered'));
 const direct = g => ['call','second-opinion'].includes(g.type);
 const outcomes = {
   release_checking:'Checking release',preview_ready:'Preview ready',publishing:'Publishing',published:'Live verified',release_blocked:'Release blocked',release_unconfirmed:'Live status unknown',
