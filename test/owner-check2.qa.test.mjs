@@ -360,6 +360,9 @@ function question(c) {
 const mcpInputs = {
   agent_ask: () => ({ to:'beta', body:BODY }),
   agent_answer: () => ({ id:1, received:2 }),
+  agent_receive: () => ({ peer:'*', wait_ms:1 }),
+  agent_request: () => ({ id:1, receipt:'00000000-0000-4000-8000-000000000000.'+'z'.repeat(43) }),
+  agent_reply: () => ({ id:1, receipt:'00000000-0000-4000-8000-000000000000.'+'z'.repeat(43), body:BODY }),
   work_join: () => ({ project:'Test', label:'Test session' }),
   work_open: () => ({ project:'Test', target:AGENT, mode:'mailbox', question:'Status?', title:'Test', version:'1', criterion:'Report', idempotency_key:'test' }),
   work_update: () => ({ id:1, expected_revision:1, action:'accept' }),

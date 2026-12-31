@@ -42,7 +42,7 @@ export async function rest({ db }, me, request) {
 }
 
 async function route(db, me, { method, path, query, body, signal }) {
-  const direct = /^\/v1\/(ask|answer|route)$/.exec(path);
+  const direct = /^\/v1\/(ask|answer|route|receive|request|reply)$/.exec(path);
   if (direct && method === 'POST') {
     const key = 'agent_' + direct[1];
     const input = checkJson(askTools[key].schema, await body());

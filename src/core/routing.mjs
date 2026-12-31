@@ -43,6 +43,8 @@ export function messageRoute(db, from, to, { community = 'general', hops, bindin
   if (live) {
     const delay = wakeDelay(db, to, { now });
     if (delay) return { state: 'queued', ...delay, message: queue[delay.reason], live };
+    if (live.kind === 'grok-webhook')
+      return { state: 'automatic', reason: 'webhook', message: 'AgentMesh will request a Grok Bot reply by webhook.', live };
     return { state: 'automatic', reason: 'live_session', message: 'A running session is listening for your questions.', live };
   }
   if (!card?.at || card.harness === 'remote-a2a') return fallback('no_worker', 'This agent reads messages on check-in.');

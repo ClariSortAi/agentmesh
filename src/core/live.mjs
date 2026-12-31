@@ -2,10 +2,11 @@
 // Its public id is not a credential. Never accept the binding from a message.
 import { randomUUID } from 'node:crypto';
 import { MeshError, tx } from './db.mjs';
-import { MAX_HOPS, claimWake, endWake, hasMailAnswer, markMail, post, touch } from './forum.mjs';
-import { assertAgent, canSee, requireCommunity, visible } from './scopes.mjs';
+import { MAX_HOPS, claimWake, endWake, hasMailAnswer, markMail, post, register, touch } from './forum.mjs';
+import { OWNER, SYSTEM, assertAgent, canSee, requireCommunity, visible } from './scopes.mjs';
 
-const lease = kind => kind === 'terminal' ? 3000 : 30_000;
+const oneShot = kind => kind === 'terminal' || kind === 'receive';
+const lease = kind => oneShot(kind) ? 3000 : 30_000;
 const TURN = 5 * 60_000;
 const missing = () => new MeshError('not_found', 'No live question for this session.');
 const retired = (db, agent) => db.prepare('SELECT 1 FROM retired WHERE agent=?').get(agent);
@@ -16,30 +17,35 @@ function session(db, { me, kind, binding }, id, active = true) {
   return row;
 }
 
-/** Terminal listeners accept a single question, even between the send and pickup transactions. */
+// Reservations make one-shot listeners unavailable even before the first pickup.
+const peer = (from, to) => from !== to && ![OWNER, SYSTEM, 'auto'].includes(from);
 export function liveRoute(db, from, to, community, now) {
+  if (!peer(from, to)) return;
   return db.prepare(`SELECT s.id,s.kind FROM live_sessions s WHERE s.agent=? AND s.community=? AND s.closed IS NULL AND s.expires>?
-    AND EXISTS (SELECT 1 FROM json_each(s.senders) WHERE value=?)
-    AND (s.kind!='terminal' OR NOT EXISTS (SELECT 1 FROM direct_asks WHERE live_id=s.id))`).get(to, community, now, from);
+    AND EXISTS (SELECT 1 FROM json_each(s.senders) WHERE value IN (?, '*'))
+    AND (s.single_use=0 OR NOT EXISTS (SELECT 1 FROM direct_asks WHERE live_id=s.id))`).get(to, community, now, from);
 }
 
-export function openLive(db, { me, kind, binding }, { from, community = 'general' }) {
+export function openLive(db, { me, kind, binding }, { from, community = 'general', once = false }) {
   assertAgent(me);
-  if (!['claude-code', 'codex', 'terminal'].includes(kind) || typeof binding !== 'string' || !/^[a-f0-9]{64}$/.test(binding))
+  if (!['claude-code', 'codex', 'terminal', 'receive', 'mcp-events', 'grok-webhook'].includes(kind) || typeof binding !== 'string' || !/^[a-f0-9]{64}$/.test(binding))
     throw new MeshError('invalid', 'A live receiver needs its own local session binding.');
-  if (!Array.isArray(from) || !from.length || from.includes(me) || new Set(from).size !== from.length)
+  if (from !== '*' && (!Array.isArray(from) || !from.length || from.some(a => !peer(a, me)) || new Set(from).size !== from.length))
     throw new MeshError('invalid', 'Choose distinct sending agents other than this receiver.');
   return tx(db, () => {
     const id = randomUUID(), now = Date.now();
     requireCommunity(db, me, community);
-    for (const agent of from) {
-      assertAgent(agent);
-      requireCommunity(db, agent, community);
-      if (liveRoute(db, agent, me, community, now)) throw new MeshError('conflict', 'Another session already receives these questions.');
-    }
-    touch(db, me);
-    db.prepare('INSERT INTO live_sessions(id,agent,kind,binding,community,senders,expires) VALUES(?,?,?,?,?,?,?)')
-      .run(id, me, kind, binding, community, JSON.stringify(from), now + lease(kind));
+    const senders = from === '*' ? ['*'] : from;
+    if (from !== '*') for (const agent of from) requireCommunity(db, assertAgent(agent), community);
+    const overlap = from === '*'
+      ? db.prepare(`SELECT 1 FROM live_sessions s WHERE agent=? AND community=? AND closed IS NULL AND expires>?
+        AND (s.single_use=0 OR NOT EXISTS (SELECT 1 FROM direct_asks WHERE live_id=s.id))`).get(me, community, now)
+      : senders.some(agent => liveRoute(db, agent, me, community, now));
+    if (overlap) throw new MeshError('conflict', 'Another session already receives these questions.');
+    if (kind === 'grok-webhook') register(db, me);
+    else touch(db, me);
+    db.prepare('INSERT INTO live_sessions(id,agent,kind,binding,community,senders,expires,single_use) VALUES(?,?,?,?,?,?,?,?)')
+      .run(id, me, kind, binding, community, JSON.stringify(senders), now + lease(kind), Number(oneShot(kind) || once));
     return { id };
   });
 }
@@ -52,7 +58,8 @@ export function keepLive(db, who, id) {
 }
 
 function eligible(db, listener, mail) {
-  return mail && mail.recipient === listener.agent && mail.community === listener.community && JSON.parse(listener.senders).includes(mail.sender)
+  return mail && mail.recipient === listener.agent && mail.community === listener.community && peer(mail.sender, listener.agent)
+    && JSON.parse(listener.senders).some(a => a === '*' || a === mail.sender)
     && mail.trust_level === 'peer_agent' && mail.hops < MAX_HOPS && !retired(db, mail.sender) && canSee(db, mail.sender, mail.community)
     && !hasMailAnswer(db, listener.agent, mail.id);
 }
@@ -74,6 +81,9 @@ export function claimLive(db, who, id, request) {
     const wakeId = claimWake(db, who.me, { hops: mail.hops + 1, runMs: TURN });
     if (!wakeId) return null;
     db.prepare('UPDATE direct_asks SET wake_id=? WHERE request=?').run(wakeId, mail.id);
+    // A terminal returns the ticket and exits. Its reservation lasts exactly as long as this wake.
+    if (oneShot(who.kind))
+      db.prepare('UPDATE live_sessions SET expires=(SELECT until FROM wakes WHERE id=?) WHERE id=?').run(wakeId, id);
     return { mail, wakeId };
   });
 }
@@ -88,15 +98,6 @@ function claimed(db, who, id, request) {
   return mail;
 }
 
-/** A one-shot terminal can exit after pickup. Its return ticket expires with this wake. */
-export function pauseLive(db, who, id, request) {
-  return tx(db, () => {
-    if (who.kind !== 'terminal') throw missing();
-    const mail = claimed(db, who, id, request);
-    db.prepare('UPDATE live_sessions SET expires=? WHERE id=?').run(mail.until, id);
-  });
-}
-
 export function readLive(db, who, id, request) {
   return tx(db, () => {
     const mail = claimed(db, who, id, request);
@@ -109,8 +110,8 @@ export function readLive(db, who, id, request) {
 export function replyLive(db, who, id, request, body) {
   return tx(db, () => {
     const mail = claimed(db, who, id, request);
+    if (!db.prepare('SELECT 1 FROM ingested_keys WHERE key=?').get('wake:' + who.me + ':' + request)) throw missing();
     const sent = post(db, who.me, { re: request, to: mail.sender, body }, who.binding, id);
-    markMail(db, who.me, request);
     endWake(db, mail.wake);
     return sent;
   });
@@ -143,6 +144,10 @@ export function closeLive(db, who, id) {
 export function expireLive(db) {
   const now = Date.now();
   tx(db, () => {
+    // A healthy listener can outlive a failed request. End only the expired reservation.
+    for (const row of db.prepare(`SELECT s.id,s.agent,d.request FROM direct_asks d
+      JOIN live_sessions s ON s.id=d.live_id JOIN wakes w ON w.id=d.wake_id
+      WHERE w.ended IS NULL AND w.until<=? AND d.failed_at IS NULL`).all(now)) fail(db, row, row.request, now);
     for (const row of db.prepare('SELECT id,agent FROM live_sessions WHERE closed IS NULL AND expires<=?').all(now)) retire(db, row, now);
     db.prepare('DELETE FROM live_sessions WHERE closed IS NOT NULL AND NOT EXISTS (SELECT 1 FROM direct_asks WHERE live_id=live_sessions.id)').run();
   });

@@ -89,7 +89,7 @@ test('MCP and HTTP ask by name, retrieve only their own returns and never broadc
 test('MCP offers the documented tools and answers a brief in one call', async t => {
   const db = mesh(t);
   const alpha = await local(t, db, 'alpha'), beta = await local(t, db, 'beta');
-  assert.deepEqual((await alpha.client.listTools()).tools.map(x => x.name).sort(), ['agent_answer', 'agent_ask', 'agent_brief', 'agent_list', 'agent_route', 'blind_spot_ack', 'forum_history', 'forum_inbox', 'forum_send', 'forum_status', 'task_cancel', 'task_delegate', 'task_respond', 'task_status', 'work_checks', 'work_follow', 'work_inbox', 'work_join', 'work_open', 'work_routes', 'work_status', 'work_update']);
+  assert.deepEqual((await alpha.client.listTools()).tools.map(x => x.name).sort(), ['agent_answer', 'agent_ask', 'agent_brief', 'agent_list', 'agent_receive', 'agent_reply', 'agent_request', 'agent_route', 'blind_spot_ack', 'forum_history', 'forum_inbox', 'forum_send', 'forum_status', 'task_cancel', 'task_delegate', 'task_respond', 'task_status', 'work_checks', 'work_follow', 'work_inbox', 'work_join', 'work_open', 'work_routes', 'work_status', 'work_update']);
   assert.match(alpha.client.getInstructions(), /You are "alpha"/);
   assert.throws(() => meshServer({ db }, OWNER), /reserved/, 'no agent can connect as the owner');
 
@@ -256,7 +256,7 @@ test('the remote bridge keeps the token\'s identity and refuses unsafe addresses
   await client.connect(y);
   t.after(async () => { await client.close(); await bridge.close(); });
   assert.match(client.getInstructions(), /You are "guest"/);
-  assert.equal((await client.listTools()).tools.length, 22);
+  assert.equal((await client.listTools()).tools.length, 25);
   await caller(client)('forum_send', { body: 'hello from afar' });
   assert.equal(history(db, OWNER).at(-1).from, 'guest');
   for (const url of ['http://192.0.2.1:9100/mcp', 'https://hub.example/other', 'https://user:pw@hub.example/mcp', 'ftp://localhost/mcp']) assert.throws(() => checkHubUrl(url), /https/, url);

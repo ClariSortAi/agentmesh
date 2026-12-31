@@ -268,11 +268,11 @@ test('every command refuses an option that it does not know, before it reads or 
   const { db, dir } = await mesh(t), run = (args, env = {}) => spawnSync(process.execPath, ['--no-warnings', CLI, ...args], { encoding: 'utf8', timeout: 30_000, env: { ...process.env, AGENTMESH_HOME: dir, AGENTMESH_AGENT: 'beta', AGENTMESH_SELF: '', ...env } });
   touch(db, 'beta'); post(db, 'alpha', { title: 'Unread', body: 'x', to: 'beta' });
   const rows = () => JSON.stringify([peek(db, 'beta'), db.prepare('SELECT * FROM agents').all(), db.prepare('SELECT * FROM messages').all()]), before = rows();
-  const known = { up: [], start: [], discover: [], passkey: [], init: [], worker: [], doctor: [], ui: [], viewer: [], coverage: [], connect: ['x'], checkin: ['x'], peer: ['add', 'x'], token: ['x'], join: ['http://localhost:1/mcp'], work: ['status'], task: ['status'], run: [], record: ['{}'], ask: ['beta','Review?'], answer: ['1'], route: ['beta'], send: ['hello'], brief: [], inbox: [], read: [], ack: ['x'], mcp: [], remote: [], version: [], help: [] };
+  const known = { up: [], start: [], discover: [], passkey: [], init: [], worker: [], doctor: [], ui: [], viewer: [], coverage: [], connect: ['x'], checkin: ['x'], peer: ['add', 'x'], token: ['x'], join: ['http://localhost:1/mcp'], work: ['status'], task: ['status'], run: [], record: ['{}'], ask: ['beta','Review?'], answer: ['1'], route: ['beta'], send: ['hello'], brief: [], inbox: [], read: [], ack: ['x'], mcp: [], remote: [], version: [], help: [], 'codex-session':['beta'], 'claude-session':['beta'], 'mcp-events':[], receive:[], request:['1','-'], reply:['1','-'] };
   const usage = run(['help']).stdout;
-  assert.deepEqual([...new Set([...usage.matchAll(/^  ([a-z]+)\b/gm)].map(m => m[1]))].filter(name => !Object.hasOwn(known, name)), [], 'no command is left out here');
+  assert.deepEqual([...new Set([...usage.matchAll(/^  ([a-z-]+)\b/gm)].map(m => m[1]))].filter(name => !Object.hasOwn(known, name)), [], 'no command is left out here');
   await Promise.all(Object.entries(known).map(async ([command, words], i) => {
-    const [args, claim] = [[['--owner'], 'owner'], [['--from', 'owner'], 'from'], [['--approved-by=me'], 'approved-by'], [['--nonsense'], null]][i % 4], { status, stdout, stderr } = run([command, ...words, ...args]), lines = stderr.trim().split('\n');
+    const [args, claim] = [[['--owner'], 'owner'], [['--sender', 'owner'], 'sender'], [['--approved-by=me'], 'approved-by'], [['--nonsense'], null]][i % 4], { status, stdout, stderr } = run([command, ...words, ...args]), lines = stderr.trim().split('\n');
     assert.deepEqual([command, status, stdout, lines.length], [command, 1, '', 1], stderr);
     assert.ok(lines[0].startsWith(claim ? `agentmesh: ${command}: refused owner claim (${claim}): Unknown option '${args[0].split('=')[0]}'` : "agentmesh: Unknown option '--nonsense'"), lines[0]);
   }));

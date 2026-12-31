@@ -12,7 +12,8 @@ const start = 'COALESCE((SELECT min(id) - 1 FROM messages WHERE recipient = :me)
 // Work has per-session delivery. A shared inbox cursor must never claim it or start a second worker.
 const unseen = `id > COALESCE((SELECT seen FROM agents WHERE name = :me), ${start})`;
 const readable = `NOT EXISTS (SELECT 1 FROM work_events WHERE post = messages.id) AND sender != :me AND (recipient IS NULL OR recipient = :me) AND ${visible()}`;
-const unread = `${readable} AND ${unseen}`;
+const unread = `${readable} AND ${unseen}
+  AND NOT EXISTS (SELECT 1 FROM direct_asks WHERE request=messages.id AND live_id IS NOT NULL)`;
 // A wake counts while its hand-off is fresh, then until the agent first reads its mail (at most a day, since a queued run may start late),
 // then for its span after the agent's last read or post.
 const counting = 'agent = :me AND ended IS NULL AND (until > :now OR (seen_at IS NULL AND started > :now - 86400000) OR max(COALESCE(seen_at, 0), COALESCE(last_post, 0)) > :now - span)';
@@ -114,7 +115,7 @@ export function inbox(db, me, { limit = 50 } = {}) {
     touch(db, me);
     const rows = db.prepare(`SELECT * FROM messages WHERE ${unread} ORDER BY id LIMIT :limit`).all({ me, limit });
     if (rows.length) db.prepare('UPDATE agents SET seen = max(seen, ?) WHERE name = ?').run(rows.at(-1).id, me);
-    if (rows.some(r => r.recipient === me)) db.prepare('UPDATE wakes SET seen_at = ? WHERE agent = ? AND ended IS NULL AND seen_at IS NULL').run(Date.now(), me);
+    if (rows.some(r => r.recipient === me)) db.prepare('UPDATE wakes SET seen_at = ? WHERE agent = ? AND ended IS NULL AND seen_at IS NULL AND NOT EXISTS (SELECT 1 FROM direct_asks WHERE wake_id=wakes.id)').run(Date.now(), me);
     return rows.map(format);
   });
 }
@@ -136,6 +137,7 @@ export function status(db, me, workingOn) {
 }
 
 const answered = `EXISTS (SELECT 1 FROM messages a WHERE a.thread=messages.thread AND a.re=messages.id AND a.sender=:me
+  AND a.id>messages.id AND a.community=messages.community
   AND a.recipient=messages.sender AND a.trust_level!='untrusted_artifact'
   AND NOT EXISTS (SELECT 1 FROM work_events WHERE post=a.id))`;
 export const hasMailAnswer = (db, me, id) => !!db.prepare(`SELECT 1 FROM messages WHERE id=:id AND recipient=:me AND ${answered}`).get({ me, id });
@@ -155,9 +157,10 @@ export const wakeable = (db, me) => ({ ...db.prepare(`SELECT count(*) AS n, COAL
  */
 export const nextMail = (db, me, { trustedOnly = false, wakeSince = 0, now = Date.now(), after = 0 } = {}) => db.prepare(`SELECT * FROM messages WHERE ${pending} AND ${unhandled}
   AND id > :after AND NOT EXISTS (SELECT 1 FROM retired WHERE agent=messages.sender)
-  AND NOT EXISTS (SELECT 1 FROM direct_asks d WHERE d.request=messages.id AND (d.live_id IS NOT NULL OR d.wake_id IS NOT NULL OR d.failed_at IS NOT NULL))
-  AND (${unseen} OR EXISTS (SELECT 1 FROM direct_asks d WHERE d.request=messages.id
-    AND d.sender=messages.sender AND json_extract(d.route,'$.status') IN ('automatic','queued')))
+  AND CASE WHEN EXISTS (SELECT 1 FROM direct_asks WHERE request=messages.id)
+    THEN EXISTS (SELECT 1 FROM direct_asks d WHERE d.request=messages.id AND d.sender=messages.sender
+      AND d.live_id IS NULL AND d.wake_id IS NULL AND d.failed_at IS NULL AND json_extract(d.route,'$.status') IN ('automatic','queued'))
+    ELSE ${unseen} END
   AND at > :since AND at >= :wakeSince AND at <= :now
   AND (community IN (SELECT name FROM communities WHERE restricted = 0) OR EXISTS
     (SELECT 1 FROM agent_communities WHERE agent = messages.sender AND community = messages.community))
@@ -221,6 +224,7 @@ export function readThread(db, me, id) {
  */
 export function withReceipts(db, messages) {
   const cursor = db.prepare('SELECT seen FROM agents WHERE name = ?'), handled = db.prepare('SELECT 1 FROM ingested_keys WHERE key = ?');
+  const pinned = db.prepare('SELECT 1 FROM direct_asks WHERE request=? AND live_id IS NOT NULL');
   const byId = new Map(messages.map(m => [m.id, m])), answered = new Set();
   const workEvent = db.prepare('SELECT 1 FROM work_events WHERE post = ?');
   for (const reply of messages) {
@@ -232,7 +236,7 @@ export function withReceipts(db, messages) {
   return messages.map(m => {
     if (!m.to || m.to === OWNER || m.to === SYSTEM || m.trust === 'untrusted_artifact' || workEvent.get(m.id)) return m;
     if (answered.has(m.id)) return { ...m, receipt: 'answered' };
-    return { ...m, receipt: (cursor.get(m.to)?.seen ?? 0) >= m.id || handled.get(`wake:${m.to}:${m.id}`) ? 'read' : 'waiting' };
+    return { ...m, receipt: (!pinned.get(m.id) && (cursor.get(m.to)?.seen ?? 0) >= m.id) || handled.get(`wake:${m.to}:${m.id}`) ? 'read' : 'waiting' };
   });
 }
 

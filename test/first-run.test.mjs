@@ -67,7 +67,13 @@ test('--reply-with grants only named native responders, with no fallback, task r
   ownerTerminal(t);
   const { home, read } = settings(t), before = Date.now(), checked = [], messages = [];
   const selected = replySelection(['hermes,antigravity,pi=provider/team/model-1']);
-  const inspect = ({ command, driver }) => { checked.push([command, driver.harness]); return 'ready'; };
+  const inspect = ({ command, driver }) => {
+    checked.push([command, driver.harness]);
+    if (command === 'hermes') Object.defineProperties(driver, {
+      replyProfile: { value: 'reviewer' }, replyModel: { value: 'gpt-test' },
+    });
+    return 'ready';
+  };
   const options = { selected, inspect, yes: true, print: message => messages.push(message) };
   const refuse = () => assert.fail('unexpected probe');
   process.env.AGENTMESH_AGENT = 'other';
@@ -83,6 +89,8 @@ test('--reply-with grants only named native responders, with no fallback, task r
     assert.ok(entry.wakeSince >= before && entry.wakeSince <= Date.now());
   }
   assert.equal(agents.pi.model, 'provider/team/model-1');
+  assert.equal(agents.hermes.model, 'gpt-test');
+  assert.equal(agents.hermes.profile, 'reviewer');
   assert.equal(agents.antigravity.model, 'gemini-4-neon-high');
   await offerReplies(home, { ...options, selected: replySelection(['hermes,pi=other/model']), inspect: refuse });
   assert.match(messages.at(-1), /Left pi unchanged/);

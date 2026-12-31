@@ -136,7 +136,7 @@ const MIGRATIONS = [`
   CREATE TABLE live_sessions (
     id TEXT PRIMARY KEY, agent TEXT NOT NULL, kind TEXT NOT NULL, binding TEXT NOT NULL,
     community TEXT NOT NULL REFERENCES communities(name), senders TEXT NOT NULL,
-    expires INTEGER NOT NULL, closed INTEGER
+    expires INTEGER NOT NULL, closed INTEGER, single_use INTEGER NOT NULL DEFAULT 0
   );
   CREATE INDEX live_target ON live_sessions(agent,community,expires) WHERE closed IS NULL;
   ALTER TABLE direct_asks ADD COLUMN live_id TEXT REFERENCES live_sessions(id);

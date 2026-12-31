@@ -30,6 +30,9 @@ import { signatures } from '../src/discovery/signatures.mjs';
 import { installForGood, installedPrograms, isTemporary, packageOf } from '../src/discovery/connect.mjs';
 import { offerReplies, replySelection } from '../src/discovery/replies.mjs';
 import { discovery } from '../src/discovery/index.mjs';
+import { sessionFlags } from '../src/drivers/live-session.mjs';
+import { grokRequest, startGrokWebhook } from '../src/drivers/grok-webhook.mjs';
+import { runTerminal } from '../src/drivers/terminal.mjs';
 import { loadDrivers, startWorker } from '../src/drivers/worker.mjs';
 import { startFolderDrop } from '../src/edges/folder-drop.mjs';
 import { boardStatus, serveBoard } from '../src/edges/web-board.mjs';
@@ -83,6 +86,14 @@ Anywhere on the hub machine
   ask <agent> <question>    ask one agent and wait for an automatic reply. Use - to read from stdin
                             --expected automatic requires an immediate route. --key retries safely
   route <agent>             check delivery without sending anything
+  mcp-events --from <list> offer agentmesh.ask to an authorized MCP client (names or "*")
+  codex-session <peer>      start an in-memory Codex conversation with one agent
+  claude-session <peer>     start an in-memory Claude Code conversation with one agent
+                            use --once to answer once, or --ask <question|-> [--key id] to call
+                            --persistent requires a separate login for saved conversations
+  receive --from <agent>    listen for one direct question and return a private receipt through a pipe
+  request <id> -            read your claimed question with the receipt on stdin
+  reply <id> -              answer with the receipt and body on stdin
   answer <id>               collect a reply, or confirm receipt with --received <reply-id>
                             ask and answer accept --wait-ms 0 to 45000
   send [--to agent] [--community name] [--title text] [--re id] <message>
@@ -102,26 +113,29 @@ Anywhere on the hub machine
                             or to "auto" to use its discovered name, except for run)
 
 Started by agents, not by you
-  mcp                       MCP over stdio, as AGENTMESH_AGENT
+  mcp [--messages-only]     MCP over stdio as AGENTMESH_AGENT. Limit to messages in one --community
   remote                    MCP over stdio, forwarded to the hub from "join"`;
 
 const flag = { type: 'boolean' }, word = { type: 'string' };
 const replyFlags = { 'auto-reply': flag, 'reply-with': { ...word, multiple: true } };
 /** The options of every command, and how many words it takes. Anything else is refused before the command reads or writes. */
 const TAKES = {
+  'codex-session': [1, sessionFlags], 'claude-session': [1, sessionFlags],
+  'mcp-events': [0, { from: word, community: word }],
+  receive: [0, { from: word, community: word, 'wait-ms': word }], request: [2], reply: [2],
   ask: [Infinity, { to: word, community: word, title: word, expected: word, key: word, 'wait-ms': word }],
   route: [1, { community: word }], answer: [1, { received: word, 'wait-ms': word }],
   up: [0, { yes: { ...flag, short: 'y' }, ...replyFlags, 'no-open': flag }], start: [0, { open: flag }], discover: [0, { 'dry-run': flag, json: flag }], passkey: [0, { reset: flag }], init: [0, replyFlags], worker: [0], doctor: [0], ui: [0], viewer: [0, { port: word }], coverage: [0, { json: flag, expect: word, hours: word }],
   connect: [1, { write: flag }], checkin: [1, { commands: flag, write: flag, at: word }], peer: [2, { tier: word, communities: { ...word, multiple: true }, url: word }], token: [1], join: [1],
-  work: [2], task: [2], run: [2, { key: word }], record: [1], send: [Infinity, { to: word, community: word, title: word, re: word }], brief: [Infinity, { hours: word }], inbox: [0], read: [1, { community: word, limit: word }], ack: [1, { note: word }], mcp: [0], remote: [0], version: [0], help: [Infinity],
+  work: [2], task: [2], run: [2, { key: word }], record: [1], send: [Infinity, { to: word, community: word, title: word, re: word }], brief: [Infinity, { hours: word }], inbox: [0], read: [1, { community: word, limit: word }], ack: [1, { note: word }], mcp: [0, { 'messages-only': flag, community: word }], remote: [0], version: [0], help: [Infinity],
 };
 /** What was typed after a command: { values, positionals }. The error for something that does not belong there carries the owner claims in it. */
 function typed(command, args) {
   const [words, options = {}] = TAKES[command];
   try {
-    const { values, positionals } = parseArgs({ args, options, allowPositionals: words > 0 });
+    const { values, positionals, tokens } = parseArgs({ args, options, allowPositionals: words > 0, tokens: true });
     if (positionals.length > words) throw new Error(`Unexpected argument '${positionals[words]}'. "agentmesh help" shows what ${command} takes`);
-    return { values, positionals, selected: replySelection(values['reply-with'], values['auto-reply']) };
+    return { values, positionals, tokens, selected: replySelection(values['reply-with'], values['auto-reply']) };
   } catch (error) {
     const { tokens } = parseArgs({ args, options, strict: false, allowPositionals: true, tokens: true }), after = i => tokens[i + 1]?.kind === 'positional' ? tokens[i + 1].value : true; // "--from owner" is the same as "--from=owner".
     error.claims = tokens.flatMap((token, i) => token.kind === 'option' && !Object.hasOwn(options, token.name) ? ownerClaims({ [token.name]: token.value ?? after(i) }) : []);
@@ -214,7 +228,7 @@ async function up({ values, selected }) {
   }
   await discover();
   if (running) return showRunning();
-  const agents = Object.entries(loadConfig(home).agents), drivers = agents.some(([, agent]) => agent.driver);
+  const current = loadConfig(home), agents = Object.entries(current.agents), drivers = !!current.grokBot || agents.some(([, agent]) => agent.driver);
   const automatic = agents.find(([, agent]) => agent.wake && agent.driver && agent.driver !== 'remote-a2a');
   print('');
   const port = await start({ values: { open: !values['no-open'] } }, { worker: drivers });
@@ -435,16 +449,24 @@ async function report(remote) {
 }
 
 async function worker() {
-  const remote = joined(), config = loadConfig(home), drives = Object.values(config.agents).some(agent => agent.driver);
+  const remote = joined(), config = loadConfig(home), drives = !!config.grokBot || Object.values(config.agents).some(agent => agent.driver);
   if (remote && drives) throw new Error('This machine has joined another hub, and mesh.yaml here also has agents with a driver. Keep one of them in its own folder with AGENTMESH_HOME.');
   if (remote) return report(remote);
   const db = openDb();
   const agents = loadDrivers(config, { home, tokens: loadPeerTokens(home), isRestricted: name => db.prepare('SELECT restricted FROM communities WHERE name = ?').get(name)?.restricted !== 0 }), names = Object.keys(agents);
-  if (!names.length) throw new Error(`No agent in ${join(home, 'mesh.yaml')} has a driver yet`);
+  if (!names.length && !config.grokBot) throw new Error(`No agent in ${join(home, 'mesh.yaml')} has a driver yet`);
   applyConfig(db, config);
-  const running = startWorker(db, agents);
-  print(`Running tasks for ${names.join(', ')}. Press Ctrl+C to stop.`);
-  const stop = async () => { await running.stop(); db.close(); process.exit(0); };
+  const running = names.length ? startWorker(db, agents) : null;
+  let stopGrok;
+  if (config.grokBot) {
+    try { stopGrok = startGrokWebhook(db, config.grokBot); }
+    catch (error) {
+      if (!running) throw error;
+      console.error('agentmesh: Grok Bot is off. ' + error.message);
+    }
+  }
+  print(`Running tasks for ${names.join(', ') || 'no agents'}.${stopGrok ? ' Grok Bot webhook is listening.' : ''} Press Ctrl+C to stop.`);
+  const stop = async () => { stopGrok?.(); await running?.stop(); db.close(); process.exit(0); };
   process.once('SIGINT', stop); process.once('SIGTERM', stop);
 }
 
@@ -615,6 +637,12 @@ const commands = {
       print(JSON.stringify({ ...result, ...peek(db, me) }, null, 2));
     } finally { db.close(); }
   },
+  async 'codex-session'(input) { return (await import('../src/drivers/codex-session.mjs')).runCodexSession(input, { home }); },
+  async 'claude-session'(input) { return (await import('../src/drivers/claude-session.mjs')).runClaudeSession(input, { home }); },
+  async 'mcp-events'(input) { return (await import('../src/drivers/mcp-events.mjs')).runMcpEvents(caller(), input); },
+  receive(input) { return runTerminal('receive', caller(), input); },
+  request(input) { return runTerminal('request', caller(), input); },
+  reply(input) { return runTerminal('reply', caller(), input); },
   ask({ values: { to, 'wait-ms': wait, ...options }, positionals }) {
     const target = to ?? positionals.shift(), text = positionals.join(' ');
     if (!target || !text) throw new Error('Usage: agentmesh ask <agent> <question|-> [--expected automatic] [--key id] [--wait-ms n]');
@@ -631,7 +659,9 @@ const commands = {
   send({ values, positionals }) {
     if (!positionals.length) throw new Error('Usage: agentmesh send [--to agent] [--community name] [--title text] [--re id] <message>  (- as the message reads it from a pipe)');
     const me = caller(), said = positionals.join(' '), body = said === '-' ? readFileSync(0, 'utf8').trim() : said;
-    print(JSON.stringify(withDb(db => post(db, me, { ...values, re: values.re && Number(values.re), body }, me === 'owner' ? null : nativeCaller({ cli:true }).binding))));
+    const mail = { ...values, re: values.re && Number(values.re), body };
+    print(JSON.stringify(withDb(db => grokRequest(db, me, mail.re, mail)
+      ?? post(db, me, mail, me === 'owner' ? null : nativeCaller({ cli:true }).binding))));
   },
   brief({ values, positionals }) {
     const me = caller();
@@ -641,16 +671,19 @@ const commands = {
   read({ values, positionals }) {
     const id = Number(positionals[0]), limit = Number(values.limit ?? 20), me = caller();
     if ((positionals.length && !(Number.isInteger(id) && id > 0)) || !(Number.isInteger(limit) && limit > 0)) throw new Error('Usage: agentmesh read [thread] [--community name] [--limit n]');
-    print(JSON.stringify(withDb(db => positionals.length ? readThread(db, me, id) : { threads: listThreads(db, me, values.community, limit) }), null, 2));
+    print(JSON.stringify(withDb(db => positionals.length ? grokRequest(db, me, id) ?? readThread(db, me, id) : { threads: listThreads(db, me, values.community, limit) }), null, 2));
   },
   ack({ values, positionals: [id] }) {
     if (!id) throw new Error('Usage: agentmesh ack <id> [--note "text"]');
     const me = caller();
     print(JSON.stringify(withDb(db => acknowledge(db, me, { id, note: values.note }))));
   },
-  async mcp() {
+  async mcp({ values }) {
+    if (values.community !== undefined && !values['messages-only']) throw new Error('--community requires --messages-only for MCP.');
     if (!process.env.AGENTMESH_AGENT) throw new Error('Set AGENTMESH_AGENT to this agent\'s name');
-    await meshServer({ db: openDb(), repos: loadConfig(home).repos, host: hostname(), channel: process.env.AGENTMESH_CHANNEL === '1' }, process.env.AGENTMESH_AGENT).connect(new StdioTransport(process.env.AGENTMESH_AGENT));
+    const options = values['messages-only'] ? { messagesOnly: true, community: values.community ?? 'general' }
+      : { repos: loadConfig(home).repos, host: hostname(), channel: process.env.AGENTMESH_CHANNEL === '1' };
+    await meshServer({ db: openDb(), ...options }, process.env.AGENTMESH_AGENT).connect(new StdioTransport(process.env.AGENTMESH_AGENT));
   },
   async remote() {
     const remote = joined(), agent = process.env.AGENTMESH_AGENT;
@@ -666,7 +699,8 @@ const [asked = 'help', ...args] = process.argv.slice(2), command = { '--version'
 try {
   if (Object.hasOwn(commands, command)) {
     const input = typed(command, args); // Before anything else, also before "auto" looks for the name of this agent and puts it on the board.
-    if (process.env.AGENTMESH_AGENT === 'auto' && ['mcp', 'send', 'route', 'ask', 'answer', 'brief', 'inbox', 'read', 'ack', 'work', 'task', 'record'].includes(command)) process.env.AGENTMESH_AGENT = await ownName();
+    if (input.values['messages-only'] && process.env.AGENTMESH_AGENT === 'auto') throw new Error('Choose an explicit agent for a messages-only connection.');
+    if (process.env.AGENTMESH_AGENT === 'auto' && ['mcp', 'mcp-events', 'send', 'route', 'ask', 'answer', 'receive', 'request', 'reply', 'brief', 'inbox', 'read', 'ack', 'work', 'task', 'record'].includes(command)) process.env.AGENTMESH_AGENT = await ownName();
     await commands[command](input);
   } else { print(USAGE); process.exitCode = 1; }
 } catch (error) {
