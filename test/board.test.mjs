@@ -28,10 +28,11 @@ import { softKey } from './helpers/passkey.mjs';
 
 const CLI = fileURLToPath(new URL('../bin/agentmesh.mjs', import.meta.url));
 
-const board = async (t, starts = []) => {
+const board = async (t, starts = [], look) => {
   const dir = mkdtempSync(join(tmpdir(), 'mesh-')), db = openDb(join(dir, 'mesh.db'));
   grantTier(db, 'alpha', 2); status(db, 'beta', 'Indexing');
-  const server = serveBoard({ db, home: dir, host: 'test-host', starts }, { port: 0 }), base = await addressOf(server);
+  const server = serveBoard({ db, home: dir, host: 'test-host', starts,
+    discovery:look&&discovery(db,{config:parseConfig(''),look}) }, { port: 0 }), base = await addressOf(server);
   t.after(async () => { server.closeAllConnections(); await new Promise(done => server.close(done)); db.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); });
   const key = softKey({ page: base });
   let session = null;
@@ -160,6 +161,57 @@ test('home keeps the original direction when the recipient returns a cancellatio
     {agents:['beta','alpha'],outcome:'Canceled',answer:false}
   ]);
   assert.equal(result.empty,'Show all agents');
+});
+
+test('home ranks working sessions across families by displayed activity and follows live changes', dashboardOptions, async t => {
+  const now=Date.now();
+  let scanned=false;
+  const {db,base,dir,send}=await board(t,[],async()=>{
+    const rows=[
+      ['claude-code','claude-code','idle',3600],
+      ['claude-project','claude-code','working',16],
+      ['claude-review','claude-code','working',51],
+      ['claude-older','claude-code','idle',7200],
+      ['codex','codex', 'working',scanned?1:36],
+      ['grok','grok','idle',120]
+    ];
+    scanned=true;
+    const agents=rows.map(([name,harness,state,age],index)=>({
+      pid:100+index,started:now-8000000,at:now-age*1000,harness,state,spot:name,
+      base:[name],label:harness,wanted:[],sure:true
+    }));
+    return {agents,processes:[]};
+  });
+  assert.equal((await send('/api/discover',{})).status,200);
+  // A fresh worker heartbeat with no actual usage must not jump the queue.
+  db.prepare("UPDATE agent_cards SET last_heartbeat=? WHERE name='alpha'").run(now);
+  const result=await inspectDashboard(dir,base,async()=>{
+    const q=id=>document.querySelector(id);
+    const names=()=>[...document.querySelectorAll('.agentRow')].map(row=>row.dataset.agent);
+    const until=async ok=>{
+      for(let i=0;!ok()&&i<250;i++)await new Promise(resolve=>setTimeout(resolve,40));
+      if(!ok())throw Error('Unexpected order '+names().join(', '));
+    };
+    await until(()=>names().includes('claude-project'));
+    const first=names();
+    const active=[...document.querySelectorAll('.agentState.working time')].map(t=>Date.parse(t.dateTime));
+    q('#expandAgents').click();const expanded=names();
+    q('#expandAgents').click();
+    q('[data-home-focus="filter:working"]').click();
+    const working=names();
+    q('[data-agent=claude-project] .agentIdentity').focus();
+    const response=await fetch('/api/discover',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+    if(!response.ok)throw Error('Could not refresh the isolated roster');
+    await until(()=>names()[0]==='codex');
+    return {first,active,expanded,working,after:names(),focus:document.activeElement.dataset.homeFocus};
+  });
+  const working=['claude-project','codex','claude-review'];
+  assert.deepEqual(result.working,working);
+  assert.deepEqual(result.active,[16,36,51].map(age=>now-age*1000));
+  assert.deepEqual(result.first,[...working,'beta','grok','claude-code','alpha']);
+  assert.deepEqual(result.expanded,[...working,'beta','grok','claude-code','claude-older','alpha']);
+  assert.deepEqual(result.after,['codex','claude-project','claude-review']);
+  assert.equal(result.focus,'profile:claude-project');
 });
 
 test('blocked connection help keeps an unsent question in the open form only', dashboardOptions, async t => {

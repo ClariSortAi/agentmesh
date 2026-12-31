@@ -40,10 +40,16 @@ const needsConnection=a=>a.ownerRoute?.code==='unavailable'||(!!a.program&&!a.pr
 const isClosed=a=>!!a.program?.ended||a.now?.state==='ended';
 const rankRoute=a=>['automatic','queued','check-in','blocked'].indexOf(ownerStatus(a));
 const orderAgents=(a,b)=>rankRoute(a)-rankRoute(b)||nameOf(a.name).localeCompare(nameOf(b.name),undefined,{numeric:true});
-const homeTime=a=>Date.parse(a.now?.at||a.lastSeen)||0;
+// A worker heartbeat reports availability, not activity. Use the same clock
+// for both the time on the row and its place in the list.
+function homeTime(a){
+  const now=a.now;
+  const heartbeat=now?.from==='check'&&['silent','seen'].includes(now.state);
+  const contact=a.lastSeen!==a.workerHeartbeat?a.lastSeen:null;
+  return Date.parse((!heartbeat&&now?.at)||contact)||0;
+}
 const activityFirst=(a,b)=>Number(activeState(b.now?.state))-Number(activeState(a.now?.state))||
-  Number(!!b.now?.live)-Number(!!a.now?.live)||(activeState(a.now?.state)?homeTime(b)-homeTime(a):0)||
-  rankRoute(a)-rankRoute(b)||homeTime(b)-homeTime(a)||orderAgents(a,b);
+  homeTime(b)-homeTime(a)||a.name.localeCompare(b.name,undefined,{numeric:true});
 const views=[
   ['all','All',()=>true],
   ['working','Working',a=>a.now?.state==='working'],
@@ -81,6 +87,7 @@ function refreshAgents(force=false) {
     if(first&&frame){drawList();if(meshOpen())drawMesh();else if(story)graph(false);}
     const digest=JSON.stringify([data.setup,data.agents.map(a=>[a.name,a.now,a.ownerRoute,a.program,a.lastSeen]),Math.floor(rosterAt/30000)]);
     if(force||digest!==rosterDigest){rosterDigest=digest;renderAgents();}
+    else for(const t of $('agentList').querySelectorAll('time'))t.textContent=ago(Date.parse(t.dateTime));
     $('agentSync').className='';
     $('agentSync').textContent='Updated '+moment(rosterAt);
   }).catch(err=>{
@@ -135,7 +142,8 @@ function activityFor(agents){
   return agents.map(a=>{
     if(isClosed(a))return a;
     const next=work.get(a.name),entry=latest.get(a.name);
-    return {...a,now:next||lastReceipt(a,entry)||a.now,exchange:next?.live||entry};
+    const newer=next&&activeState(a.now?.state)&&homeTime(a)>Date.parse(next.at);
+    return {...a,now:newer?a.now:next||lastReceipt(a,entry)||a.now,exchange:next?.live||entry};
   });
 }
 function deliveryNow(route){
@@ -174,7 +182,8 @@ function previewExchange(entry,firstUse){
   const label=span('exchangeLabel',span('',ic('activity'),title,changed?' · '+outcomes[g.state]:null,' · '+ago(g.updated)),el('b','',entry.title));
   const status=outcomes[g.state]||'Recorded';
   const out=returning?leg(request,request.picked?'Picked up':'Sent','outbound'):leg(last,status,'outbound');
-  const back=returning?leg(last,changed?outcomes[last.kind]:status,notice?'statusReturn':'inbound'):null;
+  const previous=last.kind==='input_required'?'Asked for input':outcomes[last.kind];
+  const back=returning?leg(last,changed?previous:status,notice?'statusReturn':'inbound'):null;
   preview.replaceChildren(label,span('exchangeLegs',out,back),ic('chevron-right'));
   preview.classList.toggle('warning',needs.has(g.state));
   preview.classList.toggle('active',isLiveRequest(g));
@@ -262,6 +271,7 @@ function agentRow(a,group=null) {
 function renderAgents(){
   if(!atHome())return;
   const focused=document.activeElement?.dataset?.homeFocus;
+  const focusAgent=document.activeElement?.closest('[data-agent]')?.dataset.agent;
   const all=activityFor(rosterData?.agents||[]),ready=all.filter(a=>!isClosed(a));
   const base=includeClosed?all:ready;
   const query=$('agentFilter').value.trim().toLowerCase();
@@ -278,26 +288,25 @@ function renderAgents(){
     return b;
   }));
   const accept=views.find(([key])=>key===agentView)[2],groups=new Map();
-  for(const a of matches.filter(accept)){
+  const ordered=matches.filter(accept).sort(activityFirst);
+  for(const a of ordered){
     const family=familyOf(a);
     if(!groups.has(family))groups.set(family,[]);
     groups.get(family).push(a);
   }
-  const rows=[],grouped=[];
-  const families=[...groups.entries()].map(([family,members])=>[family,members.sort(activityFirst)]);
-  families.sort((a,b)=>activityFirst(a[1][0],b[1][0]));
-  for(const [family,members] of families){
-    // Active work always stays visible. Only fold additional idle sessions.
-    const primary=members.find(a=>a.name===family&&!isClosed(a))||members[0];
-    const other=members.filter(a=>a!==primary),extra=other.filter(a=>!activeState(a.now?.state));
-    const expanded=expandedFamilies.has(family),foldable=!query&&extra.length>0;
-    if(foldable)grouped.push(family);
-    rows.push(agentRow(primary,foldable?{family,others:extra.length,expanded}:null));
-    for(const a of other){
-      if(foldable&&!expanded&&extra.includes(a))continue;
-      const child=agentRow(a);child.classList.add('childAgent');rows.push(child);
-    }
+  // Fold only redundant inactive sessions. Neither the family nor its
+  // canonical address can pull an older row ahead of a newer sibling.
+  const rows=[],grouped=[],toggles=new Map(),hidden=new Set();
+  if(!query)for(const [family,members] of groups){
+    const extra=members.slice(1).filter(a=>a.name!==family&&!activeState(a.now?.state));
+    if(!extra.length)continue;
+    grouped.push(family);
+    if(extra.some(a=>a.name===focusAgent))expandedFamilies.add(family);
+    const expanded=expandedFamilies.has(family);
+    toggles.set(members[0],{family,others:extra.length,expanded});
+    if(!expanded)for(const a of extra)hidden.add(a);
   }
+  for(const a of ordered)if(!hidden.has(a))rows.push(agentRow(a,toggles.get(a)));
   if(!rows.length&&rosterFailed){
     const retry=btn('plain','Retry');retry.onclick=()=>refreshAgents(true);
     rows.push(div('agentEmpty',p('Keep the hub running to see your agents.'),retry));
@@ -315,7 +324,11 @@ function renderAgents(){
   expand.textContent=expanded?'Collapse sessions':'Show all sessions';
   expand.onclick=()=>{for(const f of grouped)if(expanded)expandedFamilies.delete(f);else expandedFamilies.add(f);renderAgents();};
   closed.textContent=(includeClosed?'Hide ':'Show ')+count+' closed';pressed(closed,includeClosed);
-  if(focused)[...$('home').querySelectorAll('[data-home-focus]')].find(x=>x.dataset.homeFocus===focused)?.focus({preventScroll:true});
+  if(focused){
+    const controls=[...$('home').querySelectorAll('[data-home-focus]')];
+    const keep=key=>controls.find(x=>x.dataset.homeFocus===key);
+    (keep(focused)||keep('profile:'+focusAgent)||keep('filter:'+agentView))?.focus({preventScroll:true});
+  }
 }
 $('agentsHome').onclick=()=>openHome();
 $('autoHelp').onclick=showAutoHelp;

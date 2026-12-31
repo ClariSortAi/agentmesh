@@ -57,10 +57,6 @@
 .sessionsToggle,.agentExchange{min-height:27px;gap:3px;color:#485778;font-size:12px;font-weight:490;padding:4px 6px;border-radius:6px}
 .sessionsToggle{margin:-4px 0 -5px 43px}
 .sessionsToggle .ic,.agentExchange .ic{height:13px;width:13px}
-.childAgent{background:#fafbfe}
-.childAgent .agentWho{position:relative;padding-left:22px}
-.childAgent .agentWho:before{content:"";position:absolute;left:6px;top:0;width:9px;height:50%;border-left:1.5px solid #c8cedb;border-bottom:1.5px solid #c8cedb;border-radius:0 0 0 6px}
-.childAgent .avatar{width:30px;height:30px}
 .agentState{gap:9px;color:#47546b;font-size:13px;font-weight:580}
 .agentState time{margin:0;font-size:12px}
 .agentState:is(.working,.replied,.delivered){color:#0d6c56}
