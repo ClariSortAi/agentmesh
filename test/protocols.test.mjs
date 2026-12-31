@@ -84,6 +84,11 @@ test('MCP and HTTP ask by name, retrieve only their own returns and never broadc
   const ack = await http('beta','answer',{ id:reverse.data.id, received:answer.id });
   assert.equal(ack.data.state, 'received');
   assert.equal(ack.data.reply.body, 'Check the receipt');
+  const viaHttp = await beta('agent_ask', { to:'alpha', body:'Which transport?', wait_ms:0 });
+  const bridge = db.prepare("SELECT json_extract(route,'$.sentVia') via FROM direct_asks WHERE request=?");
+  assert.equal(bridge.get(q.id).via,'mcp');
+  assert.equal(bridge.get(reverse.data.id).via,'rest');
+  assert.equal(bridge.get(viaHttp.id).via,'mcp-http');
 });
 
 test('MCP offers the documented tools and answers a brief in one call', async t => {

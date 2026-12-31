@@ -206,7 +206,7 @@ export function meshServer({ db, repos = [], host = hostname(), channel = false,
 
   for (const [method, spec] of Object.entries(askTools))
     tool(method, spec.description, spec.schema, spec.read ? reads : writes, (a, who, signal) =>
-      askCall(db, { ...who, sentVia: 'mcp' }, method, a, signal));
+      askCall(db, { ...who, sentVia: remoteCaller ? 'mcp-http' : 'mcp' }, method, a, signal));
 
   for (const [method, spec] of Object.entries(workTools))
     tool(method, spec.description, spec.schema, spec.read ? reads : writes, (a, who, signal) => workCall(db, who, method, a, signal));

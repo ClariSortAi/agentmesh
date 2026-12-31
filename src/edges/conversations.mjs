@@ -20,7 +20,7 @@ const index = (k, from, to, at, kind, more = {}) => ({ k, from, ...(to && { to }
 // The sender bridge is fixed at submission. A worker is identified only at
 // pickup. App names, current registrations and unrecognized values prove neither.
 const bridges = new Map(Object.entries({
-  cli:'AgentMesh CLI', mcp:'MCP stdio', 'mcp-messages':'Messages-only MCP', rest:'REST', board:'Board',
+  cli:'AgentMesh CLI', mcp:'MCP stdio', 'mcp-http':'MCP over HTTP', 'mcp-messages':'Messages-only MCP', rest:'REST', board:'Board',
   'codex-app':'Codex App Server', 'claude-sdk':'Claude Code SDK (MCP)'
 }));
 const listeners = new Map(Object.entries({

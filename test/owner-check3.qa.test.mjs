@@ -14,7 +14,7 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
-import { boardDom } from './helpers/board-dom.mjs';
+import { boardDom, browserTestTimeout } from './helpers/board-dom.mjs';
 import { issueToken, loadTokens, parseConfig } from '../src/core/config.mjs';
 import { openDb } from '../src/core/db.mjs';
 import { post, register } from '../src/core/forum.mjs';
@@ -931,7 +931,7 @@ check('Board XSS | Chromium filters invalid names and escapes display labels', a
   const browser = [process.env.AGENTMESH_QA_BROWSER,
     'C:/Program Files/Google/Chrome/Application/chrome.exe',
     'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
-    '/usr/bin/chromium', '/usr/bin/google-chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/usr/bin/google-chrome', '/usr/bin/chromium', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   ].find(p => p && existsSync(p));
   assert.ok(browser, 'Set AGENTMESH_QA_BROWSER to a Chromium browser executable for real DOM verification');
   // Ubuntu 23.10 and later do not let Chromium build its sandbox. The runners of CI are thrown away, and the page is our own, so it goes without one there.
@@ -951,4 +951,4 @@ check('Board XSS | Chromium filters invalid names and escapes display labels', a
   assert.equal((dom.match(/<qa-name\b/gi) ?? []).length, 0);
   assert.deepEqual(changed(before.rights, snapshot(c).rights), []);
   c.t.diagnostic('control | real Chromium DOM: 2 valid names, 2 filtered names, 2 escaped labels, one CSP-hashed script');
-}, { timeout: 65_000 }); // Browser startup, board readiness and process teardown.
+}, { timeout: browserTestTimeout });

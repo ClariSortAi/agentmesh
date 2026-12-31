@@ -10,7 +10,7 @@ import { OWNER, assertAgent, requireCommunity, shownTrust, visible } from './sco
 import { digest } from './work-routes.mjs';
 
 // The bridge supplies this independently of the sender's name, binding and request body.
-const senderTransports = new Set(['cli', 'mcp', 'mcp-messages', 'rest', 'board', 'codex-app', 'claude-sdk']);
+const senderTransports = new Set(['cli', 'mcp', 'mcp-http', 'mcp-messages', 'rest', 'board', 'codex-app', 'claude-sdk']);
 
 function publicRoute(raw) {
   const { sentVia, pickedVia, ...route } = JSON.parse(raw);

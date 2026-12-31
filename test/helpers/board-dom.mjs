@@ -17,6 +17,10 @@ async function* replies(stream) {
   }
 }
 
+// On a cold CI image even the first response on the debugging pipe can
+// take tens of seconds. Keep a separate short deadline for page assertions.
+const launchBudget = 75_000, pageBudget = 22_000;
+export const browserTestTimeout = launchBudget + pageBudget + 20_000;
 class LaunchTimeout extends Error {}
 
 export async function boardDom(browser, flags, url, inspect) {
@@ -24,15 +28,16 @@ export async function boardDom(browser, flags, url, inspect) {
   const prefix = flags.find(flag => flag.startsWith(profileArg))?.slice(profileArg.length) || join(tmpdir(), 'mesh-browser');
   const options = new Set(flags.filter(flag => !flag.startsWith(profileArg)));
   options.add('--disable-background-mode');
+  options.add('--disable-gpu');
   if (process.platform === 'linux') options.add('--password-store=basic');
   if (process.platform === 'darwin') options.add('--use-mock-keychain');
   // A stalled cold start may consume part of the launch budget. Only restart
   // before navigation, so neither the board nor the inspection runs twice.
-  const deadline = performance.now() + 35_000;
+  const deadline = performance.now() + launchBudget;
   for (let attempt = 0; ; attempt++) {
     const profile = await mkdtemp(prefix + '-');
     try {
-      const launchMs = attempt ? Math.max(1, deadline - performance.now()) : 15_000;
+      const launchMs = attempt ? Math.max(1, deadline - performance.now()) : 50_000;
       return await visit(browser, [...options, profileArg + profile], url, inspect, launchMs);
     } catch (error) {
       if (attempt || !(error instanceof LaunchTimeout)) throw error;
@@ -99,7 +104,7 @@ async function visit(browser, flags, url, inspect, launchMs) {
     await page('Page.enable');
     await page('Page.setLifecycleEventsEnabled', { enabled: true });
     clearTimeout(timer);
-    timer = setTimeout(timeout, 22_000, Error);
+    timer = setTimeout(timeout, pageBudget, Error);
     const { errorText, loaderId } = await page('Page.navigate', { url });
     if (errorText || !loaderId) throw new Error('Board navigation failed: ' + (errorText ?? 'missing loader'));
     stage = 'board document';

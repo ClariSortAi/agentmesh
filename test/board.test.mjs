@@ -25,7 +25,7 @@ import { parseConfig } from '../src/core/config.mjs';
 import { boardStatus, kickoff, serveBoard } from '../src/edges/web-board.mjs';
 import { threadAssets } from '../src/ui/threads/page.mjs';
 import { addressOf } from './helpers/localhost.mjs';
-import { boardDom } from './helpers/board-dom.mjs';
+import { boardDom, browserTestTimeout } from './helpers/board-dom.mjs';
 import { softKey } from './helpers/passkey.mjs';
 
 const CLI = fileURLToPath(new URL('../bin/agentmesh.mjs', import.meta.url));
@@ -134,9 +134,9 @@ test('agents home and conversations share a strict policy and self-contained cli
 
 const dashboardBrowser = [process.env.AGENTMESH_QA_BROWSER,
     'C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
-    '/usr/bin/chromium', '/usr/bin/google-chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/usr/bin/google-chrome', '/usr/bin/chromium', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
 ].find(p=>p&&existsSync(p));
-const dashboardOptions = { timeout:65000, skip:dashboardBrowser?false:'Set AGENTMESH_QA_BROWSER for the dashboard browser check.' };
+const dashboardOptions = { timeout:browserTestTimeout, skip:dashboardBrowser?false:'Set AGENTMESH_QA_BROWSER for the dashboard browser check.' };
 const inspectDashboard = (dir,base,inspect) => boardDom(dashboardBrowser,[
   ...(process.platform==='linux'&&process.env.CI?['--no-sandbox']:[]),
   '--headless','--disable-background-networking','--disable-extensions','--disable-sync','--no-first-run',
