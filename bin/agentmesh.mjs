@@ -19,7 +19,7 @@ import { startReconciler } from '../src/core/reconciler.mjs';
 import { recordAction, recordSchema } from '../src/edges/actions/index.mjs';
 import { workHint } from '../src/core/work.mjs';
 import { nativeCaller } from '../src/core/work-routes.mjs';
-import { askCall } from '../src/protocols/ask.mjs';
+import { askCall, askTools } from '../src/protocols/ask.mjs';
 import { workCall, workTools } from '../src/protocols/work.mjs';
 import { taskCall, taskTools } from '../src/protocols/tasks.mjs';
 import { listPresets } from '../src/protocols/task-presets.mjs';
@@ -86,6 +86,7 @@ On another machine
 Anywhere on the hub machine
   ask <agent> <question>    ask one agent and wait for an automatic reply. Use - to read from stdin
                             --expected automatic requires an immediate route. --key retries safely
+  ask -                     read one agent_ask JSON object from stdin, including the recipient
   route <agent>             check delivery without sending anything
   mcp-events --from <list> offer agentmesh.ask to an authorized MCP client (names or "*")
   codex-session <peer>      start an in-memory Codex conversation with one agent
@@ -647,6 +648,11 @@ const commands = {
   request(input) { return runTerminal('request', caller(), input); },
   reply(input) { return runTerminal('reply', caller(), input); },
   ask({ values: { to, 'wait-ms': wait, ...options }, positionals }) {
+    if (to === undefined && positionals[0] === '-') {
+      if (positionals.length !== 1 || wait !== undefined || Object.keys(options).length)
+        throw new Error('Pass all fields in the JSON for agentmesh ask -, or use agentmesh ask <agent> - for plain text.');
+      return question('ask', checkJson(askTools.agent_ask.schema, readFileSync(0,'utf8')));
+    }
     const target = to ?? positionals.shift(), text = positionals.join(' ');
     if (!target || !text) throw new Error('Usage: agentmesh ask <agent> <question|-> [--expected automatic] [--key id] [--wait-ms n]');
     return question('ask', { ...options, to: target, body: text === '-' ? readFileSync(0,'utf8') : text, ...(wait !== undefined && { wait_ms: Number(wait) }) });

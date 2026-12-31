@@ -483,6 +483,15 @@ test('the local dashboard follows a recorded pickup and sends only a directed ow
   assert.ok(result.needsRecipient&&result.distinct);
   assert.equal(result.native,'Copy for writer');
   assert.match(result.prepared,/agent_answer/);
+  assert.match(result.prepared,/agentmesh ask -/);
+  assert.match(result.prepared,/reply\.from is beta, reply\.to is writer/);
+  assert.match(result.prepared,/agentmesh answer <id> --received <reply\.id>/);
+  const draft=JSON.parse(result.prepared.split('\n')[1]);
+  assert.equal(draft.to,'beta');
+  assert.equal(draft.expected,'check-in');
+  assert.equal(draft.body,'Which route was selected?');
+  assert.ok(draft.key);
+  assert.ok(!('from' in draft));
   assert.equal(result.action,'Send for check-in');
   assert.equal(result.shown,'Which route was selected?');
   const rows=db.prepare('SELECT sender, recipient FROM messages WHERE id>?').all(id);

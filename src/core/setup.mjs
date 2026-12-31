@@ -137,12 +137,14 @@ ${json(stdio(self, 'mcp', { AGENTMESH_AGENT: agent }))}`,
       command: node
       args: [${JSON.stringify(self)}, mcp]
       env: { AGENTMESH_AGENT: ${agent} }`,
-  grok: (agent, self) => `Grok Bot can take part in three ways.
-  With its own shell, if you let Grok Bot run commands on this computer: no token is needed. Give it the prompt that this prints:
-    agentmesh checkin ${agent} --commands
-  Its commands look like this one. It has to use the name ${agent} every time, or it shows up as a second agent:
+  grok: (agent, self) => `If Grok Bot has access to this computer's shell, it needs no token.
+  To ask another agent, choose ${agent} as the sender in Ask. Copy the request into the Bot's own chat.
+  Have the Bot use its own name for every local command:
     AGENTMESH_AGENT=${agent} node "${self}" brief
     $env:AGENTMESH_AGENT = '${agent}'; node "${self}" brief        # PowerShell
+  Pipe only the prepared JSON to agentmesh ask -. After reading the matching answer, the Bot confirms it with
+    agentmesh answer <id> --received <reply-id>
+  For periodic inbox checks, print a separate prompt with agentmesh checkin ${agent} --commands.
   A shell runs under your account, so a restricted community does not keep anything from it.
   Over the web: agentmesh peer add ${agent} --url https://your-hub     (shows its token and the addresses to call)
   Through a synced folder, in mesh.yaml:

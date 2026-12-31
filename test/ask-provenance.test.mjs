@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -59,6 +59,34 @@ test('CLI, REST and board record the bridge even when a native session ID is pre
   assert.equal((await send(forged)).status, 400);
   const board = await (await send()).json();
   assert.deepEqual(stored(db, board.id), { ...board.route, sentVia: 'board' });
+});
+
+test('a prepared question on stdin preserves data and the retry key, without accepting caller or receipt fields', t => {
+  const home = mkdtempSync(join(tmpdir(), 'mesh-json-')), db = mesh(t, home);
+  const send = (value, flags = [], agent = 'codex') => spawnSync(process.execPath,
+    [join(import.meta.dirname, '../bin/agentmesh.mjs'), 'ask', '-', ...flags], {
+      input: typeof value === 'string' ? value : JSON.stringify(value), encoding: 'utf8',
+      env: { ...process.env, HOME: home, USERPROFILE: home, AGENTMESH_HOME: home, AGENTMESH_AGENT: agent,
+        CODEX_THREAD_ID: '', CLAUDE_CODE_SESSION_ID: '', NODE_NO_WARNINGS: '1' }
+    });
+  const draft = { to: input.to, expected: 'check-in', key: randomUUID(), title: '€49 “quote”',
+    body: 'Read the literal fields:\n--to other | "$HOME" && \u0060pwd\u0060' };
+  const first = send(draft);
+  assert.equal(first.status, 0, first.stderr);
+  const sent = JSON.parse(first.stdout), retry = JSON.parse(send(draft).stdout);
+  assert.equal(sent.route.status, draft.expected);
+  assert.equal(retry.reused, true);
+  assert.equal(retry.id, sent.id);
+  assert.equal(stored(db, sent.id).sentVia, 'cli');
+  assert.equal(send({ ...draft, key: 'changed', expected: 'automatic' }).status, 1);
+  assert.equal(send({ ...draft, from: 'owner', received: 3, ...forged }).status, 1);
+  assert.equal(send(draft, ['--key', 'another']).status, 1);
+  assert.equal(send(draft, [], '').status, 1);
+  const malformed = send('{"body":"private value');
+  assert.equal(malformed.status, 1);
+  assert.doesNotMatch(malformed.stderr, /private value/);
+  const rows = db.prepare('SELECT m.sender,m.recipient,m.title,m.body,d.received_at FROM messages m JOIN direct_asks d ON d.request=m.id').all();
+  assert.deepEqual(rows.map(r => [r.sender,r.recipient,r.title,r.body,r.received_at]), [['codex',draft.to,draft.title,draft.body,null]]);
 });
 
 test('MCP and messages-only MCP identify their own bridge independently of client metadata', async t => {
