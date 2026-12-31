@@ -2,13 +2,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { TEMPLATE, issueToken, loadConfig, parseConfig } from '../src/core/config.mjs';
 import { sensorFor } from '../src/core/setup.mjs';
 import { installationTarget, installedCopy } from '../src/discovery/connect.mjs';
-import { enableReplies, offerReplies, replyOptions } from '../src/discovery/replies.mjs';
+import { enableReplies, offerReplies, replyOptions, replySelection } from '../src/discovery/replies.mjs';
 import { runCheck } from '../src/sensors/builtins.mjs';
 import { parseSensor } from '../src/sensors/runner.mjs';
 
@@ -35,13 +35,17 @@ test('a persistent install preserves npm links and checks more than the package 
   assert.throws(() => installedCopy(source, target), /global copy differs/);
 });
 
-test('installation consent and a blank answer never enable spending, but an explicit opt-in does', async t => {
-  const { home, read } = settings(t);
+function ownerTerminal(t) {
   for (const name of ['AGENTMESH_AGENT', 'AGENTMESH_SELF']) {
     const prior = process.env[name];
     delete process.env[name];
-    t.after(() => { if (prior !== undefined) process.env[name] = prior; });
+    t.after(() => { if (prior === undefined) delete process.env[name]; else process.env[name] = prior; });
   }
+}
+
+test('installation consent and a blank answer never enable spending, but an explicit opt-in does', async t => {
+  ownerTerminal(t);
+  const { home, read } = settings(t);
   const print = () => {}, refuse = () => assert.fail('unexpected prompt or account check');
   await offerReplies(home, { first: true, yes: true, confirm: refuse, inspect: refuse, print });
   await offerReplies(home, { first: true, inspect: refuse, print });
@@ -57,6 +61,56 @@ test('installation consent and a blank answer never enable spending, but an expl
   assert.equal(read(), TEMPLATE);
   await offerReplies(home, { explicit: true, yes: true, confirm: refuse, inspect, print });
   assert.deepEqual(Object.keys(loadConfig(home).agents), ['claude-code', 'codex']);
+});
+
+test('--reply-with grants only named native responders, with no fallback, task rights or cutoff reset', async t => {
+  ownerTerminal(t);
+  const { home, read } = settings(t), before = Date.now(), checked = [], messages = [];
+  const selected = replySelection(['hermes,antigravity,pi=provider/team/model-1']);
+  const inspect = ({ command, driver }) => { checked.push([command, driver.harness]); return 'ready'; };
+  const options = { selected, inspect, yes: true, print: message => messages.push(message) };
+  const refuse = () => assert.fail('unexpected probe');
+  process.env.AGENTMESH_AGENT = 'other';
+  await offerReplies(home, { ...options, inspect: refuse });
+  assert.equal(read(), TEMPLATE);
+  delete process.env.AGENTMESH_AGENT;
+  await offerReplies(home, options);
+  assert.deepEqual(checked, [['hermes', 'hermes'], ['agy', 'antigravity'], ['pi', 'pi']]);
+  const { agents } = loadConfig(home), saved = read();
+  assert.deepEqual(Object.keys(agents), ['hermes', 'antigravity', 'pi']);
+  for (const [agent, entry] of Object.entries(agents)) {
+    assert.deepEqual([entry.driver, entry.tier, entry.wake, entry.repliesOnly, entry.minutes], ['native-' + agent, 0, true, true, 5]);
+    assert.ok(entry.wakeSince >= before && entry.wakeSince <= Date.now());
+  }
+  assert.equal(agents.pi.model, 'provider/team/model-1');
+  assert.equal(agents.antigravity.model, 'gemini-4-neon-high');
+  await offerReplies(home, { ...options, selected: replySelection(['hermes,pi=other/model']), inspect: refuse });
+  assert.match(messages.at(-1), /Left pi unchanged/);
+  assert.equal(read(), saved);
+});
+
+test('--reply-with checks only unreserved names and skips unsupported and signed-out recipients', async t => {
+  const { home } = settings(t, 'discovery: { ignore: [hermes-cli] }\nagents: { claude-code: { tier: 1, wake: false } }\n');
+  const selected = replySelection(['codex,claude-code,hermes,pi=provider/model,antigravity']);
+  const checked = [];
+  const { ready, notes } = await replyOptions(home, ({ command }) => {
+    checked.push(command);
+    return { codex: 'ready', pi: 'unsigned', agy: 'unsupported' }[command];
+  }, selected);
+  assert.deepEqual(checked, ['codex', 'pi', 'agy']);
+  assert.deepEqual(ready.map(r => r.agent), ['codex']);
+  assert.match(notes.join(' '), /Pi sign-in.*Antigravity/);
+  assert.throws(() => enableReplies(home, [...ready, ...ready]), /settings changed/);
+  enableReplies(home, ready);
+  assert.deepEqual(Object.keys(loadConfig(home).agents), ['claude-code', 'codex']);
+});
+
+test('--reply-with refuses ambiguous names and model arguments', () => {
+  assert.throws(() => replySelection(['codex', 'claude-code']), /once/);
+  for (const name of ['', 'unknown', 'codex,', ',hermes', 'constructor']) assert.throws(() => replySelection([name]), /list one or more/);
+  for (const pi of ['pi', 'pi=', 'pi=model', 'pi=p/*', 'pi=p/--other', 'pi=p/m=other']) assert.throws(() => replySelection([pi]), /pi=provider\/model/);
+  assert.throws(() => replySelection(['pi=p/one,pi=p/two']), /pi only once/);
+  assert.throws(() => replySelection(['hermes=p/model']), /without a model/);
 });
 
 test('opt-in adds only supported signed-in clients and keeps the activation cutoff on restart', async t => {
@@ -118,7 +172,15 @@ test('an unattended init without native CLIs leaves automatic replies disabled',
   const { home, read } = settings(t, 'board: { port: 0 }\n'), cli = join(import.meta.dirname, '..', 'bin', 'agentmesh.mjs');
   const env = { ...process.env, AGENTMESH_HOME: home, USERPROFILE: home, HOME: home, PATH: home };
   for (const key of Object.keys(env)) if (/^AGENTMESH_(?:AGENT|SELF)$/i.test(key) || (/^PATH$/i.test(key) && key !== 'PATH')) delete env[key];
-  const result = spawnSync(process.execPath, [cli, 'init', '--auto-reply'], { cwd: home, env, encoding: 'utf8' });
+  const run = (...args) => spawnSync(process.execPath, [cli, ...args], { cwd: home, env, encoding: 'utf8', timeout: 15_000 });
+  assert.match(run('up', '--yes', '--reply-with', 'hermes,hermes').stderr, /hermes only once/);
+  assert.match(run('init', '--auto-reply', '--reply-with', 'codex').stderr, /either --auto-reply or --reply-with/);
+  assert.equal(existsSync(join(home, 'mesh.db')), false);
+  const selected = run('init', '--reply-with', 'hermes,pi=provider/model');
+  assert.equal(selected.status, 0, selected.stderr);
+  assert.match(selected.stdout, /Install Hermes.*Install Pi/);
+  assert.doesNotMatch(selected.stdout, /Claude Code|Codex|--auto-reply/);
+  const result = run('init', '--auto-reply');
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /Automatic replies are off/);
   assert.equal(read(), 'board: { port: 0 }\n');

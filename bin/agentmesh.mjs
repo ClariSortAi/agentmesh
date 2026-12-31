@@ -28,7 +28,7 @@ import { assertAgent, callerOf } from '../src/core/scopes.mjs';
 import { HARNESS, addPeer, automation, bridgeText, checkInText, connectText, peerSetup, scheduleText, sensorFor } from '../src/core/setup.mjs';
 import { signatures } from '../src/discovery/signatures.mjs';
 import { installForGood, installedPrograms, isTemporary, packageOf } from '../src/discovery/connect.mjs';
-import { offerReplies } from '../src/discovery/replies.mjs';
+import { offerReplies, replySelection } from '../src/discovery/replies.mjs';
 import { discovery } from '../src/discovery/index.mjs';
 import { loadDrivers, startWorker } from '../src/drivers/worker.mjs';
 import { startFolderDrop } from '../src/edges/folder-drop.mjs';
@@ -43,16 +43,19 @@ import { alertsOf, loadSensors, startSensors } from '../src/sensors/runner.mjs';
 const USAGE = `Usage: agentmesh <command>
 
 On the hub machine
-  up [--yes] [--auto-reply] [--no-open]
+  up [--yes] [--auto-reply | --reply-with list] [--no-open]
                             connect installed apps, start the hub and open the board. --yes accepts installation and connection.
-                            --auto-reply lets supported signed-in agents answer new messages automatically, using your model quota
+                            --auto-reply enables automatic replies for signed-in Codex and Claude Code
+                            --reply-with selects specific responders, e.g. hermes,antigravity,pi=provider/model,claude-code,codex
+                            Both options use your model quota for new messages and leave existing settings alone.
   start [--open]            run the hub, the web board, your sensors and synced folders, and keep the list of agents
                             up to date (--open also opens the board). Creates the settings when there are none
   discover [--dry-run] [--json]
                             find every agent that runs on this computer and put it on the board, at tier 0
   passkey [--reset]         a code for adding a passkey on the board, which is what approves work. Only for you, in your own
                             terminal (--reset shows how to forget every passkey, which one of them has to sign)
-  init [--auto-reply]       create settings and database without starting the hub. --auto-reply opts in as above
+  init [--auto-reply | --reply-with list]
+                            create settings and database without starting the hub. Reply options work as above.
   worker                    run queued tasks with the agents that have a driver in mesh.yaml
   connect <agent> [--write] show how to connect an agent on this machine, and a sensor that watches it
                             (claude-code, codex, antigravity, hermes and grok-bot have their own; --write saves it.
@@ -103,11 +106,12 @@ Started by agents, not by you
   remote                    MCP over stdio, forwarded to the hub from "join"`;
 
 const flag = { type: 'boolean' }, word = { type: 'string' };
+const replyFlags = { 'auto-reply': flag, 'reply-with': { ...word, multiple: true } };
 /** The options of every command, and how many words it takes. Anything else is refused before the command reads or writes. */
 const TAKES = {
   ask: [Infinity, { to: word, community: word, title: word, expected: word, key: word, 'wait-ms': word }],
   route: [1, { community: word }], answer: [1, { received: word, 'wait-ms': word }],
-  up: [0, { yes: { ...flag, short: 'y' }, 'auto-reply': flag, 'no-open': flag }], start: [0, { open: flag }], discover: [0, { 'dry-run': flag, json: flag }], passkey: [0, { reset: flag }], init: [0, { 'auto-reply': flag }], worker: [0], doctor: [0], ui: [0], viewer: [0, { port: word }], coverage: [0, { json: flag, expect: word, hours: word }],
+  up: [0, { yes: { ...flag, short: 'y' }, ...replyFlags, 'no-open': flag }], start: [0, { open: flag }], discover: [0, { 'dry-run': flag, json: flag }], passkey: [0, { reset: flag }], init: [0, replyFlags], worker: [0], doctor: [0], ui: [0], viewer: [0, { port: word }], coverage: [0, { json: flag, expect: word, hours: word }],
   connect: [1, { write: flag }], checkin: [1, { commands: flag, write: flag, at: word }], peer: [2, { tier: word, communities: { ...word, multiple: true }, url: word }], token: [1], join: [1],
   work: [2], task: [2], run: [2, { key: word }], record: [1], send: [Infinity, { to: word, community: word, title: word, re: word }], brief: [Infinity, { hours: word }], inbox: [0], read: [1, { community: word, limit: word }], ack: [1, { note: word }], mcp: [0], remote: [0], version: [0], help: [Infinity],
 };
@@ -117,7 +121,7 @@ function typed(command, args) {
   try {
     const { values, positionals } = parseArgs({ args, options, allowPositionals: words > 0 });
     if (positionals.length > words) throw new Error(`Unexpected argument '${positionals[words]}'. "agentmesh help" shows what ${command} takes`);
-    return { values, positionals };
+    return { values, positionals, selected: replySelection(values['reply-with'], values['auto-reply']) };
   } catch (error) {
     const { tokens } = parseArgs({ args, options, strict: false, allowPositionals: true, tokens: true }), after = i => tokens[i + 1]?.kind === 'positional' ? tokens[i + 1].value : true; // "--from owner" is the same as "--from=owner".
     error.claims = tokens.flatMap((token, i) => token.kind === 'option' && !Object.hasOwn(options, token.name) ? ownerClaims({ [token.name]: token.value ?? after(i) }) : []);
@@ -176,7 +180,7 @@ async function connectPrograms(ask) {
   return connected;
 }
 
-async function up({ values }) {
+async function up({ values, selected }) {
   // Check before a global install, agent configuration or discovery can change an active setup.
   const config = loadConfig(home), running = await boardRunning(config.board.port);
   if (running && !existsSync(join(home, 'mesh.db'))) throw new Error('An AgentMesh board is running, but this home has no database. Check AGENTMESH_HOME or choose unused board and hub ports in mesh.yaml.');
@@ -184,8 +188,8 @@ async function up({ values }) {
     print(`\nAgentMesh is already running: http://localhost:${config.board.port}/`);
     if (!values['no-open']) openBoard(config.board.port);
   };
-  if (running && values['auto-reply']) {
-    print('Reply settings unchanged. When work is idle, stop the existing hub and run "agentmesh up --auto-reply" again.');
+  if (running && (values['auto-reply'] || selected)) {
+    print('Reply settings unchanged. When work is idle, stop the existing hub and repeat the same command.');
     return showRunning();
   }
   if (running && isTemporary(self)) {
@@ -206,7 +210,7 @@ async function up({ values }) {
   if (fresh) print(`Created your settings in ${home}`);
   if (!isTemporary(self)) {
     const connected = await connectPrograms(ask);
-    if (!running) await offerReplies(home, { explicit: values['auto-reply'], first: fresh || connected, yes: values.yes, confirm: process.stdin.isTTY && process.stdout.isTTY && confirm, print });
+    if (!running) await offerReplies(home, { explicit: values['auto-reply'], selected, first: fresh || connected, yes: values.yes, confirm: process.stdin.isTTY && process.stdout.isTTY && confirm, print });
   }
   await discover();
   if (running) return showRunning();
@@ -521,10 +525,10 @@ async function question(method, input) {
   finally { db.close(); }
 }
 const commands = {
-  async init({ values }) {
-    if (values['auto-reply'] && await boardRunning(loadConfig(home).board.port)) throw new Error('When work is idle, stop the existing hub and run "agentmesh init --auto-reply" again.');
+  async init({ values, selected }) {
+    if ((values['auto-reply'] || selected) && await boardRunning(loadConfig(home).board.port)) throw new Error('When work is idle, stop the existing hub and repeat the same command.');
     prepare();
-    if (values['auto-reply']) await offerReplies(home, { explicit: true, print });
+    if (values['auto-reply'] || selected) await offerReplies(home, { explicit: true, selected, print });
     withDb(db => applyConfig(db, loadConfig(home)));
     print(`Ready in ${home}\nNext: agentmesh up`);
   },
