@@ -8,6 +8,8 @@ import { listAgents, timeline } from '../core/brief.mjs';
 import { localActions } from './actions/index.mjs';
 import { directCalls } from './direct.mjs';
 import { conversations } from './conversations.mjs';
+import { coverage } from './coverage.mjs';
+import { inspectConversation } from './inspect.mjs';
 import { loadPage, threadPage, ownerPage } from '../ui/threads/page.mjs';
 import { MeshError, tx } from '../core/db.mjs';
 import { MAX_BODY, lastWake, listCommunities, listThreads, pinThread, post, readThread, withReceipts } from '../core/forum.mjs';
@@ -97,6 +99,11 @@ export function serveBoard({ db, home, host = hostname(), starts = [], discovery
       return actions();
     }
     if (path === '/api/conversations') return conversations(db, { home, includeOwner: true });
+    const key = /^\/api\/conversations\/(m[1-9]\d{0,15}|[dt][a-f0-9]{24})$/.exec(path)?.[1];
+    if (key || path === '/api/coverage') {
+      if (hasPasskey(db) && !owner.has(session)) throw new MeshError('sign_in','Sign in to read the evidence.');
+      return key ? inspectConversation(db,{home,key}) : coverage(conversations(db,{home}));
+    }
     if (['/api/work','/api/work/routes','/api/work/checks'].includes(path)) {
       const args = Object.fromEntries(query);
       for (const key of ['id','limit','before']) if (Object.hasOwn(args,key)) args[key]=Number(args[key]);

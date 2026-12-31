@@ -7,6 +7,7 @@ const icon = name => '<svg class="ic" aria-hidden="true"><use href="#i-' + name 
 const safeLiteral = x => JSON.stringify(x).replaceAll('<','\\u003c');
 const local = '<button id="new" type="button">' + icon('plus') + 'New message</button>' +
   '<button id="connections" type="button">' + icon('network') + 'Connect agents</button>' +
+  '<button id="coverage" type="button">' + icon('git-branch') + 'Evidence by route</button>' +
   '<a href="/board#/work" id="openChecks">' + icon('circle-check') + 'Checks</a>' +
   '<a href="/board">' + icon('panel-left') + 'Full board</a>';
 export function threadAssets({ display = null } = {}) {
@@ -18,13 +19,13 @@ export function threadAssets({ display = null } = {}) {
     .replace('<!--openMesh-->', '<button type="button" id="toMesh">Live map</button>')
     .replace('<!--hostNav-->', () => mode === 'local' ? local : (display.navigation || ''))
     .replace('<!--screenTools-->', () => !remote ? '' : '<span id="remaining" aria-label="Time remaining"></span><button class="plain" id="lock" type="button" aria-label="Lock screen">' + icon('lock') + '<span>Lock</span></button>');
-  const css = [font,read('style.css'),read('dashboard.css'),read('mesh.css')].join('\n');
+  const css = [font,read('style.css'),read('dashboard.css'),read('mesh.css'),...(mode==='local'?[read('evidence.css')]:[])].join('\n');
   const js = [
     "(()=>{\n'use strict';", 'const isRemoteViewer = ' + (remote || display?.ephemeral === true) + ';',
     'const marks = ' + safeLiteral(marks) + ', licenses = ' + safeLiteral(read('CREDITS.txt')) + ';',
     'const viewerHome = ' + (mode !== 'local') + ';',
     ...['model','threads','traffic','mesh','live','controls'].map(x=>read(x+'.js')),
-    mode === 'local' ? read('local.js') : display.controller,
+    mode === 'local' ? read('evidence.js')+'\n'+read('local.js') : display.controller,
     'navState(!compact.matches);currentHost.start();\n})();'
   ].join('\n');
   if (/<\/script/i.test(js) || /<\/style/i.test(css)) throw new Error('Invalid dashboard resources');

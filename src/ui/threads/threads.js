@@ -12,6 +12,8 @@ function filteredEntries() {
     const g = e.g;
     if (tab === 'history') {
       if (selectedState && !selectedState.has(g.state)) return false;
+      if ($('outcome').value==='sources' && !sourceCount(g)) return false;
+      if ($('outcome').value==='verified' && (g.type!=='work' || g.state!=='verified')) return false;
       const since = age ? frame.checked - age * 86400000 : 0;
       if (!matchingEvent(g,from,to,since)) return false;
     }
@@ -45,7 +47,8 @@ function threadButton(e) {
   const status = span('threadState'+(needs.has(state)||state==='ready'?' attention':ongoing(e.g)?' ongoing':returned.has(state)?' returned':''),outcomes[state]);
   const family=workFamily(e.g);
   const steps=family.reduce((n,g)=>n+g.events.length,0);
-  if(steps>1)status.append(span('steps',steps+' events'));
+  if(sourceCount(e.g))status.append(span('steps',sourceLabel(e.g)));
+  else if(steps>1)status.append(span('steps',steps+' events'));
   b.append(status);
   b.dataset.pick=e.id;
   pressed(b,e.id===active);
@@ -118,7 +121,7 @@ function renderTopic() {
   const n=story.events.length-1, replies=story.events.filter(isReply).length;
   const count=story.connector ? replies+' '+(replies===1?'reply':'replies') :
     n===0?'No updates yet':n+' '+(n===1?'update':'updates');
-  const details=div('recordNote',span('dateLine',story.date),span('',selected.tag),span('',story.record.label?'Summary':'Metadata only'));
+  const details=div('recordNote',span('dateLine',story.date),span('',selected.tag),span('',sourceLabel(story.record)));
   const actions=div('rootActions',stepBtn(0,'readRoute',ic('git-branch'),'Trace request'),span('metaDivider'),span('',ic('message-circle'),count));
   $('root').replaceChildren(meta,el('h1','',story.topic),stepBtn(0,'rootText',first.body),details,actions);
   $('root').querySelector('h1').id='subject';
@@ -172,7 +175,7 @@ function highlight() {
   for(const e of $('article').querySelectorAll('[data-step]')) pressed(e,Number(e.dataset.step)===idx);
 }
 function additional() {
-  const g=story.record, first=g.events[0];
+  const g=selectedExchange(), first=g.events[0];
   const same=frame.items.filter(other=>{
     const start=other.events[0];
     return other.type===g.type && start.from===first.from && start.to===first.to && start.kind!=='reply';
@@ -181,6 +184,7 @@ function additional() {
   for(const other of same) {
     const start=other.events[0];
     const round=other.events.slice(Math.max(0,other.events.map(e=>e.kind).lastIndexOf('revised')));
+    if(other.type==='work' && ['canceled','stale'].includes(other.state))continue;
     const answer=direct(other)||other.type==='work'
       ? round.find(e=>e.kind==='received')
       : other.events.find(e=>e.from===start.to && e.to===start.from &&
@@ -195,12 +199,24 @@ function additional() {
     el('p','',same.length ? (direct(g)||g.type==='work'?'Confirmed returns':g.type==='task'?'Completed tasks':'Linked replies')+' · '+n+' of '+same.length+
       (n?(n===1?' · ':' · Median ')+spanTime(median):'')+'.':
       'No requests started in this direction in the available history.'));
+  if(same.length)info.append(el('p','asideCopy',same.filter(sourceCount).length+' with sources · '+same.filter(x=>x.type==='work'&&x.state==='verified').length+' verified by caller'));
   if(frame.truncated)info.append(el('p','asideCopy','Recent history only.'));
   const b=btn('readRoute',ic('list-filter'),'View this route in history');b.dataset.route='1';info.append(b);
   return info;
 }
+// A linked check has its own question, recipient, answer and sources, even
+// when it appears as a child in the parent conversation's timeline.
+function selectedExchange() {
+  const key=curr()?.check;
+  return key ? story.checks.find(g=>g.key===key) : story.record;
+}
 function storyInfo() {
-  const m=curr();
+  const m=curr(),g=selectedExchange();
+  if(story.record.type==='work'){
+    $('jump').replaceChildren(additional());
+    $('root').querySelector('.recordNote').lastChild.textContent='Check #'+g.thread+' · '+sourceLabel(g);
+  }
+  currentHost.inspect?.(g);
   const icon=m.tone==='fail'?'circle-x':m.tone==='ok'?'circle-check':m.tone==='hold'?'pause':'activity';
   $('context').replaceChildren(div('resolution '+(m.tone||'open'),div('decision',ic(icon),el('h3','',m.headline)),el('p','',m.meaning)));
   $('largeText').replaceChildren(el('strong','',m.headline),span('',m.meaning));

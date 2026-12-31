@@ -119,7 +119,7 @@ $('jump').onclick=e=>{
   const b=e.target.closest('button');
   if(b?.dataset.route) {
     unfollow();filter('history');
-    const first=story.events[0];
+    const first=selectedExchange().events[0];
     $('source').value=first.from;$('target').value=first.to;
     drawList();navState(true);$('source').focus();
   }
@@ -131,11 +131,13 @@ function activitySheet() {
   const metrics=el('ul','metrics');
   for(const [number,description] of [
     [recent.length,'Conversations updated in the last 24 hours.'],
-    [recent.filter(g=>g.state==='answered').length,'Board exchanges with a linked reply.'],
+    [recent.filter(g=>g.state==='answered' && g.events[0].kind==='request').length,'Board requests with a linked reply.'],
+    [recent.filter(sourceCount).length,'Exchanges with a source, artifact or release receipt.'],
+    [recent.filter(g=>g.type==='work' && g.state==='verified').length,'Checks verified by the caller.'],
     [recent.filter(g=>g.state==='completed').length,'Completed tasks without a release.'],
     [recent.filter(g=>releaseStates.has(g.state)&&ongoing(g)).length,'Releases in progress.'],
     [recent.filter(g=>g.state==='published').length,'Releases verified live by their publisher.'],
-    [recent.filter(g=>g.state==='delivered').length,'Direct calls with a confirmed return.'],
+    [recent.filter(g=>direct(g)&&g.state==='delivered').length,'Direct calls with a confirmed return.'],
     [recent.filter(g=>g.state==='ready').length,'Answers ready at the connector, awaiting a return receipt.'],
     [recent.filter(g=>waiting.has(g.state)).length,'Awaiting an answer or a task result.'],
     [recent.filter(g=>needs.has(g.state)).length,'Paused, interrupted or past the reporting window.']
@@ -152,7 +154,7 @@ $('about').onclick=()=>{
   const credits=btn('quiet','Credits and licenses',ic('chevron-right'));credits.id='licenses';
   credits.onclick=()=>sheet('Credits and licenses',el('pre','',licenses));
   sheet('Using AgentMesh',p('Live map shows all agents and the latest activity. Choose an agent to filter the map, or select an event to open the exact receipt. Threads opens the conversation list.'),
-    p('History filters by time, sender, recipient and outcome. Direct connectors report timing and delivery only. Times use this browser’s time zone.'),
+    p('History filters by time, sender, recipient, outcome and evidence. A source can be a statement, attachment or local review. Verification requires the caller to check the answer. Times use this browser’s time zone.'),
     p('Replay walks through the recorded events in this thread. Choose Live map to return to all agents.'),
     currentHost.help?.(),credits);
 };

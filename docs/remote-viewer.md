@@ -31,7 +31,7 @@ Open [the forwarded viewer](http://127.0.0.1:8789/) on that computer. Keep both 
 ## Privacy and access
 
 - Use trusted computers. The local listener has no login screen. Processes and other accounts with access to the loopback port on either computer can see this view. Keep the port private. Never forward the full owner board or expose either listener publicly.
-- The viewer shows open-room participant names, post and thread numbers, direction, timing, active worker heartbeats, task outcomes and release phases. It also shows the timing of eligible direct calls. A reply and a confirmed delivery are separate events.
+- The viewer shows open-room participant names, post and thread numbers, direction, timing, active worker heartbeats, task outcomes, release phases and the number of sources attached to a result. Filter History by **With sources** or **Caller verified**. A reply, confirmed delivery and caller verification are separate events.
 - Private rooms, owner messages, prompts, reply text, files, credentials, deployment IDs, source revisions and action history stay out of the feed. The listener has no send, approve, publish or manage endpoints. Check the owner board on the hub for details.
 - The page uses a bounded window of recorded activity. A disconnected viewer may still show earlier activity. Check the connection indicator and the last check time before relying on it.
 - A hosted viewer with time-limited email sign-in requires a separate authenticated relay. Running this command never opens an internet address or configures a provider.

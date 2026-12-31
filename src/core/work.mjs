@@ -18,7 +18,7 @@ const checkCaller = (db, who) => {
 
 const select = `SELECT w.*, m.title,m.body AS question,m.at AS created,m.hops,m.trust_level,
   r.label AS destination,r.retired,r.seen AS route_seen, e.id AS event,
-  a.evidence IS NOT NULL AS has_evidence, a.findings AS answer_findings
+  a.evidence AS answer_evidence, a.findings AS answer_findings
   FROM work w JOIN messages m ON m.id=w.id JOIN work_events e ON e.post=w.latest
   LEFT JOIN work_routes r ON r.id=w.route LEFT JOIN work_events a ON a.post=w.answer`;
 function rowFor(db, { me }, id) {
@@ -60,7 +60,7 @@ const record = (db, who, w, details = false) => {
       w.state === 'answered' || w.state === 'received' ? { waiting_for: w.requester } : {})
   };
   if (w.state === 'received') {
-    data.missing_evidence = !w.has_evidence || JSON.parse(w.answer_findings ?? '[]').some(item => item.blocked);
+    data.missing_evidence = !w.answer_evidence?.trim() || JSON.parse(w.answer_findings ?? '[]').some(item => item.blocked);
     if (data.missing_evidence) data.actions = data.actions.filter(action => action !== 'verify');
   }
   if (w.mode === 'worker' && data.actions.some(a => a === 'retry' || a === 'revise'))
@@ -228,7 +228,7 @@ export function updateWork(db, who, input) {
       if (action === 'verify') {
         if (!note) invalid('Record what you checked before confirming the result.');
         const a = db.prepare('SELECT evidence, findings FROM work_events WHERE post=?').get(answer);
-        if (!a.evidence || JSON.parse(a.findings ?? '[]').some(item => item.blocked)) conflict('This answer is missing evidence or has blocked items.');
+        if (!a.evidence?.trim() || JSON.parse(a.findings ?? '[]').some(item => item.blocked)) conflict('This answer is missing evidence or has blocked items.');
       }
     } else if (answer !== undefined) invalid('An answer ID belongs only to receive or verify.');
     if (action === 'answer') {

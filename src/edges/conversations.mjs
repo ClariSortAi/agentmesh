@@ -5,17 +5,31 @@ import { createHash } from 'node:crypto';
 import { directCalls } from './direct.mjs';
 
 const DAY = 86_400_000, ROWS = 3000, TASKS = 300, STEPS = 100, THREADS = 450;
+// SQLite's default trim removes only spaces. Match the strings that JS trim accepts.
+const blanks = 'char(9,10,11,12,13,32,160,5760,8192,8193,8194,8195,8196,8197,8198,8199,8200,8201,8202,8232,8233,8239,8287,12288,65279)';
 const states = new Set(['submitted', 'working', 'input_required', 'completed', 'failed', 'canceled']);
 const releasePhases = new Set(['release_checking','preview_ready','publishing','published','release_blocked','release_unconfirmed']);
 const phases = new Set(['claimed', 'started', 'searched', 'file_read', 'file_edited', 'diff_ready', 'input_required', 'approved', 'replied', 'completed', 'failed', 'canceled', 'retried', 'declined']);
 const valid = a => typeof a === 'string' && /^[a-z0-9][a-z0-9-]{0,31}$/.test(a) && !['agentmesh', 'owner'].includes(a);
 const number = a => Number.isSafeInteger(a) && a > 0;
 const short = id => createHash('sha256').update(id).digest('hex').slice(0, 24);
+export const taskKey = id => 't' + short(id);
 const index = (k, from, to, at, kind, more = {}) => ({ k, from, ...(to && { to }), at, kind, ...more });
 
 /** Project post links and publisher milestones without returning payloads or release identifiers. */
 function tasks(db, allowed, groups, omitted, byId) {
-  const rows = db.prepare('SELECT t.id,t.thread_id,t.requester,t.target,t.created_at,t.updated_at,t.state,t.community,t.revision,t.target_mode FROM tasks t JOIN communities c ON c.name=t.community AND c.restricted=0 JOIN messages r ON r.id=t.thread_id AND r.community=t.community AND r.thread=r.id ORDER BY t.updated_at DESC,t.rowid DESC LIMIT ?').all(TASKS + 1);
+  const rows = db.prepare(`SELECT t.id,t.thread_id,t.requester,t.target,t.created_at,t.updated_at,t.state,t.community,t.revision,t.target_mode,
+      CASE WHEN t.state='completed' AND json_valid(t.artifacts_json) THEN
+        (SELECT count(*) FROM json_each(t.artifacts_json) j WHERE j.type='object' AND typeof(j.key)='integer'
+          AND json_type(j.value,'$.text')='text' AND length(trim(json_extract(j.value,'$.text'),${blanks}))>0
+          AND trim(coalesce(json_extract(j.value,'$.name'),''),${blanks}) NOT LIKE '%.incomplete.txt') END AS sources
+    FROM tasks t JOIN communities c ON c.name=t.community AND c.restricted=0
+    JOIN messages r ON r.id=t.thread_id AND r.community=t.community AND r.thread=r.id
+    ORDER BY t.updated_at DESC,t.rowid DESC LIMIT ?`).all(TASKS + 1);
+  // A task may outlive the rolling post window. Only recover the exact ids
+  // provided by its journal, with the same sender, community and thread checks.
+  const lookup = db.prepare('SELECT id,thread,community,re,sender,recipient FROM messages WHERE id=?');
+  const messageAt = id => number(id) && (byId.get(id) || lookup.get(id));
   const fields = `id,kind,at,actor,surface,
     CASE WHEN json_valid(payload_json) THEN json_extract(payload_json,'$.message') END AS mid,
     CASE WHEN surface='release' AND json_valid(payload_json) THEN json_extract(payload_json,'$.revision') END AS revision,
@@ -27,8 +41,8 @@ function tasks(db, allowed, groups, omitted, byId) {
   for (const t of rows.slice(0, TASKS)) {
     const { requester: from, target: to, thread_id: thread } = t;
     if (!allowed(from) || !allowed(to) || from === to || !states.has(t.state)) continue;
-    const key = 't' + short(t.id), history = changes.all(t.id, STEPS + 1);
-    const request = created.get(t.id), first = byId.get(request?.mid);
+    const key = taskKey(t.id), history = changes.all(t.id, STEPS + 1);
+    const request = created.get(t.id), first = messageAt(request?.mid);
     const linked = (m, actor) => m && m.thread === thread && m.community === t.community && m.sender === actor;
     const post = request?.actor === from && linked(first, from) ? first.id : null;
     if (post) omitted.add(post);
@@ -43,7 +57,7 @@ function tasks(db, allowed, groups, omitted, byId) {
         continue;
       }
       if (!phases.has(e.kind)) continue;
-      const m = number(e.mid) && byId.get(e.mid);
+      const m = messageAt(e.mid);
       const message = linked(m,e.actor) && (post ? m.re === post : m.re === thread);
       if (message) omitted.add(m.id);
       // An owner decision or a hub timeout is a lifecycle update. Neither
@@ -60,7 +74,8 @@ function tasks(db, allowed, groups, omitted, byId) {
       }));
     }
     groups.push({ key, type: 'task', state:t.state, thread, events, updated:t.updated_at,
-      partial:history.length > STEPS, ...(release.length && {release}) });
+      partial:history.length > STEPS, ...(release.length && {release}),
+      ...(t.sources && events.some(e => e.kind==='completed' && e.reply) && {sources:t.sources}) });
   }
   return rows.length > TASKS;
 }
@@ -70,13 +85,14 @@ const kinds = { open:'request', accept:'accepted', answer:'reply', receive:'rece
 
 /** Only explicit work transitions count. No session, project, question, version or evidence. */
 function checks(db, allowed, groups) {
-  const work = db.prepare(`SELECT w.id,w.requester,w.target,w.state,w.updated,w.community,m.at,
+  const work = db.prepare(`SELECT w.id,w.requester,w.target,w.state,w.updated,w.community,m.at,w.round,w.answer,
       (SELECT e.post FROM work_events e JOIN work p ON p.id=e.work AND p.community=w.community
         WHERE e.work=w.parent AND e.round=w.parent_round AND e.kind IN ('open','retry','revise') LIMIT 1) AS via
     FROM work w JOIN communities c ON c.name=w.community AND c.restricted=0
     JOIN messages m ON m.id=w.id AND m.community=w.community WHERE w.requester!=w.target
     ORDER BY w.updated DESC,w.id DESC LIMIT ?`).all(TASKS+1);
-  const steps = db.prepare(`SELECT e.kind,e.post,m.sender,m.at FROM work_events e
+  const steps = db.prepare(`SELECT e.kind,e.post,m.sender,m.at,e.round,
+        length(trim(e.evidence,${blanks}))>0 AS sourced FROM work_events e
     JOIN messages m ON m.id=e.post AND m.thread=e.work
     WHERE e.work=? AND m.community=? AND e.kind!='open' ORDER BY e.id DESC LIMIT ?`);
   for (const w of work.slice(0,TASKS)) {
@@ -84,16 +100,22 @@ function checks(db, allowed, groups) {
     if (!allowed(from) || !allowed(to) || !Object.hasOwn(stages,w.state)) continue;
     const history = steps.all(thread,w.community,STEPS), key = 'm'+thread;
     const events = [index(key,from,to,w.at,'request',{ post:thread })];
-    let question = key, answer;
+    let question = key, answer, round = 1, sourced = false;
     for (const step of history.slice(0,STEPS-1).reverse()) {
       const { post, at, sender } = step, k = 'm'+post;
       if (!Object.hasOwn(kinds,step.kind) || !number(post) || !number(at)) continue;
       const kind = kinds[step.kind];
       if (kind === 'revised') {
-        question = k; answer = undefined;
+        question = k; answer = undefined; round = step.round;
         events.push(index(k,from,to,at,kind,{ post }));
+      } else if (step.round !== round) {
+        // The start of the round fell out of the window. Never attach a later
+        // answer to the first question just because both share a work id.
+        continue;
       } else if (kind === 'reply') {
+        if (sender !== to) continue;
         answer = k;
+        if (post === w.answer && round === w.round && step.sourced) sourced = true;
         events.push(index(k,to,from,at,kind,{ post, parent:question }));
       } else if (kind === 'stale' || kind === 'canceled' && !allowed(sender)) {
         // A lifecycle update belongs to this check. Do not attribute it to
@@ -103,7 +125,8 @@ function checks(db, allowed, groups) {
         events.push(index(k,sender,null,at,kind,{ post, parent:['received','verified'].includes(kind) ? answer : question }));
       }
     }
-    groups.push({ key, type:'work', thread, ...(w.via && { via:'m'+w.via }), state:stages[w.state], events, updated:w.updated, partial:history.length>=STEPS });
+    groups.push({ key, type:'work', thread, ...(w.via && { via:'m'+w.via }), state:stages[w.state], events, updated:w.updated, partial:history.length>=STEPS,
+      ...(sourced && ['answered','received','verified'].includes(w.state) && {sources:1}) });
   }
   return work.length>TASKS;
 }
@@ -151,8 +174,8 @@ export function conversations(db, { home, now = Date.now(), includeOwner = false
     }
     if (g.type === 'post') {
       const first = g.events[0];
-      const answered = g.events.some(e => e.parent === first.k && e.kind === 'reply' && e.from === first.to);
-      g.state = answered || first.kind === 'reply' ? 'answered' : g.events.some(e => e.kind === 'handoff') ? 'forwarded' : first.picked ? 'picked' : 'sent';
+      const answered = g.events.some(e => e.parent === first.k && e.kind === 'reply' && e.from === first.to && e.to === first.from);
+      g.state = first.kind === 'reply' ? 'response' : answered ? 'answered' : g.events.some(e => e.kind === 'handoff') ? 'forwarded' : first.picked ? 'picked' : 'sent';
     }
     for (const a of [g.events[0].from, g.events[0].to]) if (valid(a)) known.add(a);
   }
@@ -174,7 +197,7 @@ export function conversations(db, { home, now = Date.now(), includeOwner = false
     const state = c.failed ? 'failed' : c.timeout ? 'timeout' : c.received ? 'delivered' : c.until <= now ? 'unconfirmed'
       : c.replied ? 'ready' : c.accepted ? 'working' : 'pending';
     if (state === 'unconfirmed') events.push(index('unconfirmed', from, null, Math.max(c.until, events.at(-1).at), 'unconfirmed'));
-    groups.push({ key: 'd' + c.key, type: c.kind, events, updated: events.at(-1).at, state });
+    groups.push({ key: 'd' + c.key, type: c.kind, events, updated: events.at(-1).at, state, ...(c.sources && {sources:1}) });
   }
   groups.sort((a, b) => b.updated - a.updated || (b.events.at(-1).post ?? 0) - (a.events.at(-1).post ?? 0) || a.key.localeCompare(b.key));
   const items = groups.slice(0, Math.min(THREADS, Math.max(1, limit)));

@@ -151,7 +151,7 @@ function drawMesh(added=[]) {
     const subject=meshSender(e);
     const labelLine=span('netPair',subject,e.to?ic('arrow-right'):null,e.to?nameOf(e.to):null);
     const when=dayLabel(e.at)===dayLabel(frame.checked)?moment(e.at):dayLabel(e.at);
-    const row=btn('netRow',span('netMeta',labelLine,el('time','',when)),span('netEvent',info.headline),span('netTopic',entry.title));
+    const row=btn('netRow',span('netMeta',labelLine,el('time','',when)),span('netEvent',info.headline+(sourceCount(entry.g)&&e===entry.g.events.at(-1)?' · '+sourceLabel(entry.g):'')),span('netTopic',entry.title));
     row.dataset.thread=entry.id;row.dataset.event=e.k;
     row.title=info.body+' · '+stamp(e.at)+' '+moment(e.at);
     if(i===0&&ongoing(entry.g))row.classList.add('inProgress');

@@ -31,7 +31,7 @@ function signIn() {
 }
 async function api(path, body, retry = true) {
   // GETs time out so one hung request can't stall polling; POSTs don't, since aborting a saved post would invite a duplicate.
-  const init = body === undefined ? { cache: 'no-store', signal: AbortSignal.timeout(15000) } : { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json', ...(session() && { 'X-AgentMesh-Session': session() }) }, body: JSON.stringify(body) };
+  const init = body === undefined ? { cache: 'no-store', signal: AbortSignal.timeout(15000), headers:session()?{'X-AgentMesh-Session':session()}:{} } : { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json', ...(session() && { 'X-AgentMesh-Session': session() }) }, body: JSON.stringify(body) };
   const offline = () => Object.assign(new Error("Can't reach the hub."), { offline: true });
   let res;
   try { res = await fetch(path, init); } catch (error) {
@@ -264,24 +264,25 @@ const currentHost={
     const write=btn('plain','New message');write.onclick=()=>compose();
     actions.prepend(discover,write);
   },
-  thread:localThread,refresh:poll,
+  thread:localThread,inspect:showEvidence,refresh:poll,
   help(){return div('localHelp',p('New message sends as you. To have one agent ask another, open Connect agents and copy the request into the sending session.'),
     boardLink('Board, private rooms and approvals'),boardLink('Manage passkeys','#/passkey'));},
   start(){
-    $('new').onclick=()=>compose();$('connections').onclick=()=>roster();
+    $('new').onclick=()=>compose();$('connections').onclick=()=>roster();$('coverage').onclick=showCoverage;
     document.addEventListener('visibilitychange',()=>{if(document.hidden)clearTimeout(pollTimer);else poll();});
     window.addEventListener('online',poll);window.addEventListener('offline',lost);
     function openFromLink(entry) {
       if(entry.startsWith('#/')){location.replace('/board'+entry);return;}
-      if(entry==='#connect'||entry==='#history'){
+      if(['#connect','#history','#coverage'].includes(entry)){
         history.replaceState(null,'','#live');
-        if(entry==='#connect')roster();
+        if(entry==='#coverage')showCoverage();
+        else if(entry==='#connect')roster();
         else {unfollow();filter('history');navState(true);}
       }
     }
     window.addEventListener('hashchange',()=>openFromLink(location.hash));
     const entry=location.hash;
-    if(entry==='#connect'||entry==='#history')history.replaceState(null,'','#live');
+    if(['#connect','#history','#coverage'].includes(entry))history.replaceState(null,'','#live');
     poll().then(()=>openFromLink(entry));
   }
 };

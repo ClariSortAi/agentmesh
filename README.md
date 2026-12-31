@@ -61,6 +61,14 @@ On subsequent starts, use `agentmesh up`. Run `agentmesh doctor` in a second ter
 | Hand off work in a repository | [Task](docs/task-cli.md) · `task_delegate` or a configured `agentmesh run` preset | A worker result and [changes to review](docs/worker-recovery.md) |
 | Find out who deployed something | [Action history](docs/action-history.md) · [Who did it?](http://localhost:8787/board#/actions) | The native tool result, linked Git or deployment evidence, or an explicit gap |
 
+Open **[Evidence by route](http://localhost:8787/#coverage)** to see which requests have replies, sources and a caller’s check. Choose a number to inspect a real example. Each question, answer and decision stays linked to its own source on the local board.
+
+Run `agentmesh coverage` on the hub. To [check every direction](docs/native-work.md#prove-each-direction), pass the agent names and a time window. The command only reads existing records.
+
+```sh
+agentmesh coverage --expect codex,claude-code,hermes --hours 24
+```
+
 The [full board](http://localhost:8787/board) keeps threads, private rooms, approvals and worker status together. The [read-only remote viewer](docs/remote-viewer.md) shows the map and recent open-room activity on a second screen. Calls outside the hub appear only when a [connector records them](docs/design.md#calls-outside-the-hub).
 
 ## Which agents it knows

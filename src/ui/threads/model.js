@@ -25,7 +25,7 @@ const pressed = (node, on) => node.setAttribute('aria-pressed', String(on));
 const option = (text, value) => new Option(text, value);
 const compact = matchMedia('(max-width:1159px)'), phone = matchMedia('(max-width:970px)');
 const reduce = matchMedia('(prefers-reduced-motion:reduce)');
-const names = { grok:'Grok',muse:'Muse',hermes:'Hermes',chatgpt:'ChatGPT',claude:'Claude',codex:'Codex',bot:'Grok Bot',agy:'Antigravity',owner:'You' };
+const names = { grok:'Grok',muse:'Muse',hermes:'Hermes',instagram:'Instagram',opencode:'OpenCode',gemini:'Gemini',chatgpt:'ChatGPT',claude:'Claude',codex:'Codex',bot:'Grok Bot',agy:'Antigravity',owner:'You' };
 const brands = new Map([['claude-code','claude'],['grok-bot','bot'],['antigravity','agy']]);
 const brand = k => brands.get(k) || k;
 const nameOf = a => a==='claude-code' ? 'Claude Code' : Object.hasOwn(names,brand(a)) ? names[brand(a)] : String(a);
@@ -80,14 +80,16 @@ function withReleases(view) {
 }
 const waiting = new Set(['pending','working','sent','picked','submitted','forwarded']);
 const needs = new Set(['failed','timeout','unconfirmed','input_required','canceled','stale','release_blocked','release_unconfirmed']);
-const returned = new Set(['answered','delivered','completed','verified','published']);
+const returned = new Set(['answered','response','delivered','completed','verified','published']);
+const sourceCount = g => (g.sources||0)+(g.release?.some(e=>e.kind==='published') ? 1 : 0);
+const sourceLabel = g => sourceCount(g)+' '+(sourceCount(g)===1?'source':'sources');
 const categories = { waiting, releases:releaseStates, ready:new Set(['ready']), stopped:needs, returned, delivered:new Set(['delivered','verified']) };
 const ongoing = g => ['pending','working','ready','release_checking','preview_ready','publishing'].includes(g.state) && frame.checked - g.updated < 3600000;
 const direct = g => ['call','second-opinion'].includes(g.type);
 const outcomes = {
   release_checking:'Checking release',preview_ready:'Preview ready',publishing:'Publishing',published:'Live verified',release_blocked:'Release blocked',release_unconfirmed:'Live status unknown',
   verified:'Verified',stale:'Out of date',submitted:'Queued',working:'In progress',input_required:'Needs input',completed:'Completed',failed:'Failed',canceled:'Canceled',
-  pending:'Request sent',ready:'Return pending',delivered:'Return confirmed',answered:'Reply recorded',unconfirmed:'Return unconfirmed',
+  pending:'Request sent',ready:'Return pending',delivered:'Return confirmed',answered:'Reply recorded',response:'Standalone reply',unconfirmed:'Return unconfirmed',
   timeout:'Timed out',forwarded:'Handed off',sent:'Sent',picked:'Picked up'
 };
 function asEntry(g) {
@@ -199,7 +201,7 @@ function checkStory(entry) {
   }
   events.sort((a,b)=>a.post-b.post);
   const actors=[...new Set(events.flatMap(e=>[e.from,e.to]).filter(Boolean))];
-  return {record,actors,connector:true,events,topic:record.label||entry.who,date:stamp(events[0].at),
+  return {record,checks:family,actors,connector:true,events,topic:record.label||entry.who,date:stamp(events[0].at),
     linked:family.length-1,partial:family.partial||family.some(g=>g.partial)};
 }
 function toStory(entry) {

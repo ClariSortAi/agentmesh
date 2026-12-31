@@ -4,6 +4,12 @@ Versions follow [semantic versioning](https://semver.org). Before 1.0, a minor v
 
 ## Unreleased
 
+### Inspect the evidence
+
+- Select a local exchange to read the question, answer, source and caller’s decision. Linked questions keep their own answers. The remote viewer receives source counts, with no new text.
+- Use `agentmesh coverage --expect` with a comma-separated list of handles to check every direction. A standalone reply no longer counts as an answered request.
+- Task receipts stay linked when the original post leaves the rolling message window. Direct connectors can opt into a separate local excerpt with the owner’s permission.
+
 ### Follow a handoff
 
 - The dashboard opens on conversations. Follow a real request and its reply on the live map, replay the exchange and filter history by direction and outcome. The full board shares the same traffic view.

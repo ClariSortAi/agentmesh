@@ -4,7 +4,7 @@ import { boundedFrame } from './conversations.mjs';
 
 const handle=s=>typeof s==='string'&&/^[a-z0-9][a-z0-9-]{0,31}$/.test(s)&&!['owner','agentmesh'].includes(s);
 const releases=new Set(['release_checking','preview_ready','publishing','published','release_blocked','release_unconfirmed']);
-const outcomes=new Set(['submitted','working','input_required','completed','failed','canceled','pending','ready','delivered','answered','unconfirmed','timeout','forwarded','sent','picked','verified','stale']);
+const outcomes=new Set(['submitted','working','input_required','completed','failed','canceled','pending','ready','delivered','answered','response','unconfirmed','timeout','forwarded','sent','picked','verified','stale']);
 const events=new Set(['request','task','handoff','reply','claimed','accepted','started','searched','file_read','file_edited','diff_ready','input_required','approved','replied','retried','declined','completed','canceled','failed','timeout','unconfirmed','received','verified','stale','revised']);
 const types=new Set(['task','post','call','second-opinion','work']);
 const stamp=n=>Number.isSafeInteger(n)&&n>0;
@@ -21,6 +21,12 @@ export function screenFrame(view){
   need(g.events.length>0&&g.events.length<=101);
   if(g.release)need(g.type==='task'&&g.state==='completed'&&Array.isArray(g.release)&&g.release.length<=6);
   const group={key:g.key,type:g.type,state:g.state,updated:g.updated};
+  // Counts are per current answer. Never copy even one character of the source.
+  if (stamp(g.sources) && (
+    (g.type==='task' && g.state==='completed') ||
+    (g.type==='work' && ['ready','delivered','verified'].includes(g.state) && g.sources===1) ||
+    (['call','second-opinion'].includes(g.type) && g.state==='delivered' && g.sources===1)
+  )) group.sources=g.sources;
   if(stamp(g.thread))group.thread=g.thread;
   if(g.type==='work' && typeof g.via==='string' && /^m[1-9]\d{0,15}$/.test(g.via))group.via=g.via;
   if(g.partial)group.partial=true;

@@ -44,8 +44,12 @@ export function directCalls(home, known, since, now) {
     }
     const call = seen.get(id);
     if (!call || at < (call.accepted ?? call.at) || call.failed || call.timeout) continue;
-    if (event === 'received' && call.replied && at >= call.replied) call.received ??= at;
-    if (call.replied) continue;
+    if (call.received || at < (call.replied ?? call.at)) continue;
+    if (event === 'received' && call.replied) {
+      call.received = at;
+      if (row.sources === 1) call.sources = 1;
+    }
+    if (call.replied && event !== 'failed' && event !== 'timeout') continue;
     if (event === 'accepted' || event === 'replied' || event === 'failed' || event === 'timeout') call[event] ??= at;
   }
   if (invalid) bad();

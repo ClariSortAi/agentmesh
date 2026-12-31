@@ -38,9 +38,27 @@ const board = async (t, starts = []) => {
   const send = async (path, body, headers = {}) => { const r = await fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json', origin: base, ...(session && { 'x-agentmesh-session': session }), ...headers }, body: typeof body === 'string' ? body : JSON.stringify(body) }); return { status: r.status, ...await r.json() }; };
   /** Adds a passkey and signs in with it, so that send() speaks for the owner from here on. */
   const signIn = async () => { key.enroll(db); ({ session } = await send('/api/owner/sign-in', { proof: key.get((await send('/api/owner/options', { for: 'sign-in' })).prove) })); return key; };
-  return { db, dir, base, get, send, signIn, port: server.address().port };
+  return { db, dir, base, get, send, signIn, session:()=>session, port: server.address().port };
 };
 const raw = (port, options) => new Promise((done, fail) => request({ host: '127.0.0.1', port, path: '/', ...options }, res => { res.resume(); done(res.statusCode); }).on('error', fail).end());
+
+test('local details respect the owner session and never cache text or consume messages',async t=>{
+  const {db,base,get,signIn,session}=await board(t);
+  const q=post(db,'alpha',{to:'beta',body:'owner-only detail'});
+  const path='/api/conversations/m'+q.id;
+  assert.equal((await get(path)).pairs[0].request.body,'owner-only detail');
+  assert.doesNotMatch(JSON.stringify(await get('/api/conversations')),/owner-only detail/);
+  await signIn();
+  assert.equal((await get(path)).status,401);
+  assert.equal((await get('/api/coverage')).status,401);
+  const headers={'x-agentmesh-session':session()};
+  const before=db.prepare('SELECT total_changes() n').get().n;
+  const response=await fetch(base+path,{headers});
+  assert.equal(response.headers.get('cache-control'),'no-store');
+  assert.equal((await response.json()).pairs[0].request.post,q.id);
+  assert.equal((await (await fetch(base+'/api/coverage',{headers})).json()).total.requests,1);
+  assert.equal(db.prepare('SELECT total_changes() n').get().n,before);
+});
 
 test('only the signed board can acknowledge its check. Viewing it does not count as receipt',async t=>{
   const {db,base,get,send,signIn}=await board(t);

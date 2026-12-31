@@ -64,6 +64,9 @@ On the hub machine
   doctor                    check the installation
   ui                        open the web board
   viewer [--port N]         serve read-only traffic on a separate loopback port for private forwarding
+  coverage [--json]         show matched replies, sources and checks per agent route
+                            --hours N restricts when requests started
+                            --expect a,b,c requires a verified check in every direction
 
 On another machine
   join <hub-url>            save the hub address and token (reads the token from AGENTMESH_TOKEN)
@@ -94,7 +97,7 @@ Started by agents, not by you
 const flag = { type: 'boolean' }, word = { type: 'string' };
 /** The options of every command, and how many words it takes. Anything else is refused before the command reads or writes. */
 const TAKES = {
-  up: [0, { yes: { ...flag, short: 'y' }, 'no-open': flag }], start: [0, { open: flag }], discover: [0, { 'dry-run': flag, json: flag }], passkey: [0, { reset: flag }], init: [0], worker: [0], doctor: [0], ui: [0], viewer: [0, { port: word }],
+  up: [0, { yes: { ...flag, short: 'y' }, 'no-open': flag }], start: [0, { open: flag }], discover: [0, { 'dry-run': flag, json: flag }], passkey: [0, { reset: flag }], init: [0], worker: [0], doctor: [0], ui: [0], viewer: [0, { port: word }], coverage: [0, { json: flag, expect: word, hours: word }],
   connect: [1, { write: flag }], checkin: [1, { commands: flag, write: flag, at: word }], peer: [2, { tier: word, communities: { ...word, multiple: true }, url: word }], token: [1], join: [1],
   work: [2], task: [2], run: [2, { key: word }], record: [1], send: [Infinity, { to: word, community: word, title: word, re: word }], brief: [Infinity, { hours: word }], inbox: [0], read: [1, { community: word, limit: word }], ack: [1, { note: word }], mcp: [0], remote: [0], version: [0], help: [Infinity],
 };
@@ -505,6 +508,18 @@ const commands = {
   doctor,
   ui() {
     print(openBoard(loadConfig(home).board.port));
+  },
+  async coverage({ values }) {
+    const { conversations } = await import('../src/edges/conversations.mjs');
+    const { coverage, printCoverage } = await import('../src/edges/coverage.mjs');
+    if (!existsSync(join(home, 'mesh.db'))) throw new Error('Run coverage on the computer with the hub.');
+    const db = new DatabaseSync(join(home, 'mesh.db'), { readOnly: true });
+    try {
+      db.exec('PRAGMA query_only=ON; PRAGMA busy_timeout=1250; BEGIN');
+      const report = coverage(conversations(db, { home }),values);
+      if (report.expect?.missing.length) process.exitCode = 2;
+      print(values.json ? JSON.stringify(report, null, 2) : printCoverage(report));
+    } finally { db.close(); }
   },
   async viewer({ values }) {
     const port = values.port ?? '0';
