@@ -1,6 +1,7 @@
 // Build a self-contained page without external assets or a client framework.
 // The caller chooses exactly one controller. Only localhost has an owner controller.
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 const read = name => readFileSync(new URL(name, import.meta.url), 'utf8').replaceAll('\r\n','\n');
 const icon = name => '<svg class="ic" aria-hidden="true"><use href="#i-' + name + '"/></svg>';
 const safeLiteral = x => JSON.stringify(x).replaceAll('<','\\u003c');
@@ -14,13 +15,15 @@ export function threadAssets({ display = null } = {}) {
   if (!['local','remote','private'].includes(mode)) throw new Error('Unknown dashboard');
   const remote = mode === 'remote';
   const html = read('template.html').replace('<!--icons-->', () => icons)
+    .replace('<!--openMesh-->', '<button type="button" id="toMesh">Live map</button>')
     .replace('<!--hostNav-->', () => mode === 'local' ? local : (display.navigation || ''))
     .replace('<!--screenTools-->', () => !remote ? '' : '<span id="remaining" aria-label="Time remaining"></span><button class="plain" id="lock" type="button" aria-label="Lock screen">' + icon('lock') + '<span>Lock</span></button>');
-  const css = [font,read('style.css'),read('dashboard.css')].join('\n');
+  const css = [font,read('style.css'),read('dashboard.css'),read('mesh.css')].join('\n');
   const js = [
-    "(()=>{\n'use strict';", 'const isRemoteViewer = ' + remote + ';',
+    "(()=>{\n'use strict';", 'const isRemoteViewer = ' + (remote || display?.ephemeral === true) + ';',
     'const marks = ' + safeLiteral(marks) + ', licenses = ' + safeLiteral(read('CREDITS.txt')) + ';',
-    ...['model','threads','traffic','live','controls'].map(x=>read(x+'.js')),
+    'const viewerHome = ' + Boolean(display) + ';',
+    ...['model','threads','traffic','mesh','live','controls'].map(x=>read(x+'.js')),
     mode === 'local' ? read('local.js') : display.controller,
     'navState(!compact.matches);currentHost.start();\n})();'
   ].join('\n');
@@ -51,7 +54,14 @@ export function ownerPage(source) {
     .replace('/*checks-controller*/', () => checks)
     .replace('/*traffic-controller*/', () => js);
 }
-export function threadPage() {
-  const { head, html, css, js } = threadAssets();
+export function loadPage(source) {
+  const html = source.replaceAll('\r\n', '\n'); // Browsers hash the text after this same normalization.
+  const hashes = tag => [...html.matchAll(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`, 'g'))].map(m => `'sha256-${createHash('sha256').update(m[1]).digest('base64')}'`).join(' ');
+  // Only this page's own script and styles run, and text from agents can never become markup.
+  return { html, csp: `default-src 'none'; script-src ${hashes('script')}; style-src ${hashes('style')}; connect-src 'self'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types 'none'` };
+}
+
+export function threadPage(options) {
+  const { head, html, css, js } = threadAssets(options);
   return head + '<style>' + css + '</style>\n</head>\n<body>\n' + html + '<script>' + js + '</script>\n</body>\n</html>\n';
 }

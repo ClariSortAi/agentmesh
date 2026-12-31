@@ -5,11 +5,12 @@ function stopLiveSteps(){clearTimeout(liveTimer);liveTimer=0;backlog=[];}
 function showStatus() {
   const healthy=online && !!frame && Date.now()-lastGood < 18000;
   $('light').className=healthy?'light':'light off';
-  pressed($('live'),following && healthy);
-  $('status').textContent=healthy?(following?'Live':'Go live'):frame?'Reconnecting':'Connecting';
-  label($('live'), (healthy?'Follow live messages':'Reconnect to AgentMesh')+(frame?' · Last check '+moment(frame.checked):''));
-  $('catchup').hidden=healthy ? !incoming || following : !frame;
-  $('catchup').textContent=healthy ? incoming+' new '+(incoming===1?'event':'events')+' · Go live' : 'Updates paused · Last check '+(frame?moment(frame.checked):'')+' · Retry';
+  pressed($('live'),meshOpen());
+  $('status').textContent='Live map';
+  label($('live'),(healthy?'Live map':'Live map · Reconnecting')+(frame?' · Last check '+moment(frame.checked):''));
+  meshStatus(healthy);
+  $('catchup').hidden=healthy ? meshOpen() || !incoming || following : !frame;
+  $('catchup').textContent=healthy ? incoming+' new '+(incoming===1?'event':'events')+' · Live map' : 'Updates paused · Last check '+(frame?moment(frame.checked):'')+' · Retry';
 }
 function unfollow() {
   following=false;stopLiveSteps();showStatus();
@@ -17,6 +18,7 @@ function unfollow() {
 function selectTopic(id,{keepLive=false,remember=true,step,animate=false,scroll=true}={}) {
   const next=dataFor(id);
   if(!next)return false;
+  if(meshOpen())exitMesh();
   if(!keepLive)unfollow();
   if(remember&&!isRemoteViewer)history.replaceState(null,'','#'+(keepLive?'live':id));
   const changed=id!==active;
@@ -55,7 +57,8 @@ function clearFilters() {
   $('source').value='';$('target').value='';$('age').value='0';$('outcome').value='';$('query').value='';
 }
 function follow() {
-  if(!isRemoteViewer)history.replaceState(null,'','#live');
+  if(meshOpen())exitMesh();
+  if(!isRemoteViewer)history.replaceState(null,'','#threads');
   tab='all';clearFilters();stopLiveSteps();following=true;incoming=0;
   if(compact.matches)navState(false);
   if(list.length)selectTopic(rootKey(list[0].g),{keepLive:true,remember:false});
@@ -64,7 +67,7 @@ function follow() {
   if(currentHost.refresh)currentHost.refresh();
 }
 function catchUp() {
-  if(!following||!frame||!list.length||$('sheet').open)return;
+  if(meshOpen()||!following||!frame||!list.length||$('sheet').open)return;
   const key=rootKey(list[0].g);
   if(active!==key || !story || !isEnd() || storySignature(story.record)!==currentSignature)
     selectTopic(key,{keepLive:true,remember:false,scroll:active!==key});
@@ -101,7 +104,10 @@ function receive(view) {
   }
   if(first) {
     const requested=location.hash.slice(1);
-    if(requested && requested!=='live') {
+    if(requested==='live'||(viewerHome&&!requested)){
+      openMesh({refresh:false});return;
+    }
+    if(requested && requested!=='threads') {
       if(!selectTopic(requested,{remember:false}) && !isRemoteViewer){unfollow();showStart(true);}
     }
     if(following){
@@ -119,6 +125,9 @@ function receive(view) {
       added.push({key:g.key,k:e.k,at:e.at,post:e.post||0});
     }
     added.sort((a,b)=>a.at-b.at||a.post-b.post||Number(a.k.startsWith('p'))-Number(b.k.startsWith('p')));
+    if(meshOpen()){
+      refreshMesh(true,document.hidden||!following?[]:added);showStatus();return;
+    }
     if(following && added.length && document.hidden) {
       stopLiveSteps();catchUp();
     } else if(following && added.length && !$('sheet').open) {
@@ -140,6 +149,7 @@ function receive(view) {
       } else if(!story&&following&&list.length)selectTopic(rootKey(list[0].g),{keepLive:true,remember:false});
     }
   }
+  refreshMesh(false);
   if(changed && story)$('jump').replaceChildren(additional());
   showStatus();
 }
@@ -154,7 +164,7 @@ function lost() {
 }
 function clearDisplay() {
   // No old data, active replay, open dialog or saved session survives a lock.
-  pauseAll();stopLiveSteps();clearTimeout(toastTimer);
+  pauseAll();stopLiveSteps();clearTimeout(toastTimer);clearMesh();
   if($('big').open)$('big').close();
   if($('sheet').open)$('sheet').close();
   for(const id of ['graph','ticks','line','root','messages','ending','context','jump','list','sheetContent','largeText','sr','dialogTitle','start','target','source','toast','crumbName','clock','catchup','status','legend','remaining'])$(id)?.replaceChildren();
@@ -164,14 +174,15 @@ function clearDisplay() {
   list=[];lastGood=0;incoming=0;lastActors='';currentSignature='';following=true;idx=0;lastListDraw=0;
   $('scrub').disabled=false;$('article').hidden=true;$('right').hidden=true;
   clearFilters();updateFilters();navState(!compact.matches);setTraffic(true);
-  $('live').title='Follow live messages';$('live').setAttribute('aria-label','Follow live messages');
+  label($('live'),'Open live map');pressed($('live'),false);
   document.title=isRemoteViewer?'Remote viewer · AgentMesh':'AgentMesh';
 }
-$('live').onclick=follow;$('catchup').onclick=follow;
+$('live').onclick=()=>openMesh();$('catchup').onclick=()=>openMesh();
 window.addEventListener('hashchange',()=>{
   if(!frame)return;
   const id=location.hash.slice(1);
-  if(!id||id==='live')follow();
+  if(id==='live'||(viewerHome&&!id))openMesh();
+  else if(!id||id==='threads')follow();
   else if(selectTopic(id,{remember:false}))drawList();
 });
 setInterval(()=>{if(frame)showStatus();},3000);

@@ -39,7 +39,8 @@
   <div class="minilogo" aria-label="AgentMesh"><svg aria-hidden="true" class="logo"><use href="#brand"/></svg><b>AgentMesh</b></div>
   <div class="crumb"><span id="crumbLabel">Threads</span><svg class="ic" aria-hidden="true"><use href="#i-chevron-right"/></svg><strong id="crumbName"></strong></div>
   <div class="tools">
-   <button type="button" id="live" class="feedButton" aria-pressed="true" title="Follow new messages"><i id="light"></i><span id="status">Connecting</span></button>
+   <button type="button" id="threadsView" class="plain"><svg class="ic" aria-hidden="true"><use href="#i-messages-square"/></svg>Threads</button>
+   <button type="button" id="live" class="feedButton" aria-pressed="false" title="Open live map"><i id="light"></i><span id="status">Live map</span></button>
    <button type="button" class="tool" aria-label="Save thread" title="Save thread" id="save"><svg class="ic" aria-hidden="true"><use href="#i-bookmark"/></svg></button>
    <button id="mobileMap" class="tool" aria-label="See route" title="See route"><svg class="ic" aria-hidden="true"><use href="#i-network"/></svg></button>
    <!--screenTools-->
@@ -47,6 +48,20 @@
   </div>
  </header>
  <button type="button" id="catchup" hidden></button>
+ <section id="mesh" hidden aria-label="Live map">
+  <div class="netMap">
+   <div class="netHead"><h1>Live map</h1><span id="meshCount"></span><span id="meshState"></span></div>
+   <div class="netView"><div id="meshRoutes" role="group" aria-label="Agents and their recorded routes"></div></div>
+   <div class="netFoot">
+    <strong id="meshLatest"></strong>
+    <div class="legend"><span><i></i>Request</span><span><i></i>Reply</span><span class="netKey">Heartbeat</span><span id="meshSync"></span></div>
+   </div>
+  </div>
+  <section class="netFeed" aria-labelledby="meshHeading">
+   <header><h2 id="meshHeading">Latest activity</h2><button id="meshAll" class="quiet" hidden>All agents</button></header>
+   <div id="meshLog" tabindex="0" aria-label="Recent events, newest first"></div>
+  </section>
+ </section>
  <main id="main" class="reading">
   <section id="start" hidden aria-labelledby="startTitle"></section>
   <article id="article" class="conversation" aria-labelledby="subject">
@@ -58,7 +73,7 @@
   <aside class="inspect" id="right" aria-label="Route details">
    <section class="traffic" id="traffic" aria-label="Traffic replay">
     <div class="graphHead"><h2><svg class="ic" aria-hidden="true"><use href="#i-radio"/></svg>Agent traffic</h2>
-     <button id="enlarge" title="Expand map" aria-label="Expand map"><svg class="ic" aria-hidden="true"><use href="#i-maximize-2"/></svg></button></div>
+     <!--openMesh--><button id="enlarge" title="Expand map" aria-label="Expand map"><svg class="ic" aria-hidden="true"><use href="#i-maximize-2"/></svg></button></div>
     <div id="graph"></div>
     <div class="legend" id="legend">
      <span><i></i>Request</span><span><i></i>Reply</span>

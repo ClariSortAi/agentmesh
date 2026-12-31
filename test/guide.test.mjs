@@ -73,7 +73,10 @@ test('the packaged thread views follow recorded exchanges and keep sending local
   for (const mode of ['local', 'private', 'remote']) {
     const { html, js } = threadAssets({ display:{mode} });
     assert.doesNotMatch(html+js, /\b(?:simulation|demos?|openSettings|setRule)\b|three-agent replay/i);
-    assert.match(html, /id="live"/);
+    for (const id of ['live','mesh','meshRoutes','meshLog','threadsView','toMesh']) {
+      assert.ok(html.includes('id="' + id + '"'), mode + ' is missing ' + id);
+    }
+    assert.match(html, />Live map</);
     assert.match(html, /id="history"/);
     assert.match(html, /id="scrub"/);
     if (mode==='local') assert.match(js,/forum_send/);

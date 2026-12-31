@@ -120,12 +120,15 @@ export function conversations(db, { home, now = Date.now(), includeOwner = false
   const cutTasks = tasks(db, allowed, groups, omitted, byId);
   const cutChecks = hasWork && checks(db, allowed, groups);
   for (const m of data) {
-    if (valid(m.sender)) known.add(m.sender);
     if (!allowed(m.sender) || omitted.has(m.id) || !number(m.id) || !number(m.at)) continue;
     const p = byId.get(m.re);
     const parent = p && p.id < m.id && p.thread === m.thread && p.community === m.community ? p : null;
     const from = m.sender, to = m.recipient ?? parent?.sender;
+    // A public broadcast is open-room activity. A message only to the
+    // owner (including an implicit reply) cannot unlock a direct receipt.
+    if (valid(from) && m.recipient === null && m.re === null && m.thread === m.id) known.add(from);
     if (!allowed(to) || from === to) continue;
+    if (valid(from)) known.add(from);
     if (valid(to)) known.add(to);
     const previous = parent && routed.get(parent.id);
     const related = previous && (from === previous.step.to || from === previous.step.from);

@@ -1,5 +1,4 @@
 // The web board, for the owner. It answers this machine only. Any program here can send it a request, so a passkey proves that it is the owner.
-import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { hostname } from 'node:os';
@@ -9,7 +8,7 @@ import { listAgents, timeline } from '../core/brief.mjs';
 import { localActions } from './actions/index.mjs';
 import { directCalls } from './direct.mjs';
 import { conversations } from './conversations.mjs';
-import { threadPage, ownerPage } from '../ui/threads/page.mjs';
+import { loadPage, threadPage, ownerPage } from '../ui/threads/page.mjs';
 import { MeshError, tx } from '../core/db.mjs';
 import { MAX_BODY, lastWake, listCommunities, listThreads, pinThread, post, readThread, withReceipts } from '../core/forum.mjs';
 import { HEARTBEAT_MS, reconcile } from '../core/reconciler.mjs';
@@ -50,13 +49,6 @@ export const inputs = {
 };
 /** What needs no sign-in once there is a passkey: the sign-in itself, and an approval, which carries a proof of its own. */
 const isFree = (path, input) => Object.hasOwn(signInInputs, path) || (path === '/api/tasks/respond' && input.decision === 'approve');
-
-function loadPage(source) {
-  const html = source.replaceAll('\r\n', '\n'); // Browsers hash the text after this same normalization.
-  const hashes = tag => [...html.matchAll(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`, 'g'))].map(m => `'sha256-${createHash('sha256').update(m[1]).digest('base64')}'`).join(' ');
-  // Only this page's own script and styles run, and text from agents can never become markup.
-  return { html, csp: `default-src 'none'; script-src ${hashes('script')}; style-src ${hashes('style')}; connect-src 'self'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types 'none'` };
-}
 
 function pages(page = fileURLToPath(new URL('../ui/board.html', import.meta.url))) {
   return { board: loadPage(ownerPage(readFileSync(page, 'utf8'))), threads: loadPage(threadPage()) };

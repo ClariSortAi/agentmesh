@@ -268,7 +268,7 @@ test('every command refuses an option that it does not know, before it reads or 
   const { db, dir } = await mesh(t), run = (args, env = {}) => spawnSync(process.execPath, ['--no-warnings', CLI, ...args], { encoding: 'utf8', timeout: 30_000, env: { ...process.env, AGENTMESH_HOME: dir, AGENTMESH_AGENT: 'beta', AGENTMESH_SELF: '', ...env } });
   touch(db, 'beta'); post(db, 'alpha', { title: 'Unread', body: 'x', to: 'beta' });
   const rows = () => JSON.stringify([peek(db, 'beta'), db.prepare('SELECT * FROM agents').all(), db.prepare('SELECT * FROM messages').all()]), before = rows();
-  const known = { up: [], start: [], discover: [], passkey: [], init: [], worker: [], doctor: [], ui: [], connect: ['x'], checkin: ['x'], peer: ['add', 'x'], token: ['x'], join: ['http://localhost:1/mcp'], work: ['status'], task: ['status'], run: [], record: ['{}'], send: ['hello'], brief: [], inbox: [], read: [], ack: ['x'], mcp: [], remote: [], version: [], help: [] };
+  const known = { up: [], start: [], discover: [], passkey: [], init: [], worker: [], doctor: [], ui: [], viewer: [], connect: ['x'], checkin: ['x'], peer: ['add', 'x'], token: ['x'], join: ['http://localhost:1/mcp'], work: ['status'], task: ['status'], run: [], record: ['{}'], send: ['hello'], brief: [], inbox: [], read: [], ack: ['x'], mcp: [], remote: [], version: [], help: [] };
   const usage = run(['help']).stdout;
   assert.deepEqual([...new Set([...usage.matchAll(/^  ([a-z]+)\b/gm)].map(m => m[1]))].filter(name => !Object.hasOwn(known, name)), [], 'no command is left out here');
   await Promise.all(Object.entries(known).map(async ([command, words], i) => {
@@ -276,7 +276,7 @@ test('every command refuses an option that it does not know, before it reads or 
     assert.deepEqual([command, status, stdout, lines.length], [command, 1, '', 1], stderr);
     assert.ok(lines[0].startsWith(claim ? `agentmesh: ${command}: refused owner claim (${claim}): Unknown option '${args[0].split('=')[0]}'` : "agentmesh: Unknown option '--nonsense'"), lines[0]);
   }));
-  for (const args of [['inbox', 'beta'], ['ack', 'a', 'b'], ['inbox', '--limit', '5']]) assert.equal(run(args).status, 1, args.join(' '));
+  for (const args of [['inbox', 'beta'], ['ack', 'a', 'b'], ['inbox', '--limit', '5'], ['viewer','--port','65536'], ['viewer','--port','-1']]) assert.equal(run(args).status, 1, args.join(' '));
   assert.equal(rows(), before, 'nothing was read, posted or marked');
   assert.match(run(['inbox', '--owner'], { AGENTMESH_AGENT: 'auto' }).stderr, /Unknown option/, 'also before it looks for its own name');
   assert.equal(JSON.parse(run(['inbox']).stdout).messages.length, 1);

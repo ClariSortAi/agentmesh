@@ -66,7 +66,7 @@ function showLarge() {
 $('big').onclose=()=>{
   $('right').prepend($('traffic'));
   label($('enlarge'),'Expand map').replaceChildren(ic('maximize-2'));
-  if(story)(phone.matches?$('mobileMap'):$('enlarge')).focus({preventScroll:true});
+  if(story&&!meshOpen())(phone.matches?$('mobileMap'):$('enlarge')).focus({preventScroll:true});
 };
 $('mobileMap').onclick=showLarge;$('enlarge').onclick=showLarge;
 $('foldAll').onclick=()=>{
@@ -151,9 +151,9 @@ $('findings').onclick=activitySheet;
 $('about').onclick=()=>{
   const credits=btn('quiet','Credits and licenses',ic('chevron-right'));credits.id='licenses';
   credits.onclick=()=>sheet('Credits and licenses',el('pre','',licenses));
-  sheet('Using AgentMesh',p('Live follows the newest exchange. Select a thread to hold it open. Select a message to trace its route, or an agent to find its next event.'),
+  sheet('Using AgentMesh',p('Live map shows all agents and the latest activity. Choose an agent to filter the map, or select an event to open the exact receipt. Threads opens the conversation list.'),
     p('History filters by time, sender, recipient and outcome. Direct connectors report timing and delivery only. Times use this browser’s time zone.'),
-    p('Replay walks through the recorded events in this thread. Choose Go live to resume following new messages.'),
+    p('Replay walks through the recorded events in this thread. Choose Live map to return to all agents.'),
     currentHost.help?.(),credits);
 };
 document.addEventListener('keydown',e=>{
@@ -161,7 +161,7 @@ document.addEventListener('keydown',e=>{
   if(e.key==='Escape'&&compact.matches&&$('shell').classList.contains('navOpen')){closeNav();return;}
   if(e.target.matches('input,select,textarea')||$('shell').classList.contains('navOpen'))return;
   if(e.key==='/'&&!$('big').open){e.preventDefault();openNav();return;}
-  if(!story||e.target.closest('button,summary,a')&&(e.key===' '||e.key==='Enter'))return;
+  if(meshOpen()||!story||e.target.closest('button,summary,a')&&(e.key===' '||e.key==='Enter'))return;
   if(e.key===' '){e.preventDefault();if(phone.matches&&!$('big').open)showLarge();setTraffic(true);togglePlay();}
   if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();go(idx+(e.key==='ArrowRight'?1:-1),{focus:true});}
 });

@@ -1,0 +1,164 @@
+// Every line and every moving dot has a corresponding event in the feed.
+// A heartbeat only adds a status light. It never creates a conversation.
+let meshFocus='', meshOrder=[], meshDigest='';
+const meshOpen=()=>!$('mesh').hidden;
+function exitMesh() {
+  $('mesh').hidden=true;$('main').hidden=false;
+  $('shell').classList.remove('showMesh');
+  $('meshRoutes').replaceChildren();$('meshLog').replaceChildren();
+  meshDigest='';meshFocus='';meshOrder=[];
+}
+function openMesh({refresh=true}={}) {
+  if(!frame){currentHost.refresh?.();return;}
+  if($('big').open)$('big').close();
+  halt();stopLiveSteps();following=true;incoming=0;meshFocus='';
+  tab='all';clearFilters();
+  if(!isRemoteViewer)history.replaceState(null,'','#live');
+  if(compact.matches)navState(false);
+  $('main').hidden=true;$('mesh').hidden=false;$('shell').classList.add('showMesh');
+  $('mesh').scrollTop=0;$('meshLog').scrollTop=0;
+  document.title='Live map · AgentMesh';
+  drawList();refreshMesh(true);showStatus();
+  if(refresh)currentHost.refresh?.();
+}
+function meshStatus(healthy) {
+  if(!meshOpen()||!frame)return;
+  $('meshState').textContent=healthy?'Connected':'Reconnecting';
+  $('meshState').classList.toggle('paused',!healthy);
+  $('meshSync').textContent=(healthy?'Updated ':'Last check ')+moment(frame.checked);
+}
+function meshActivity(){
+  const events=[];
+  for(const entry of list){
+    const g=entry.g;
+    for(const step of g.events) {
+      events.push({entry,step});
+      if(step.picked)events.push({entry,step:{at:step.picked,k:'p'+step.post,from:step.to,kind:'picked'}});
+    }
+  }
+  // Sort newest first, preserving the recorded order for simultaneous receipts.
+  return events.reverse().sort((a,b)=>b.step.at-a.step.at || (b.step.post||0)-(a.step.post||0));
+}
+function meshPosition(i,n) {
+  if(n===1)return [50,50];
+  if(n===2)return [i?78:22,48];
+  if(n>10){
+    const cols=Math.ceil(Math.sqrt(n*1.35)),rows=Math.ceil(n/cols);
+    return [(i%cols+.5)*100/cols,(Math.floor(i/cols)+.46)*100/rows];
+  }
+  const a=i*2*Math.PI/n-Math.PI/2;
+  return [50+37*Math.cos(a),48+37*Math.sin(a)];
+}
+function meshArc(points,event,lit,fresh,pending) {
+  const {from,to}=event;
+  const [x,y]=points.get(from),[u,v]=points.get(to);
+  const dx=u-x,dy=v-y;
+  // Opposite directions bend on opposite sides of the same chord.
+  const d='M'+x+' '+y+' Q'+((x+u)/2-dy*.105)+' '+((y+v)/2+dx*.105)+' '+u+' '+v;
+  const reply=event.kind==='reply'||event.reply===true;
+  const arc=svg('g',{class:'netArc'+(reply?' answer':'')+(lit?' recent':'')+(pending?' pending':''),'data-from':from,'data-to':to});
+  const line=svg('path',{class:'cord',d});
+  arc.append(line);
+  if(lit){
+    const mx=(x+u)/2-dy*.0525,my=(y+v)/2+dx*.0525;
+    arc.append(svg('path',{d:'M-6 -5 L0 0 -6 5',transform:'translate('+mx+' '+my+') rotate('+(Math.atan2(dy,dx)*180/Math.PI)+')',stroke:'currentColor',fill:'none','stroke-linecap':'round','stroke-linejoin':'round','stroke-width':2.5}));
+  }
+  if(fresh&&!pending&&!reduce.matches&&!document.hidden) {
+    const particle=svg('g',{class:'netFlight'});
+    particle.append(svg('circle',{r:14,fill:'currentColor',opacity:.27}),svg('circle',{r:6,fill:'white'}));
+    const motion=svg('animateMotion',{path:d,dur:'1.55s',begin:'indefinite',repeatCount:1});
+    particle.append(motion);arc.append(particle);
+    motion.addEventListener('endEvent',()=>particle.remove(),{once:true});
+  }
+  return arc;
+}
+function drawMesh(added=[]) {
+  if(!meshOpen()||!frame)return;
+  const beats=new Set(frame.beats.map(b=>b.name));
+  const actors=new Set(frame.actors);
+  const events=meshActivity();
+  for(const {step} of events)for(const a of [step.from,step.to])if(a)actors.add(a);
+  if(!actors.has(meshFocus))meshFocus='';
+  meshOrder=[...new Set([...meshOrder.filter(a=>actors.has(a)),...actors])];
+  const names=meshOrder;
+  const selectedEvents=meshFocus?events.filter(({entry})=>entry.people.includes(meshFocus)):events;
+  const links=new Map(), hot=new Set();
+  const last=selectedEvents[0],recent=last?.entry.g;
+  for(const {step:e,entry} of selectedEvents){
+    if(!e.from||!e.to||e.system||e.from===e.to)continue;
+    if(meshFocus&&e.from!==meshFocus&&e.to!==meshFocus)continue;
+    const key=JSON.stringify([e.from,e.to]);
+    const fresh=added.some(a=>a.key===entry.id&&a.k===e.k);
+    const highlight=entry.g===recent||fresh||!!meshFocus;
+    if(highlight){hot.add(e.from);hot.add(e.to);}
+    if(!links.has(key)||fresh)links.set(key,{e,highlight,fresh,pending:(direct(entry.g)||entry.g.type==='work')&&e.kind==='reply'&&!entry.g.events.some(m=>m.kind==='received'&&m.at>=e.at)});
+  }
+  const focused=document.activeElement?.dataset?.member;
+  const points=new Map(names.map((a,i)=>[a,meshPosition(i,names.length).map((n,j)=>n*(j?5:7))]));
+  const canvas=svg('svg',{viewBox:'0 0 700 500',preserveAspectRatio:'none','aria-hidden':'true',class:'routes'});
+  for(const {e,highlight,fresh,pending} of [...links.values()].sort((a,b)=>a.highlight-b.highlight))
+    canvas.append(meshArc(points,e,highlight,fresh,pending));
+  const nodes=names.map(a=>{
+    const [x,y]=points.get(a);
+    const b=btn('member'+(hot.has(a)?' recent':'')+(beats.has(a)?' awake':''),avatar(a,'netAvatar'),span('memberName',nameOf(a)));
+    b.style.left=x/7+'%';b.style.top=y/5+'%';b.dataset.member=a;
+    pressed(b,meshFocus===a);
+    return label(b,(meshFocus===a?'Show all agents':'Filter by '+nameOf(a))+(beats.has(a)?' · Recent heartbeat':''));
+  });
+  $('meshRoutes').classList.toggle('dense',names.length>10);
+  $('meshRoutes').style.minHeight=names.length>10?(Math.ceil(names.length/Math.ceil(Math.sqrt(names.length*1.35)))*96)+'px':'';
+  $('meshRoutes').replaceChildren(canvas,...nodes);
+  for(const mo of canvas.querySelectorAll('animateMotion'))mo.beginElement?.();
+  if(focused)nodes.find(n=>n.dataset.member===focused)?.focus({preventScroll:true});
+  $('meshCount').textContent=names.length+(names.length===1?' participant':' participants');
+  $('meshAll').hidden=!meshFocus;
+  $('meshHeading').textContent=meshFocus?nameOf(meshFocus):'Latest activity';
+  const rows=selectedEvents.slice(0,60).map(({step:e,entry},i)=>{
+    const info=explain(entry.g,e);
+    const subject=e.system?'Publisher':nameOf(e.from);
+    const labelLine=span('netPair',subject,e.to?ic('arrow-right'):null,e.to?nameOf(e.to):null);
+    const when=dayLabel(e.at)===dayLabel(frame.checked)?moment(e.at):dayLabel(e.at);
+    const row=btn('netRow',span('netMeta',labelLine,el('time','',when)),span('netEvent',info.headline),span('netTopic',entry.title));
+    row.dataset.thread=entry.id;row.dataset.event=e.k;
+    row.title=info.body+' · '+stamp(e.at)+' '+moment(e.at);
+    if(i===0&&ongoing(entry.g))row.classList.add('inProgress');
+    return row;
+  });
+  const prev=document.activeElement?.dataset?.event;
+  if(!rows.length)rows.push(div('netEmpty','Waiting for the first exchange. New handoffs will appear here.'));
+  $('meshLog').replaceChildren(...rows);
+  if(prev)rows.find(b=>b.dataset.event===prev)?.focus({preventScroll:true});
+  if(added.length&&$('meshLog').scrollTop<90)$('meshLog').scrollTop=0;
+  if(last){
+    const {entry,step}=last;
+    $('meshLatest').textContent=(step.system?'Publisher':nameOf(step.from))+(step.to?' → '+nameOf(step.to):'')+' · '+explain(entry.g,step).headline;
+  } else $('meshLatest').textContent='Waiting for traffic';
+}
+function refreshMesh(changed,added=[]) {
+  if(!meshOpen())return;
+  const digest=JSON.stringify([frame.actors,frame.beats.map(b=>b.name),dayLabel(frame.checked)]);
+  if(changed||digest!==meshDigest){meshDigest=digest;drawMesh(added);}
+}
+function clearMesh() {
+  exitMesh();
+  for(const id of ['meshState','meshSync','meshCount','meshHeading','meshLatest'])$(id).replaceChildren();
+}
+$('meshRoutes').onclick=ev=>{
+  const a=ev.target.closest('[data-member]')?.dataset.member;
+  if(!a)return;
+  meshFocus=a===meshFocus?'':a;$('meshLog').scrollTop=0;drawMesh();
+};
+$('meshAll').onclick=()=>{meshFocus='';$('meshLog').scrollTop=0;drawMesh()};
+$('meshLog').onclick=ev=>{
+  const row=ev.target.closest('[data-thread]');
+  if(!row)return;
+  const next=dataFor(row.dataset.thread);
+  if(!next)return;
+  const step=next.data.events.findIndex(e=>e.id===row.dataset.event);
+  if(step<0)return;
+  selectTopic(row.dataset.thread,{step});drawList();
+  if(step>0)go(step,{focus:true,animate:false});
+  $('live').focus({preventScroll:true});
+};
+$('threadsView').onclick=()=>{follow();if(compact.matches)navState(true)};
+$('toMesh').onclick=()=>openMesh();

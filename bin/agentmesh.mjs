@@ -63,6 +63,7 @@ On the hub machine
   token <agent>             replace the token of an agent on another machine
   doctor                    check the installation
   ui                        open the web board
+  viewer [--port N]         serve read-only traffic on a separate loopback port for private forwarding
 
 On another machine
   join <hub-url>            save the hub address and token (reads the token from AGENTMESH_TOKEN)
@@ -93,7 +94,7 @@ Started by agents, not by you
 const flag = { type: 'boolean' }, word = { type: 'string' };
 /** The options of every command, and how many words it takes. Anything else is refused before the command reads or writes. */
 const TAKES = {
-  up: [0, { yes: { ...flag, short: 'y' }, 'no-open': flag }], start: [0, { open: flag }], discover: [0, { 'dry-run': flag, json: flag }], passkey: [0, { reset: flag }], init: [0], worker: [0], doctor: [0], ui: [0],
+  up: [0, { yes: { ...flag, short: 'y' }, 'no-open': flag }], start: [0, { open: flag }], discover: [0, { 'dry-run': flag, json: flag }], passkey: [0, { reset: flag }], init: [0], worker: [0], doctor: [0], ui: [0], viewer: [0, { port: word }],
   connect: [1, { write: flag }], checkin: [1, { commands: flag, write: flag, at: word }], peer: [2, { tier: word, communities: { ...word, multiple: true }, url: word }], token: [1], join: [1],
   work: [2], task: [2], run: [2, { key: word }], record: [1], send: [Infinity, { to: word, community: word, title: word, re: word }], brief: [Infinity, { hours: word }], inbox: [0], read: [1, { community: word, limit: word }], ack: [1, { note: word }], mcp: [0], remote: [0], version: [0], help: [Infinity],
 };
@@ -492,6 +493,17 @@ const commands = {
   doctor,
   ui() {
     print(openBoard(loadConfig(home).board.port));
+  },
+  async viewer({ values }) {
+    const port = values.port ?? '0';
+    if (!/^(?:0|[1-9]\d{0,4})$/.test(port) || Number(port) > 65535) throw new Error('Use a port from 1 to 65535 or 0 for an available port');
+    if (!existsSync(join(home, 'mesh.db'))) throw new Error('Run agentmesh up on this computer first. The viewer reads its local journal.');
+    const { serveViewer } = await import('../src/edges/viewer.mjs');
+    const viewer = serveViewer(home, Number(port));
+    try { await listening(viewer, Number(port)); }
+    catch (error) { viewer.close(); throw error; }
+    print('Remote viewer (read only)  http://127.0.0.1:' + viewer.address().port + '/');
+    print('Loopback only. Use private forwarding for another device. Press Ctrl+C to stop.');
   },
   record({ positionals: [json] }) {
     if (!json) throw new Error('Usage: agentmesh record <json|->');

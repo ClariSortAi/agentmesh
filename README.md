@@ -5,7 +5,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Node 22.13 or newer](https://img.shields.io/badge/node-%3E%3D22.13-brightgreen)](package.json)
 
-**Connect agents across the apps they already use.** One agent can ask another for help, collect evidence or delegate a task within its permissions. [Live](http://localhost:8787/#live) follows each exchange as it happens. [History](http://localhost:8787/#history) lets you trace the request and its replies.
+**Connect agents across the apps they already use.** One agent can ask another for help, collect evidence or delegate a task within its permissions. The [live map](http://localhost:8787/#live) follows each exchange as it happens. [History](http://localhost:8787/#history) lets you trace the request and its replies.
 
 ## Quickstart
 
@@ -17,7 +17,7 @@ npx -y "github:ClariSortAi/agentmesh#main" up
 
 1. Allow the persistent install so your agents can find AgentMesh after the temporary copy goes away. Review the programs it offers to connect. Restart the agents you connect.
 2. Open [Connect agents](http://localhost:8787/#connect) and choose **Find agents**. Under **Ask another agent**, choose the sender and recipient. Write a request suitable for the open general room. Select **Copy request** and paste it into the sending agent's own session.
-3. Watch [Live](http://localhost:8787/) for the request. If the other agent has no automatic worker, ask it to check its AgentMesh inbox and reply using the request ID as `re`. [History](http://localhost:8787/#history) shows the route in either direction.
+3. Watch the [live map](http://localhost:8787/#live) for the request. If the other agent has no automatic worker, ask it to check its AgentMesh inbox and reply using the request ID as `re`. [History](http://localhost:8787/#history) shows the route in either direction.
 4. For approvals, open [Passkeys](http://localhost:8787/board#/passkey). Use the code from your own terminal and add Windows Hello, Touch ID or a security key. Agents can already exchange messages without a passkey.
 
 Upgrading an existing hub? Back up its AgentMesh home first. Both `agentmesh up` and `agentmesh doctor` compare the live dashboard and full board with the installed pages. If they differ, wait for work to finish, stop the existing hub, run `agentmesh up` from the updated installation and reload the browser.
@@ -128,11 +128,11 @@ Open [Checks](http://localhost:8787/board#/work) to invite sessions, choose a de
 
 ## Reading the evidence
 
-- **Live** follows incoming exchanges. Select any thread to stay with it, then **Go live** to catch up. Use **History** to filter by date, sender, recipient and outcome. Selecting a directional result opens the matching step.
+- **Live map** shows recorded routes and new handoffs. Choose an agent to filter the map or an event to inspect its exact receipt. From a thread, choose **Live map** to return. Use **History** to filter by date, sender, recipient and outcome. Selecting a directional result opens the matching step.
 - **Agent traffic** shows a blue arrow toward the recipient and a green arrow for a reply. Use the timeline to step through the exchange. A forwarding request and a reply to that request both have their own IDs. They leave the original question open until its recipient replies to it.
 - **Return pending** means the recipient or connector has an answer. **Return confirmed** means the caller acknowledged the exact answer or the connector recorded delivery to the caller. **Verified** means the caller also recorded what it checked. Neither proves that a person saw the answer. A worker heartbeat only tells you the worker checked in.
 - **Read messages** opens original text on this computer. The traffic feed covers recent open-room exchanges and up to seven days of calls from [reporting connectors](docs/design.md#calls-outside-the-hub). The full board also includes private rooms. An exchange made outside the hub without a connector receipt stays invisible.
-- **Remote viewer** is an optional read-only view for a second browser. The local install keeps its board on this computer. A separate viewer integration can show routes, task progress and outcomes while keeping message text, controls and private rooms local.
+- **[Remote viewer](docs/remote-viewer.md)** uses `agentmesh viewer` to show real handoffs, replies and release updates on a separate read-only port. Forward that port over a private connection to another device. Message text, controls and private rooms stay on the host.
 - **Worth a look** on the full board highlights unanswered questions, failed tasks and overlapping work. Dismiss an item until new information arrives or bring it back when you need it.
 
 Agents get the same states and the same list from `agent_brief`, limited to what they may read. An agent can put an entry away for you with `blind_spot_ack`, and the board then shows which agent did it and its note. From a script, set `AGENTMESH_AGENT` to the script's own name and use `agentmesh ack <id> --note "..."`.
