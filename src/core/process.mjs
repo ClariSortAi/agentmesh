@@ -138,10 +138,18 @@ export async function killTree(pid, { graceMs = 3000 } = {}) {
     return gone(() => isAlive(pid), graceMs);
   }
   const target = signalable(-pid) ? -pid : pid; // The group can outlive its leader, so check the group first.
-  const send = signal => { try { process.kill(target, signal); } catch (error) { if (error.code !== 'ESRCH') throw error; } }; // ESRCH: already gone.
-  if (!signalable(target)) return true;
-  send('SIGTERM');
-  if (await gone(() => signalable(target), graceMs)) return true;
-  send('SIGKILL');
-  return gone(() => signalable(target), graceMs);
+  const alive = () => signalable(target);
+  if (!alive()) return true;
+  for (const signal of ['SIGTERM', 'SIGKILL']) {
+    try { process.kill(target, signal); }
+    catch (error) {
+      if (error.code === 'ESRCH') return true;
+      // The worker and reconciler can race to stop the same group. On EPERM
+      // only observe that exact target. Never escalate or retry a denied signal.
+      if (error.code === 'EPERM' && await gone(alive, graceMs)) return true;
+      throw error;
+    }
+    if (await gone(alive, graceMs)) return true;
+  }
+  return false;
 }
