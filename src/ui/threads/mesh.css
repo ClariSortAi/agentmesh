@@ -30,8 +30,10 @@
 .member.awake:after{position:absolute;right:-1px;top:-1px}
 .member.recent,.member:hover,.member:focus-visible{box-shadow:0 0 0 5px #182341,0 0 0 7px #97b4ff,0 0 26px 6px #7b96ff6b}
 .member[aria-pressed=true]{box-shadow:0 0 0 5px #182341,0 0 0 7px #74e8c5}
-.dense .member{--face:40px}
-.dense .memberName{max-width:22cqw;font-size:12px}
+.member.labelAbove .memberName{top:auto;bottom:calc(100% + 8px)}
+.dense .member{--face:clamp(39px,7cqw,57px)}
+.member .netAvatar.owner{background:#5559e6;color:#fff}
+.dense .memberName{max-width:22cqw;font-size:clamp(11px,2.2cqw,14px)}
 .netFoot{padding:14px 22px 17px;flex:none;background:#0f1629aa;border-top:1px solid #ffffff16}
 .netFoot strong{display:block;font-size:clamp(14px,1.3vw,19px);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;letter-spacing:-.018em}
 .netFoot .legend{margin:9px 0 0;font-size:12px;gap:16px;flex-wrap:wrap}

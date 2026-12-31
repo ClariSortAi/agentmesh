@@ -57,25 +57,29 @@ function meshActivity(){
 function meshPosition(i,n) {
   if(n===1)return [50,50];
   if(n===2)return [i?78:22,48];
-  if(n>8){
+  if(n>10){
     const cols=Math.ceil(Math.sqrt(n*1.35)),rows=Math.ceil(n/cols);
     return [(i%cols+.5)*100/cols,(Math.floor(i/cols)+.46)*100/rows];
   }
   const a=i*2*Math.PI/n-Math.PI/2;
-  return [50+37*Math.cos(a),46+34*Math.sin(a)];
+  return [50+37*Math.cos(a),50+32.5*Math.sin(a)];
 }
 function meshArc(points,event,lit,fresh,pending) {
   const {from,to}=event;
   const [x,y]=points.get(from),[u,v]=points.get(to);
   const dx=u-x,dy=v-y;
-  // Opposite directions bend on opposite sides of the same chord.
-  const d='M'+x+' '+y+' Q'+((x+u)/2-dy*.105)+' '+((y+v)/2+dx*.105)+' '+u+' '+v;
+  // Pull both lanes toward the open center so they clear intervening agents.
+  // Reversing direction flips only the lane offset, never the endpoints.
+  const pull=points.size>=6&&points.size<=10 ? .38 : 0;
+  const cx=(x+u)/2,cy=(y+v)/2;
+  const ax=cx+(350-cx)*pull-dy*.105,ay=cy+(250-cy)*pull+dx*.105;
+  const d='M'+x+' '+y+' Q'+ax+' '+ay+' '+u+' '+v;
   const reply=event.kind==='reply'||event.reply===true;
   const arc=svg('g',{class:'netArc'+(reply?' answer':'')+(lit?' recent':'')+(pending?' pending':''),'data-from':from,'data-to':to});
   const line=svg('path',{class:'cord',d});
   arc.append(line);
   if(lit){
-    const mx=(x+u)/2-dy*.0525,my=(y+v)/2+dx*.0525;
+    const mx=(cx+ax)/2,my=(cy+ay)/2;
     arc.append(svg('path',{d:'M-6 -5 L0 0 -6 5',transform:'translate('+mx+' '+my+') rotate('+(Math.atan2(dy,dx)*180/Math.PI)+')',stroke:'currentColor',fill:'none','stroke-linecap':'round','stroke-linejoin':'round','stroke-width':2.5}));
   }
   if(fresh&&!pending&&!reduce.matches&&!document.hidden) {
@@ -126,13 +130,16 @@ function drawMesh(added=[]) {
     canvas.append(meshArc(points,e,highlight,fresh,pending));
   const nodes=names.map(a=>{
     const [x,y]=points.get(a);
-    const b=btn('member'+(hot.has(a)?' recent':'')+(beats.has(a)?' awake':''),avatar(a,'netAvatar'),span('memberName',nameOf(a)));
+    const face=avatar(a,'netAvatar');
+    if(a==='owner')face.textContent='Y';
+    const b=btn('member'+(hot.has(a)?' recent':'')+(beats.has(a)?' awake':''),face,span('memberName',nameOf(a)));
+    b.classList.toggle('labelAbove',names.length<=10 && y<178);
     b.style.left=x/7+'%';b.style.top=y/5+'%';b.dataset.member=a;
     pressed(b,meshFocus===a);
     return label(b,(meshFocus===a?'Show all agents':'Filter by '+nameOf(a))+(beats.has(a)?' · Recent heartbeat':''));
   });
   $('meshRoutes').classList.toggle('dense',names.length>8);
-  $('meshRoutes').style.minHeight=names.length>8?(Math.ceil(names.length/Math.ceil(Math.sqrt(names.length*1.35)))*96)+'px':'';
+  $('meshRoutes').style.minHeight=names.length>10?(Math.ceil(names.length/Math.ceil(Math.sqrt(names.length*1.35)))*96)+'px':'';
   $('meshRoutes').replaceChildren(canvas,...nodes);
   for(const mo of canvas.querySelectorAll('animateMotion'))mo.beginElement?.();
   if(focused)nodes.find(n=>n.dataset.member===focused)?.focus({preventScroll:true});
