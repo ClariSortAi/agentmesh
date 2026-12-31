@@ -17,9 +17,9 @@ export function routeFor(db, { me, binding }, { to, community = 'general' }) {
     ...(live && { live }), ...(retryAt != null && { retryAt }) };
 }
 
-// Only a durable, transport-supplied identity can be recovered on a later call.
-// Clients without one can follow their own agent's mailbox from another connection.
-const stableBinding = who => ['claude-code', 'codex'].includes(who.kind) ? who.binding : null;
+// Native sessions use stable transport IDs. A messages-only connection is
+// intentionally narrower: restarting it does not grant access to older mail.
+const stableBinding = who => ['claude-code', 'codex', 'messages-only'].includes(who.kind) ? who.binding : null;
 
 export function sendAsk(db, who, { to, body, title, community = 'general', key, expected }) {
   const { me, binding, proven = false } = who;
@@ -74,7 +74,7 @@ function lookup(db, who, id) {
     LEFT JOIN messages a ON ${matching}
     WHERE d.request=:id AND d.sender=:me AND q.sender=:me AND ${visible('q')}
     ORDER BY a.id LIMIT 1`).get({ me: who.me, id, now: Date.now() });
-  if (!row || (row.binding && row.binding !== stableBinding(who)))
+  if (!row || ((row.binding || who.kind === 'messages-only') && row.binding !== stableBinding(who)))
     throw new MeshError('not_found', 'No question with that id for this caller.');
   const route = JSON.parse(row.route);
   const stop = !row.id && unfinished({ ...row, automatic:['automatic','queued'].includes(route.status) });
