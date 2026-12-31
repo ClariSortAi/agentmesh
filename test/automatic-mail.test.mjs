@@ -8,6 +8,7 @@ import { defineCommunity, grantTier } from '../src/core/scopes.mjs';
 import { claim, delegate } from '../src/core/tasks.mjs';
 import { workerAvailable } from '../src/core/work-routes.mjs';
 import { workerBeat } from '../src/drivers/work.mjs';
+import { startWorker } from '../src/drivers/worker.mjs';
 
 function fixture(t) {
   const db = openDb(':memory:');
@@ -22,6 +23,38 @@ function fixture(t) {
   const pick = (options = {}) => claimMail(db, 'receiver', { confined: true, ...options });
   return { db, route, enable, ask, pick };
 }
+
+test('each responder becomes available independently and late checks cannot republish a stopped worker', async t => {
+  const { db, route } = fixture(t);
+  db.exec(`CREATE TEMP TABLE changed(name TEXT);
+    CREATE TEMP TRIGGER changes AFTER UPDATE ON agent_cards BEGIN INSERT INTO changed VALUES(NEW.name); END`);
+  const probe = Promise.withResolvers(), late = Promise.withResolvers();
+  const agent = health => ({
+    settings: { wake: true, repliesOnly: true, skills: [] },
+    driver: { harness: 'codex', confined: false, health, signedIn: async () => true, replyAvailable: async () => true },
+  });
+  const worker = startWorker(db, {
+    slow: agent(() => probe.promise), receiver: agent(async () => ({ ok: true })),
+    failed: agent(async () => { throw new Error('probe failed'); }), late: agent(() => late.promise),
+  });
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  const state = name => db.prepare('SELECT health FROM agent_cards WHERE name=?').get(name).health;
+  try {
+    await flush();
+    assert.equal(route().state, 'automatic');
+    assert.equal(state('slow'), 'starting');
+    assert.equal(state('failed'), 'error');
+    probe.resolve({ ok: true });
+    await flush();
+    assert.equal(state('slow'), 'ok');
+    assert.deepEqual(db.prepare('SELECT name FROM changed ORDER BY name').all().map(row => row.name), ['failed', 'receiver', 'slow']);
+    db.exec("UPDATE work_workers SET at=at+1 WHERE agent='receiver'"); // A replacement worker took over.
+  } finally { await worker.stop(); }
+  late.resolve({ ok: true });
+  await flush();
+  assert.equal(state('late'), 'starting');
+  assert.deepEqual(db.prepare('SELECT agent FROM work_workers').all().map(row => row.agent), ['receiver']);
+});
 
 test('route distinguishes real mailboxes, display names, worker health and terminal refusal', t => {
   const { db, enable, route } = fixture(t);

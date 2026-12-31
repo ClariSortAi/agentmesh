@@ -219,7 +219,7 @@ export function startWorker(db, agents, { host = hostname(), pollMs = 1000, leas
           continue;
         }
         const replyOnly = known[name]?.replyOnly;
-        if (!known[name]?.ok || agent.driver.replyAvailable && !replyOnly) continue;
+        if (checking.has(name) || !known[name]?.ok || agent.driver.replyAvailable && !replyOnly) continue;
         const minutes = Math.min(MAIL_MINUTES, agent.settings.minutes ?? MAIL_MINUTES);
         const picked = claimMail(db, name, { confined: replyOnly || agent.driver.confined, wakeSince: agent.settings.wakeSince, runMs: minutes * 60_000 });
         if (!picked) continue;
@@ -229,30 +229,44 @@ export function startWorker(db, agents, { host = hostname(), pollMs = 1000, leas
     }
   };
 
-  const known = Object.create(null), advertised = new Map();
-  const checkHealth = () => Promise.all(Object.entries(agents).map(async ([name, { driver, settings }]) => {
-    const health = await driver.health();
-    const ok = health.ok && (!settings.wake || !driver.signedIn || await driver.signedIn());
-    const replyOnly = !!(ok && settings.wake && driver.replyAvailable && await driver.replyAvailable(health.detail));
-    known[name] = { ok, replyOnly };
-  }));
-  const heartbeat = () => {
+  const known = Object.create(null), advertised = new Map(), checking = new Set();
+  function heartbeat(name, { driver, settings }) {
     if (stopping) return;
     try {
-      for (const [name, { driver, settings }] of Object.entries(agents)) {
+      const at = tx(db, () => {
         db.prepare(`INSERT INTO agent_cards (name, host, harness, skills_json, health, last_heartbeat) VALUES (:name, :host, :harness, :skills, :health, :now)
           ON CONFLICT(name) DO UPDATE SET host = excluded.host, harness = excluded.harness, skills_json = excluded.skills_json, health = excluded.health, last_heartbeat = excluded.last_heartbeat`)
           .run({ name, host, harness: driver.harness, skills: JSON.stringify(settings.skills), health: !known[name] ? 'starting' : known[name].ok ? 'ok' : 'error', now: Date.now() });
-        const at = workerBeat(db, name, settings.wake && driver.harness !== 'remote-a2a', driver.confined, known[name]?.replyOnly, settings.repliesOnly);
-        if (at !== null) advertised.set(name, at);
         expireMail(db, name);
-      }
+        return workerBeat(db, name, settings.wake && driver.harness !== 'remote-a2a', driver.confined, known[name]?.replyOnly, settings.repliesOnly);
+      });
+      if (at !== null) advertised.set(name, at);
+      else advertised.delete(name);
     } catch (error) { console.error('agentmesh: could not record the heartbeat:', error); }
-  };
-  heartbeat();
-  void checkHealth().then(heartbeat);
+  }
+  // A slow CLI must not hold up unrelated agents. Advertise each change as soon as its own probes finish.
+  async function check(name, agent) {
+    if (stopping || checking.has(name)) return;
+    checking.add(name);
+    const { driver, settings } = agent, previous = known[name];
+    try {
+      const health = await driver.health();
+      if (stopping) return;
+      const ok = !!(health.ok && (!settings.wake || !driver.signedIn || await driver.signedIn()));
+      if (stopping) return;
+      const replyOnly = !!(ok && settings.wake && driver.replyAvailable && await driver.replyAvailable(health.detail));
+      known[name] = { ok, replyOnly };
+    } catch {
+      known[name] = { ok: false, replyOnly: false };
+    } finally { checking.delete(name); }
+    if (!previous || previous.ok !== known[name].ok || previous.replyOnly !== known[name].replyOnly) heartbeat(name, agent);
+  }
+  const heartbeatAll = () => { for (const [name, agent] of Object.entries(agents)) heartbeat(name, agent); };
+  const checkHealth = () => { for (const [name, agent] of Object.entries(agents)) void check(name, agent); };
+  heartbeatAll();
+  checkHealth();
   tick();
-  const timers = [setInterval(tick, pollMs), setInterval(heartbeat, 20_000), setInterval(() => void checkHealth().then(heartbeat), healthMs)];
+  const timers = [setInterval(tick, pollMs), setInterval(heartbeatAll, 20_000), setInterval(checkHealth, healthMs)];
   return { async stop() {
     stopping = true;
     timers.forEach(clearInterval);
