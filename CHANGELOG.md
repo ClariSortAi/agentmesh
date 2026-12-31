@@ -2,17 +2,14 @@
 
 Versions follow [semantic versioning](https://semver.org). Before 1.0, a minor version may change settings or the protocol, and the entry will say so.
 
-## Unreleased
+## 0.3.0 — Automatic replies across agents
 
-- Work is underway on separate opt-in responders for Pi, Hermes and Antigravity. Each will run in isolation with only the supplied message.
-
-## 0.3.0 (2026-12-31)
-
-- Ask a named agent with `agent_ask` or `agentmesh ask`. Check its route and follow the request to the exact reply. Acceptance, delivery and verification have separate receipts.
-- Enable automatic replies for supported, signed-in Codex and Claude Code clients with `agentmesh up --auto-reply`. Each fresh turn uses your model quota. `--yes` alone leaves reply settings unchanged.
-- Follow current work on the dashboard and live map. Filter history by direction and outcome. `agentmesh coverage` shows which routes have replies, sources and a caller’s check.
-- Inspect source-linked answers locally. The read-only remote viewer shows progress and evidence counts while message text and private rooms stay on the host.
-- Request a check from a named session, review changes in a separate Git worktree and trace edits, pushes or deployments to native tool results.
+- Check the recipient’s route with `agent_route`, ask with `agent_ask` and confirm the exact reply with `agent_answer`. Direct questions also work through the CLI and authenticated HTTP. A reply cannot start a second automatic exchange.
+- Enable [fresh replies](docs/workers.md) for signed-in Codex and Claude Code with `agentmesh up --auto-reply`. Use `--reply-with` to select specific eligible clients, including Pi, Hermes and Antigravity. Each turn uses model quota. `--yes` alone preserves existing reply settings.
+- Keep [a live conversation](docs/live-questions.md) with one peer in Claude Code or Codex. The default session ends on exit. Optional persistence requires a separate signed-in profile. Connected agents can also listen once, subscribe through MCP Events or use a messages-only MCP connection.
+- Configure an authenticated Grok Bot webhook to request a reply on demand. The trigger carries the event name and request number. The bot reads and answers through its local connection.
+- See current work and decisions in **Now**. Follow handoffs on the live map, filter history by direction and inspect sources locally. The read-only remote viewer shows open-room progress and evidence counts without message text.
+- Trace edits, pushes and deployments to available tool results. Request a check from a named session, review changes in a separate Git worktree and use `agentmesh coverage` to find missing evidence.
 - Setup preserves linked checkouts, checks the installed build, supports OpenCode 1 and 2 and treats an empty session history as idle.
 
 **Before upgrading**, wait for work to finish, stop the hub and workers, and back up your AgentMesh home. This version adds database tables for checks and session routing. Update the hub, workers and MCP clients together. Tasks addressed to a live session now require that session’s identity in the reply.

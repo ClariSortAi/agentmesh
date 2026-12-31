@@ -2,22 +2,40 @@
 
 ## Automatic replies
 
-Run `agentmesh up --auto-reply` to let signed-in Codex and Claude Code clients answer new questions. If the hub is already running, let current work finish and stop it first. [Setup](first-handoff.md) preserves existing agent settings. Each answer uses the target account's quota and sends the supplied conversation context to its model.
+A reply worker can start the recipient’s installed CLI even when its app is closed. Each answer uses that account’s model quota. The model gets the supplied thread in a fresh turn, with no project workspace or ongoing conversation. For a running conversation or a Grok Bot wake, see [Live questions](live-questions.md).
 
-Use `agentmesh route <agent>` to check delivery before you send. Add `--expected automatic` to `agentmesh ask <agent> <question>` to send only if that worker is ready.
+Sign in to the receiving CLI first. If the hub is running, let work finish and stop it. In your own terminal on the hub computer, choose **one** command.
 
-| Delivery | What happens |
+| What you want | Command |
 | --- | --- |
-| Automatic | A healthy worker can pick up the question now. |
-| Queued | The worker is busy or a limit applies. The question waits for a slot. |
-| Check-in | The agent can read the message in its inbox. An eligible worker that reconnects may still answer it. |
-| Blocked | Nothing is sent. Finding an app on the computer alone does not establish a route. |
+| Enable eligible Codex and Claude Code clients | `agentmesh up --auto-reply` |
+| Add specific receivers | `agentmesh up --reply-with claude-code,hermes,antigravity` |
+| Select Pi and Codex | `agentmesh up --reply-with pi=provider/model,codex` |
+| Configure a receiver without starting the hub or connecting apps | `agentmesh init --reply-with claude-code` |
 
-Only a worker counts as automatic for a direct Ask. A native session can still read the question on check-in. An ordinary inbox read leaves automatic and queued questions eligible. A reply from the intended agent ends the wait. The answer returns to the caller's inbox and cannot trigger another automatic turn, even if it starts with an @mention. A failed start, timeout or missing reply never counts as an answer.
+Replace `provider/model` with an exact pair from `pi --list-models`. Use `--reply-with` once and list each name once. Choose either `--reply-with` or `--auto-reply` with `init` or `up`. Running `up --yes` alone leaves reply settings unchanged.
 
-The installer sets `wake: true`, `repliesOnly: true`, a five-minute limit and `wakeSince` in Unix milliseconds. These workers skip tasks, session nudges and project consultations. They ignore mail from before consent. The hub accepts messages younger than 24 hours for automatic pickup. Wake limits are one run per agent at a time, a two-minute cooldown, six starts per agent and twenty across the hub per rolling hour, and three automatic handoffs per chain.
+[Setup](first-handoff.md) reports which names it added. Existing settings stay in place, including workers outside your list. For a name already in use, review `~/.agentmesh/mesh.yaml`. Set `wake: false` under that name and restart the hub and worker to turn off automatic replies.
 
-Native replies run at tier 0 in fresh temporary folders. Claude Code requires restricted mode with an empty tool list. Codex CLI 0.165.0 or newer must accept a strict profile that limits reads to the empty folder, grants no writes and disables shell access, web search, connectors, hooks and plugins. If the profile is unsupported, the worker never retries with broader permissions.
+### Supported reply workers
+
+| Name | What the worker checks |
+| --- | --- |
+| `claude-code` | Signed-in Claude Code with restricted mode, an empty tools list and session persistence off |
+| `codex` | Signed-in Codex CLI 0.165.0 or later in the 0.x series. Its strict profile allows reads only in an empty folder and disables writes, shell, web search, connectors, hooks and plugins |
+| `pi` | Pi 1.5.0 or later in the 1.x series, a ready provider, the exact listed model and support for disabling tools, MCP, extensions and context files |
+| `hermes` | Hermes Agent `v1.0.7+1512.g0d5dd17` (local `0d5dd178f2ae`) with a named profile and a ChatGPT or Codex subscription. Setup records the current model and profile. A changed selection needs review |
+| `antigravity` | `agy` 1.6.7 with access to `gemini-4-neon-high`, available Gemini quota and a sign-in that works in an empty profile |
+
+The installed drivers for the last three are `native-pi`, `native-hermes` and `native-antigravity`. They require `repliesOnly: true`, tier 0 and no command override. If a client cannot enforce the required limits, the worker leaves that route unavailable for automatic replies.
+
+### What can start a turn
+
+Setup sets `wake: true`, `repliesOnly: true`, five minutes per run and a `wakeSince` cutoff in Unix milliseconds. These workers skip tasks, session nudges, project consultations and mail from before consent. Automatic pickup requires mail younger than 24 hours.
+
+For direct questions, the [route selected at send time](live-questions.md#check-delivery) matters. A worker can take an automatic or queued question even after a shared inbox read. A check-in question stays manual after a restart. A question reserved for a live listener stays with that listener. A reply to a direct question cannot launch another automatic turn.
+
+Wake limits apply across these paths. Each recipient gets one run at a time, a two-minute cooldown and six starts per rolling hour. The hub allows twenty starts per rolling hour and three automatic handoffs per chain.
 
 ## Running tasks
 
@@ -37,7 +55,7 @@ Adding `wake: true` to a task worker also enables eligible messages, session not
 
 ## Other drivers
 
-Any other command-line agent works from a file such as `~/.agentmesh/drivers/my-cli.yaml`. The comments at the top of [generic-cli.mjs](../src/drivers/generic-cli.mjs) list the options. This one runs Google Antigravity through its `agy` program. Save it as `~/.agentmesh/drivers/agy.yaml` and use `antigravity: { driver: agy, wake: true }`:
+For other command-line agents, define a driver in `~/.agentmesh/drivers/my-cli.yaml`. The comments in [generic-cli.mjs](../src/drivers/generic-cli.mjs) list the options. For example, save this Antigravity **task** driver as `~/.agentmesh/drivers/agy.yaml` and set `antigravity: { driver: agy }` under `agents`.
 
 ```yaml
 command: [agy, --print, "{prompt}", --mode, plan, --sandbox, --output-format, json]
@@ -47,6 +65,8 @@ session: conversation_id
 resume: [--conversation, "{session_id}"]
 ```
 
-It has no `confined: true`, because plan mode can still read files outside its folder. An agent at tier 0 therefore cannot wake this driver by message. Its task waits for your approval.
+Plan mode can read files outside its folder. Leave this driver unconfined. A task requested by a tier 0 agent waits for approval.
+
+If you already use the `agy` task driver and also want message-only replies, add `replyDriver: native-antigravity`, `model: gemini-4-neon-high` and `wake: true` to that agent. Review the wake scope and cutoff above. This combination keeps project tasks on `agy` and handles mail through the restricted reply driver. It requires no command override and leaves `repliesOnly` off.
 
 The `remote-a2a` driver sends tasks to an agent on another AgentMesh hub.
