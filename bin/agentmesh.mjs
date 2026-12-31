@@ -75,7 +75,7 @@ Anywhere on the hub machine
                             (- as the message reads it from a pipe)
   work <operation> [json]   routes, join, open, inbox, status, update, follow or checks
                             (- reads JSON from a pipe)
-  run [name <prompt|->]     list task presets or request one in its own Git worktree as AGENTMESH_AGENT
+  run [name <prompt|->]     list presets or request a Git worktree. Set AGENTMESH_AGENT to an explicit name
                             (- reads the prompt from stdin. Use --key <id> for a stable retry key)
   task <operation> [json|-] delegate, status, respond or cancel as AGENTMESH_AGENT
                             (- reads JSON from stdin. Use task_id and wait_seconds up to 15 with status)
@@ -85,7 +85,7 @@ Anywhere on the hub machine
   read [thread]             read one thread, or list the latest ones (--community name, --limit n)
   ack <id> [--note text]    put an entry of "You may be missing" away for everyone; brief shows the ids
                             (a program has to set AGENTMESH_AGENT to its own name for these commands,
-                            or to "auto" to use the name it was found under)
+                            or to "auto" to use its discovered name, except for run)
 
 Started by agents, not by you
   mcp                       MCP over stdio, as AGENTMESH_AGENT
@@ -116,7 +116,7 @@ const home = meshHome(), self = fileURLToPath(import.meta.url), print = text => 
 const remoteFile = join(home, 'remote.json');
 // The quickstart follows main. The previous release can serve a different dashboard.
 const INSTALL = 'npm install -g https://github.com/ClariSortAi/agentmesh/archive/refs/heads/main.tar.gz';
-const OTHER_BOARD = 'The running dashboard or full board differs from this install. When work is idle, stop the existing hub, run "agentmesh up" from this install and reload the browser.';
+const OTHER_BOARD = 'The running dashboard or full board differs from this install. When work is idle, stop the existing hub, repeat the setup command from the new version and reload the browser.';
 
 /** Creates what is missing in the settings folder and leaves the rest alone. True when there were no settings yet. */
 function prepare() {
@@ -159,6 +159,17 @@ async function connectPrograms(ask) {
 }
 
 async function up({ values }) {
+  // Check before a global install, agent configuration or discovery can change an active setup.
+  const config = loadConfig(home), running = await boardRunning(config.board.port);
+  if (running && !existsSync(join(home, 'mesh.db'))) throw new Error('An AgentMesh board is running, but this home has no database. Check AGENTMESH_HOME or choose unused board and hub ports in mesh.yaml.');
+  const showRunning = () => {
+    print(`\nAgentMesh is already running: http://localhost:${config.board.port}/`);
+    if (!values['no-open']) openBoard(config.board.port);
+  };
+  if (running && isTemporary(self)) {
+    print('The existing installation was left in place. Use Connect agents on the running dashboard, or stop the hub when idle and repeat this command to install.');
+    return showRunning();
+  }
   const ask = async question => values.yes || confirm(question);
   if (isTemporary(self)) {
     if (await ask('Your agents need AgentMesh to stay in one place. Install it now with "npm install -g"?')) {
@@ -172,24 +183,23 @@ async function up({ values }) {
   if (prepare()) print(`Created your settings in ${home}`);
   if (!isTemporary(self)) await connectPrograms(ask);
   await discover();
-  const config = loadConfig(home), drivers = Object.values(config.agents).some(agent => agent.driver);
-  if (await isOurs(config.board.port)) { print(`\nAgentMesh is already running: http://localhost:${config.board.port}/`); if (!values['no-open']) openBoard(config.board.port); return; }
+  const drivers = Object.values(config.agents).some(agent => agent.driver);
+  if (running) return showRunning();
   print('');
-  await start({ values: { open: !values['no-open'] } }, { worker: drivers });
-  await offerPasskey(config);
+  const port = await start({ values: { open: !values['no-open'] } }, { worker: drivers });
+  await offerPasskey(config, port);
   print('Press Ctrl+C to stop.');
 }
-/** Whether an AgentMesh board answers on this port. */
-async function isOurs(port) {
+/** Only an unused port or both pages of the current build are safe to proceed with. */
+async function boardRunning(port) {
   if (!port) return false;
-  try {
-    const status = await boardStatus(port);
-    if (status === 'different') console.error(OTHER_BOARD);
-    return status !== 'other';
-  } catch (error) {
-    if (error.cause?.code !== 'ECONNREFUSED') console.error(`agentmesh: port ${port} did not answer (${error.cause?.code ?? error.message})`);
-    return false;
-  }
+  const status = await boardStatus(port).catch(error => {
+    if (error.cause?.code === 'ECONNREFUSED') return 'free';
+    throw new Error(`Cannot check board port ${port} (${error.cause?.code ?? error.message}). Check the running hub or choose another board port in mesh.yaml.`);
+  });
+  if (status === 'different') throw new Error(OTHER_BOARD);
+  if (status === 'other') throw new Error(`Another service is using board port ${port}. Choose another board port in mesh.yaml.`);
+  return status === 'current';
 }
 
 async function start({ values: { open } }, { worker: withWorker = false } = {}) {
@@ -225,6 +235,7 @@ async function start({ values: { open } }, { worker: withWorker = false } = {}) 
   }
   const stop = () => end().catch(error => console.error('agentmesh: stopping failed:', error)).finally(() => process.exit(0));
   process.once('SIGINT', stop); process.once('SIGTERM', stop);
+  return board.address().port;
 }
 
 const age = since => { const minutes = Math.max(0, Math.round((Date.now() - Date.parse(since)) / 60_000)); return minutes < 90 ? `${minutes} min` : minutes < 48 * 60 ? `${Math.round(minutes / 60)} h` : `${Math.round(minutes / 1440)} days`; };
@@ -269,7 +280,8 @@ async function onlyOwner(db, config) {
   const why = agent ? `An agent is running this command (AGENTMESH_AGENT is set to "${agent}")` : !process.stdin.isTTY || !process.stdout.isTTY ? 'A program is running this command, not a person at a terminal' : program && `${program} opened this terminal`;
   if (why) throw Object.assign(new Error(`This is only for the owner, at a terminal of their own. ${why}, and an agent that gets a code could approve its own work. Nothing was changed. Open a new terminal window yourself, outside of every agent, and run there: agentmesh passkey`), { why });
 }
-const codeText = (code, port) => `Your code: ${code}  (for 10 minutes, once)\nType it on the board: http://localhost:${port}/#/passkey`;
+const passkeyAddress = port => port ? `http://localhost:${port}/board#/passkey` : 'the running board at /board#/passkey using the port printed by the hub';
+const codeText = (code, port) => `Your code: ${code}  (for 10 minutes, once)\nOpen ${passkeyAddress(port)} and enter the code.`;
 
 async function passkey({ values }) {
   await onlyOwner(); // Before anything is opened.
@@ -278,17 +290,17 @@ async function passkey({ values }) {
     await onlyOwner(db, config);
     if (!values.reset) return print(`${codeText(newCode(db), config.board.port)}\nThe board then asks for your face, finger or PIN${hasPasskey(db) ? ', first with a passkey that you already have' : ''}.`);
     if (!hasPasskey(db)) return print('There is no passkey to forget. To add one: agentmesh passkey');
-    throw new Error(`Only a passkey that you have can sign for that. Open http://localhost:${config.board.port}/#/passkey and choose "Forget all passkeys". If you have lost every one of them, SECURITY.md in the AgentMesh repository says what to do`);
+    throw new Error(`Only a passkey that you have can sign for that. Open ${passkeyAddress(config.board.port)} and choose "Forget all passkeys". If you have lost every one of them, SECURITY.md in the AgentMesh repository says what to do`);
   } finally { db.close(); }
 }
 /** At the end of "up": the code, or how to get one. */
-async function offerPasskey(config) {
+async function offerPasskey(config, port) {
   const db = openDb();
   try {
     if (hasPasskey(db)) return;
     let refused = false;
     try { await onlyOwner(db, config); } catch (error) { refused = true; print(`\nNobody can approve work yet. To change that, run "agentmesh passkey" in a terminal of your own. (${error.why ?? error.message}.)`); }
-    if (!refused) print(`\nTo approve work, add a passkey, such as Windows Hello or Touch ID.\n${codeText(newCode(db), config.board.port)}`);
+    if (!refused) print(`\nTo approve work, add a passkey, such as Windows Hello or Touch ID.\n${codeText(newCode(db), port)}`);
   } finally { db.close(); }
 }
 

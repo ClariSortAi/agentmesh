@@ -96,6 +96,18 @@ test('conversations is the default board with a strict policy and a self-contain
   new Script(remote.js);
 });
 
+test('up leaves a new home alone when another install already serves the same pages', async t => {
+  const { port } = await board(t);
+  const dir = mkdtempSync(join(tmpdir(), 'mesh-other-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }));
+  writeFileSync(join(dir, 'mesh.yaml'), `board: { port: ${port} }\n`);
+  const env = { ...process.env, USERPROFILE: dir, HOME: dir, AGENTMESH_HOME: dir, AGENTMESH_AGENT: '' };
+  await assert.rejects(promisify(execFile)(process.execPath, [CLI, 'up', '--no-open'], { env, timeout: 15000 }),
+    error => error.code === 1 && /AGENTMESH_HOME/.test(error.stderr));
+  assert.equal(existsSync(join(dir, 'mesh.db')), false);
+  assert.equal(existsSync(join(dir, 'sensors')), false);
+});
+
 test('an updated dashboard cannot mask an outdated full board, including builds with the same version', async t => {
   const { db, dir, port } = await board(t);
   assert.equal(await boardStatus(port), 'current');
@@ -107,6 +119,15 @@ test('an updated dashboard cannot mask an outdated full board, including builds 
   try {
     await addressOf(stale);
     assert.equal(await boardStatus(stale.address().port), 'different');
+    writeFileSync(join(dir, 'mesh.yaml'), `board: { port: ${stale.address().port} }\n`);
+    const env = { ...process.env, USERPROFILE: dir, HOME: dir, AGENTMESH_HOME: dir, AGENTMESH_AGENT: '' };
+    await assert.rejects(promisify(execFile)(process.execPath, [CLI, 'up', '--no-open'], { env, timeout: 15000 }), error => {
+      assert.equal(error.code, 1);
+      assert.match(error.stderr, /full board differs.*idle/);
+      assert.doesNotMatch(error.stdout, /already running/);
+      return true;
+    });
+    assert.equal(existsSync(join(dir, 'sensors')), false, 'check before preparing the home or connecting agents');
     assert.equal((await fetch(`http://127.0.0.1:${stale.address().port}/board`)).status, 200, 'the running service stays up');
   } finally {
     stale.closeAllConnections();

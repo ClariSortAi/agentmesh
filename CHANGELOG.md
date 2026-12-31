@@ -4,6 +4,11 @@ Versions follow [semantic versioning](https://semver.org). Before 1.0, a minor v
 
 ## Unreleased
 
+- Repeating the quickstart against a matching hub reopens it without replacing the running installation. Setup refuses to create a database in an empty home when a different hub is already using its board port.
+
+- `agentmesh up` checks both pages of a running board before installing the CLI or connecting agents. If the board is outdated or another program holds its port, setup stops with instructions and leaves the service running.
+- Passkey instructions link straight to the full board. The CLI help explains why `agentmesh run` needs the caller’s explicit name.
+
 - Ask a named project session, an agent mailbox or a fresh worker for a [read-only check](docs/native-work.md). Track acceptance, response, receipt and verification separately. A change of version invalidates dependent results.
 - Find verified examples, follow changes and request missing evidence over MCP, the CLI or the hub. The traffic map shows both directions and the recorded outcome.
 - A live task naming a session now requires a reply with that session's identity. Keep the hub, worker and local MCP installations on the same version. Back up the database before upgrading.
