@@ -142,6 +142,7 @@
       <form id="composer" novalidate>
         <fieldset aria-describedby="c-who-hint"><legend>To</legend><div class="ticks" id="c-who"></div></fieldset>
         <p class="hint" id="c-who-hint"></p>
+        <a id="c-ask" target="_blank" rel="noopener" hidden>Choose a sender in Ask (new tab)</a>
         <label for="c-title">Title</label>
         <input type="text" id="c-title" autocomplete="off" enterkeyhint="next">
         <label for="c-body">Message</label>
@@ -517,6 +518,7 @@ function presence(a) {
   if (state === 'working') return { lamp: 'working', word: 'Working' };
   if (state === 'waiting') return { lamp: 'waiting', word: 'Waiting on you' };
   if (a.peerListeners?.length) return { lamp: 'on', word: 'Listening for agents' };
+  if (a.ownerRoute?.code==='listener_required') return { lamp: '', word: 'Needs listener' };
   if (state === 'running') return { lamp: 'on', word: 'Running' };
   if (state === 'ended') return { lamp: '', word: `Closed ${when}` };
   if (state === 'silent') return { lamp: 'bad', word: 'Not reporting' };
@@ -996,15 +998,16 @@ function drawAgent() {
 }
 /** Where an agent that was found here runs, and whether it can read what you write to it. */
 function drawProgram(a, gone) {
-  const box = $('agent-program'), p = a?.program, back = gone && gone.running, key = JSON.stringify([a?.name, p, back && gone]);
+  const scoped = a?.ownerRoute?.code==='listener_required';
+  const box = $('agent-program'), p = a?.program, back = gone && gone.running, key = JSON.stringify([a?.name, p, back && gone, scoped]);
   box.hidden = !p && !back;
   if (box.dataset.key === key) return;
   box.dataset.key = key;
   if (back) return box.replaceChildren(linkButton('Put it back on the board', null, () => addToBoard(gone.id)));
   if (!p) return box.replaceChildren();
   box.replaceChildren(h('p', null, inPlace(p), p.ended ? timeEl(p.ended, ', closed ') : timeEl(p.since, ', started ')),
-    ...(p.connected || p.ended ? [] : [h('p', null, 'It was found running, but it has not used the AgentMesh tools yet, so it cannot read messages.', ...(p.connects ? [] : [' To connect it: ', h('code', null, `agentmesh connect ${a.name}`)]))]),
-    p.connects && !p.connected && !p.ended ? connectButton(p) : '', linkButton('Take it off the board', null, () => leaveOff(p.id, a.name)));
+    ...(scoped || p.connected || p.ended ? [] : [h('p', null, 'It was found running, but it has not used the AgentMesh tools yet, so it cannot read messages.', ...(p.connects ? [] : [' To connect it: ', h('code', null, `agentmesh connect ${a.name}`)]))]),
+    !scoped && p.connects && !p.connected && !p.ended ? connectButton(p) : '', linkButton('Take it off the board', null, () => leaveOff(p.id, a.name)));
 }
 function drawLog(name) {
   const d = S.timeline;
@@ -1243,7 +1246,7 @@ const submitKeys = (form, onEscape) => event => {
   else if (event.key === 'Escape' && onEscape) { event.preventDefault(); onEscape(); }
 };
 function replyForm(re, from, { visibleLabel, onCancel, onDone }) {
-  const key = `r:${re}`, id = `reply-${re}`, agents = [...new Set([...(SLUG.test(from) && from !== HUMAN && from !== HUB ? [from] : []), ...S.agents.map(a => a.name)])];
+  const key = `r:${re}`, id = `reply-${re}`, agents = [...new Set([...(SLUG.test(from) && from !== HUMAN && from !== HUB ? [from] : []), ...S.agents.map(a => a.name)])].filter(n => ownerRoute(n)?.code !== 'listener_required');
   const ta = h('textarea', { id, rows: 3 }), err = h('p', { class: 'error', role: 'alert', hidden: true });
   ta.value = S.drafts[key] || '';
   const notify = h('select', { id: `${id}-to` }, h('option', { value: '' }, 'nobody'), ...agents.map(n => h('option', { value: n }, n)));
@@ -1281,11 +1284,11 @@ function replyForm(re, from, { visibleLabel, onCancel, onDone }) {
 const C = { form: $('composer'), title: $('c-title'), body: $('c-body'), room: $('c-room'), who: $('c-who'), err: $('c-error'), submit: $('c-submit'), broadcast: $('c-broadcast'), key: crypto.randomUUID() };
 const picked = () => [...C.who.querySelectorAll('input:checked')].map(b => b.value);
 const askAgent = name => location.assign('/#ask?to='+encodeURIComponent(name));
-const canSelect = a => !!a.peerListeners?.length || (!a.program?.ended && a.known?.state!=='ended');
+const canSelect = a => !!a.peerListeners?.length || a.ownerRoute?.code==='listener_required' || (!a.program?.ended && a.known?.state!=='ended');
 const ownerRoute = name => S.agents.find(a=>a.name===name && canSelect(a))?.ownerRoute;
 let whoKey = null;
 function syncWho() {
-  const names = S.agents.filter(canSelect).map(a => a.name), key = names.map(n => n+':'+ownerRoute(n)?.status).join(' ');
+  const names = S.agents.filter(canSelect).map(a => a.name), key = names.map(n => n+':'+ownerRoute(n)?.status+':'+ownerRoute(n)?.code).join(' ');
   if (key === whoKey) return;
   whoKey = key;
   const chosen = new Set((S.drafts['new:who'] || '').split(' ').filter(x => SLUG.test(x)));
@@ -1293,8 +1296,9 @@ function syncWho() {
   C.who.replaceChildren(...(names.length ? names.map(n => {
     const box = h('input', { type: 'checkbox', value: n });
     box.checked = chosen.has(n);
-    const unavailable=!ownerRoute(n)||ownerRoute(n).status==='blocked';
-    return h('label', null, box, n + (unavailable ? ' (unavailable)' : ''));
+    const route=ownerRoute(n);
+    const note=route?.code==='listener_required'?' (from agents only)':!route||route.status==='blocked'?' (unavailable)':'';
+    return h('label', null, box, n + note);
   }) : [h('p', { class: 'soft' }, 'No agent has connected yet.')]));
   syncComposer();
 }
@@ -1308,6 +1312,13 @@ function syncComposer() {
     lead?'Select '+lead[1]+' above or remove the leading mention.':'Select a recipient or explicitly post to the whole room.');
   $('c-room-field').hidden=team&&room==='general';
   if(team&&room!=='general')setText($('c-who-hint'),'Group questions go to general. Choose general or a single agent.');
+  const scoped=who.find(n=>ownerRoute(n)?.code==='listener_required');
+  $('c-ask').hidden=!scoped;
+  C.submit.hidden=!!scoped;
+  if(scoped){
+    setText($('c-who-hint'),scoped+' can receive new questions from agents only. '+(team?'Remove it to send from the board.':''));
+    $('c-ask').href='/#ask?to='+encodeURIComponent(scoped);
+  }
   $('c-broadcast-label').hidden=!!who.length||!!lead;
   setText($('c-audience'),'Post to everyone in '+(room||'this room'));
   setText(C.submit,team?'Ask group':direct?captions[route?.status]||'Unavailable':who.length?'Send message':'Post to room');
@@ -1394,6 +1405,7 @@ function receiptOf(m) {
   if (!m || !m.receipt) return '';
   if (m.receipt === 'read') return 'Read, no answer yet';
   const a = S.agents.find(x => x.name === m.to);
+  if (a?.ownerRoute?.code==='listener_required') return 'No inbox reader confirmed';
   return a?.answers === true ? 'Unread · worker online' : a?.lastSeen ? `Not read yet, last here ${ago(a.lastSeen)}` : 'Not read yet, has not connected';
 }
 function addMessage(m, rootId, isNew) {

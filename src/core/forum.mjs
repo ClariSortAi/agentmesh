@@ -114,6 +114,9 @@ export function inbox(db, me, { limit = 50 } = {}) {
   return tx(db, () => {
     touch(db, me);
     const rows = db.prepare(`SELECT * FROM messages WHERE ${unread} ORDER BY id LIMIT :limit`).all({ me, limit });
+    // A second client may read the full inbox under a name also used by a six-tool connector.
+    if (me !== OWNER) db.prepare(`UPDATE agents SET status_json=json_set(COALESCE(status_json,'{}'),'$.inbox',1)
+      WHERE name=? AND json_extract(status_json,'$.inbox') IS NOT 1`).run(me);
     if (rows.length) db.prepare('UPDATE agents SET seen = max(seen, ?) WHERE name = ?').run(rows.at(-1).id, me);
     if (rows.some(r => r.recipient === me)) db.prepare('UPDATE wakes SET seen_at = ? WHERE agent = ? AND ended IS NULL AND seen_at IS NULL AND NOT EXISTS (SELECT 1 FROM direct_asks WHERE wake_id=wakes.id)').run(Date.now(), me);
     return rows.map(format);

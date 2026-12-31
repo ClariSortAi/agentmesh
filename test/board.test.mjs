@@ -12,7 +12,8 @@ import { Script, runInNewContext } from 'node:vm';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { openDb } from '../src/core/db.mjs';
-import { claimLive, closeLive, openLive, readLive, replyLive } from '../src/core/live.mjs';
+import { registerConnection } from '../src/core/roster.mjs';
+import { claimLive, closeLive, keepLive, openLive, readLive, replyLive } from '../src/core/live.mjs';
 import { answer, sendAsk } from '../src/core/ask.mjs';
 import { connection } from '../src/core/work-routes.mjs';
 import { workCall } from '../src/protocols/work.mjs';
@@ -42,7 +43,7 @@ const board = async (t, starts = [], look) => {
   const send = async (path, body, headers = {}) => { const r = await fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json', origin: base, ...(session && { 'x-agentmesh-session': session }), ...headers }, body: typeof body === 'string' ? body : JSON.stringify(body) }); return { status: r.status, ...await r.json() }; };
   /** Adds a passkey and signs in with it, so that send() speaks for the owner from here on. */
   const signIn = async () => { key.enroll(db); ({ session } = await send('/api/owner/sign-in', { proof: key.get((await send('/api/owner/options', { for: 'sign-in' })).prove) })); return key; };
-  return { db, dir, base, get, send, signIn, session:()=>session, port: server.address().port };
+  return { db, dir, base, server, get, send, signIn, session:()=>session, port: server.address().port };
 };
 const raw = (port, options) => new Promise((done, fail) => request({ host: '127.0.0.1', port, path: '/', ...options }, res => { res.resume(); done(res.statusCode); }).on('error', fail).end());
 
@@ -234,6 +235,78 @@ test('Now and Connections explain peer listening and Ask checks delivery for the
   assert.match(view.connection,/Listening for agents.*Your messages wait for check-in/);
   assert.equal(view.owner,'Send for check-in');
   assert.match(view.peer,/^Copy for /);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM messages').get().n,0);
+});
+
+test('the board can reply in a thread without claiming to notify a listener-only connector',async t=>{
+  const {db,send}=await board(t);
+  registerConnection(db,'desk',true);
+  const root=post(db,'desk',{to:'beta',body:'What evidence is missing?'}), re=root.id;
+  assert.equal((await send('/api/posts',{re,to:'desk',body:'Private notification'})).status,403);
+  assert.equal((await send('/api/posts',{re,body:'@desk A question'})).status,403);
+  assert.equal((await send('/api/kickoff',{title:'Group',body:'One question',agents:['beta','desk']})).status,403);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM messages').get().n,1);
+  const reply=await send('/api/posts',{re,body:'An answer for the room.'});
+  assert.equal(reply.status,200);
+  assert.equal(db.prepare('SELECT recipient FROM messages WHERE id=?').get(reply.id).recipient,null);
+});
+
+test('Ask keeps a scoped draft until the chosen peer can reach its listener',dashboardOptions,async t=>{
+  const {db,dir,base,server}=await board(t);
+  const receiver={...connection(),me:'claude-desktop',kind:'receive'};
+  registerConnection(db,receiver.me,true);
+  // Start listening after the first peer preview. Check again must fetch a new route.
+  let slot,renew;
+  server.prependListener('request',(req,res)=>{
+    const {pathname,searchParams}=new URL(req.url,base);
+    if(!slot&&pathname==='/api/route'&&searchParams.get('source')==='beta'&&searchParams.get('to')===receiver.me)
+      res.once('finish',()=>{
+        slot=openLive(db,receiver,{from:['beta']}).id;
+        renew=setInterval(()=>keepLive(db,receiver,slot),500);
+      });
+  });
+  const view=await inspectDashboard(dir,base,async()=>{
+    const q=s=>document.querySelector(s);
+    const wait=async s=>{
+      for(let n=0;n<150&&!q(s);n++)await new Promise(r=>setTimeout(r,40));
+      if(!q(s))throw Error('Missing '+s+' in '+q('.handoffGuide')?.innerText);
+      return q(s);
+    };
+    const edit=(s,value)=>{const el=q(s);el.value=value;el.dispatchEvent(new Event(el.tagName==='SELECT'?'change':'input',{bubbles:true}));};
+    async function blocked(){
+      const badge=await wait('.routePreview .delivery.blocked');
+      if(!q('#sendPost').disabled||q('.askConnect')||q('.connectionStep')||q('#sendPost').textContent==='Send for check-in')
+        throw Error('A scoped recipient was offered inbox delivery or setup');
+      return badge.textContent;
+    }
+    const now=(await wait('#available [data-agent="claude-desktop"] .routeException')).textContent;
+    q('#new').click();
+    const option=await wait('#callee option[value="claude-desktop"]');
+    if(option.disabled||option.parentElement.disabled)throw Error('Scoped recipient unavailable');
+    const group=option.parentElement.label;
+    edit('#callee',option.value);edit('#newTitle','Route review');edit('#handoffBody','Which peer can send?');
+    const owner=await blocked();
+    edit('#caller','beta');
+    const peer=await blocked(), retry=await wait('#checkRoute');
+    if(!retry.getClientRects().length||retry.disabled||retry.textContent!=='Check again')throw Error('No visible retry');
+    retry.click();await wait('.routePreview .delivery.automatic');
+    let copied;
+    // Keep the copy action inside this disposable browser profile.
+    Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{copied=text;}}});
+    const action=q('#sendPost');
+    if(action.textContent!=='Copy for beta'||action.disabled)throw Error('Wrong sender action');
+    action.click();
+    if(!copied)throw Error('The selected peer could not copy its request');
+    const draft=[q('#caller').value,q('#callee').value,q('#newTitle').value,q('#handoffBody').value];
+    edit('#caller','alpha');await blocked();
+    edit('#caller','owner');
+    return {now,group,owner,peer,draft,copied,ownerAfter:await blocked()};
+  }).finally(()=>{clearInterval(renew);if(slot)closeLive(db,receiver,slot);});
+  assert.deepEqual([view.now,view.group,view.owner,view.peer],Array(4).fill('Needs listener'));
+  assert.equal(view.ownerAfter,'Listening for agents');
+  assert.deepEqual(view.draft,['beta','claude-desktop','Route review','Which peer can send?']);
+  const request=JSON.parse(view.copied.split('\n')[1]);
+  assert.deepEqual([request.to,request.title,request.body,request.expected],['claude-desktop','Route review','Which peer can send?','automatic']);
   assert.equal(db.prepare('SELECT count(*) AS n FROM messages').get().n,0);
 });
 

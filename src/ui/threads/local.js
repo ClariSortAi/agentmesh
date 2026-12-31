@@ -71,6 +71,7 @@ async function poll() {
 function hint(a) {
   if(isClosed(a))return 'Session closed';
   const route=a.ownerRoute;
+  if(needsListener(a))return listenerLabel(a)+' · '+route.reason;
   if(listening(a)){
     const detail=({automatic:'Your questions can start automatically.',queued:'Your questions will queue.',
       'check-in':'Your messages wait for check-in.',blocked:'You cannot send from this board.'})[route?.status];
@@ -93,7 +94,7 @@ function messageStatus(pane,text) {
 // only this step so the rest of the form stays in the current tab.
 function connectionStep(a,done) {
   const prog=a.program;
-  if(!prog?.connects||prog.connected||isClosed(a)||listening(a))return null;
+  if(!prog?.connects||prog.connected||isClosed(a)||listening(a)||needsListener(a))return null;
   const install=btn('solid','Connect '+a.name);
   const step=div('connectionStep',p('This adds AgentMesh tools to the program’s settings. Restart the agent afterward.'),install);
   install.onclick=async()=>{
@@ -121,13 +122,13 @@ function routeHelp(a) {
 }
 function rosterRow(a) {
   const card=div('rosterRow',avatar(a.name),div('agentBlurb',el('b','',a.name),span('',hint(a))));
-  const prog=a.program,blocked=ownerStatus(a)==='blocked';
+  const prog=a.program,blocked=ownerStatus(a)==='blocked'&&!needsListener(a);
   const action=btn('plain',blocked?(prog?.connects&&!prog.connected&&!listening(a)?'Connect':'Details'):'Ask');
   action.onclick=()=>blocked?routeHelp(a):compose(a.name);
   action.dataset.rosterAgent=a.name;
   label(action,action.textContent+' '+a.name);card.append(action);
   const row=div('agentEntry',card);
-  if(prog&&!prog.connects&&!prog.connected&&!isClosed(a)&&!listening(a))row.append(el('code','','agentmesh connect '+a.name));
+  if(prog&&!prog.connects&&!prog.connected&&!isClosed(a)&&!listening(a)&&!needsListener(a))row.append(el('code','','agentmesh connect '+a.name));
   return row;
 }
 function refreshRosterRows(agents) {
@@ -151,7 +152,7 @@ async function roster(scan=false,note='') {
     if(!pane.isConnected)return;
     const find=btn('solid',ic('search'),'Find agents');find.id='scan';
     find.onclick=()=>roster(true);
-    pane.replaceChildren(p('Scan for running apps. After connecting an app, restart it and ask it to check its AgentMesh inbox.'),find);
+    pane.replaceChildren(p('Scan for running apps. After setup, restart the app. For a messaging-only connection, ask the app to listen for new AgentMesh questions.'),find);
     if(note)messageStatus(pane,note);
     if(found.running.length) {
       pane.append(head('Found on this computer'));

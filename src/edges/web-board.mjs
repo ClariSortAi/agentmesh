@@ -76,10 +76,20 @@ export async function boardStatus(port, homepage) {
   return full === board.html ? 'current' : 'different';
 }
 
+// Room replies remain available without promising inbox delivery to a live-only connector.
+function boardPost(db, input) {
+  return tx(db, () => {
+    const result = post(db, OWNER, input);
+    if (input.to && routeFor(db, boardWork, { to: input.to, community: result.community }).code === 'listener_required')
+      throw new MeshError('forbidden', 'This agent needs a listener. Choose a sender in Ask, or post to the thread without notifying it.');
+    return result;
+  });
+}
+
 /** Starts one thread and addresses every chosen agent in it, all or nothing. */
 export const kickoff = (db, { title, body, agents }, proven = false) => tx(db, () => {
   const team = [...new Set(agents)], root = post(db, OWNER, { proven, title, body: `${team.map(a => `@${a}`).join(' ')}\n\n${body}` });
-  for (const agent of team) post(db, OWNER, { proven, to: agent, re: root.id, body: `@${agent} you're on this one. Read the first post, say what you can take on, and build on what the others say.` });
+  for (const agent of team) boardPost(db, { proven, to: agent, re: root.id, body: `@${agent} you're on this one. Read the first post, say what you can take on, and build on what the others say.` });
   return { id: root.id };
 });
 
@@ -179,7 +189,7 @@ export function serveBoard({ db, home, host = hostname(), starts = [], discovery
     if (path === '/api/work') return workCall(db,{ ...boardWork, proven },'work_'+input.operation,input.data);
     if (path === '/api/posts') {
       if (input.re == null && !input.title) throw new MeshError('invalid', 'A new thread needs a title');
-      return post(db, OWNER, { ...input, proven, to: input.to ?? /^@([a-z0-9][a-z0-9-]{0,31})(?![a-z0-9-])/.exec(input.body)?.[1] }); // Starting with "@name" addresses that agent.
+      return boardPost(db, { ...input, proven, to: input.to ?? /^@([a-z0-9][a-z0-9-]{0,31})(?![a-z0-9-])/.exec(input.body)?.[1] }); // Starting with "@name" addresses that agent.
     }
     if (path === '/api/pin') { pinThread(db, OWNER, input.id, input.pinned); return { ok: true }; }
     if (path === '/api/kickoff') return kickoff(db, input, proven);

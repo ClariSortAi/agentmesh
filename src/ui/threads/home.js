@@ -33,9 +33,11 @@ async function refreshTitles(changed) {
 }
 const activeState=s=>s==='working'||s==='waiting';
 const ownerStatus=a=>a.ownerRoute?.status||'blocked';
-const listening=a=>!!a.peerListeners?.length;
-const needsConnection=a=>!listening(a)&&(a.ownerRoute?.code==='unavailable'||(!!a.program&&!a.program.connected&&!a.answers&&ownerStatus(a)==='blocked'));
-const isClosed=a=>!listening(a)&&(!!a.program?.ended||a.now?.state==='ended');
+const listening=a=>!!a?.peerListeners?.length;
+const needsListener=a=>a.ownerRoute?.code==='listener_required';
+const listenerLabel=a=>listening(a)?'Listening for agents':'Needs listener';
+const needsConnection=a=>!listening(a)&&!needsListener(a)&&(a.ownerRoute?.code==='unavailable'||(!!a.program&&!a.program.connected&&!a.answers&&ownerStatus(a)==='blocked'));
+const isClosed=a=>!listening(a)&&!needsListener(a)&&(!!a.program?.ended||a.now?.state==='ended');
 const discoveredOnly=a=>a.program&&!a.program.connected&&needsConnection(a)&&!activeState(a.now?.state);
 const rankRoute=a=>['automatic','queued','check-in','blocked'].indexOf(ownerStatus(a));
 const orderAgents=(a,b)=>rankRoute(a)-rankRoute(b)||nameOf(a.name).localeCompare(nameOf(b.name),undefined,{numeric:true});
@@ -160,12 +162,19 @@ function firstReply(agents,setup){
   panel.hidden=!setup||!!setup.answered||started||rosterFailed;
   if(panel.hidden){panel.replaceChildren();return;}
   const title=el('h2'),description=p(''),next=btn('solid');
+  const recipient=agents.find(a=>needsListener(a)&&listening(a))||agents.find(needsListener);
   title.id='firstTitle';next.id='welcomeAgents';next.dataset.homeFocus='start';
   if(setup.connected&&agents.some(a=>ownerStatus(a)!=='blocked')){
     title.textContent='Ask your first question';
     description.textContent=setup.connected>1?'Send it yourself, or choose which agent should ask another.':'You can ask now. Connect a second agent for agent-to-agent requests.';
     next.textContent=setup.connected>1?'Choose recipient':'Connect another agent';
     next.onclick=()=>setup.connected>1?compose():roster();
+  }else if(recipient){
+    const sender=agents.some(a=>a!==recipient&&a.name!=='owner'&&!needsConnection(a));
+    title.textContent='Ask from another agent';
+    description.textContent=listening(recipient)?nameOf(recipient.name)+' is listening for agents.': 'Ask '+nameOf(recipient.name)+' to listen for new AgentMesh questions.';
+    next.textContent=sender?'Choose sender':'Connect a sender';
+    next.onclick=()=>sender?compose(recipient.name):roster();
   }else{
     title.textContent=agents.length?'Connect a running agent':'Connect your first agent';
     description.textContent=agents.length?'Choose an app, add AgentMesh, then restart the app and ask it to check its inbox.':'Open an agent on this computer, then find it here. Once connected, it can ask other agents and return answers.';
@@ -231,7 +240,7 @@ function agentRow(a){
   }
   const delivery=ownerStatus(a);
   if(!closed&&(listening(a)||delivery!=='automatic')){
-    const text=listening(a)?'Listening for agents':delivery==='check-in'?'Check-in only':delivery==='queued'?'Queue only':needsConnection(a)?'Not connected':'Cannot receive';
+    const text=listening(a)||needsListener(a)?listenerLabel(a):delivery==='check-in'?'Check-in only':delivery==='queued'?'Queue only':needsConnection(a)?'Not connected':'Cannot receive';
     const note=span('routeException',text);note.title=hint(a);info.append(note);
   }
   const status=span('agentState '+state,span('',label),homeClock(homeTime(a)));
@@ -242,7 +251,7 @@ function agentRow(a){
   }else if(live||closed){
     action.title='View sessions for '+name;
     action.onclick=()=>location.assign('/board#/a/'+encodeURIComponent(a.name));
-  }else if(delivery==='blocked'){
+  }else if(delivery==='blocked'&&!needsListener(a)){
     action.title='Connection details for '+name;action.onclick=()=>routeHelp(a);
   }else{
     action.title='Start a conversation with '+name;action.onclick=()=>compose(a.name);
@@ -304,7 +313,7 @@ function renderAgents(){
   const active=[],others=[],offline=[],unconnected=[];
   for(const a of agents){
     if(activeState(a.now?.state)&&!isClosed(a))active.push(a);
-    else if(listening(a))others.push(a);
+    else if(listening(a)||needsListener(a))others.push(a);
     else if(discoveredOnly(a)){if(query)unconnected.push(a);}
     else if(isClosed(a)||a.health==='offline'||a.now?.state==='silent')offline.push(a);
     else if(ownerStatus(a)==='blocked')unconnected.push(a);

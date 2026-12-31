@@ -32,11 +32,21 @@ export function messageRoute(db, from, to, { community = 'general', hops, bindin
   if (db.prepare('SELECT 1 FROM retired WHERE agent=?').get(to)) return blocked('retired', 'This agent has left the mesh.');
   const card = db.prepare(`SELECT c.harness, c.health, c.last_heartbeat, w.at, w.confined, w.reply_confined, w.replies_only
     FROM agent_cards c LEFT JOIN work_workers w ON w.agent=c.name WHERE c.name=?`).get(to);
-  const member = db.prepare('SELECT at FROM agents WHERE name=?').get(to);
+  const member = db.prepare(`SELECT at, json_extract(status_json,'$.mailbox') IS 'messages-only'
+    AND json_extract(status_json,'$.inbox') IS NOT 1 AS listenerOnly FROM agents WHERE name=?`).get(to);
   if (!card && !member) return blocked('unknown', 'Choose an agent registered on this mesh.');
   // Discovery registers a display name at time zero. A process, sensor or tier grant is not a mailbox.
-  const fallback = (reason, message) => member && (member.at > 0 || !db.prepare('SELECT 1 FROM discovered WHERE name=?').get(to))
-    ? mailbox(reason, message) : blocked('unavailable', 'No agent has connected to this inbox yet.');
+  const fallback = (reason, message) => {
+    // agent_receive takes new questions only. A later listener cannot recover an inbox post.
+    if (direct && member?.listenerOnly) {
+      if (reason === 'hop_limit') return blocked(reason, message);
+      return blocked('listener_required', from === OWNER
+        ? 'Choose a sending agent in Ask. This connector only receives new questions from agents while listening.'
+        : 'Start agent_receive in the receiving app for this sender and room, then check again before sending.');
+    }
+    return member && (member.at > 0 || !db.prepare('SELECT 1 FROM discovered WHERE name=?').get(to))
+      ? mailbox(reason, message) : blocked('unavailable', 'No agent has connected to this inbox yet.');
+  };
   if ((hops ?? runDepth(db, from, now, binding)) >= MAX_HOPS) return fallback('hop_limit', 'This conversation has reached the automatic handoff limit.');
   // A live session opts in to new direct questions only. It never takes the worker's backlog.
   const live = direct && liveRoute(db, from, to, community, now);
@@ -61,10 +71,12 @@ export function messageRoute(db, from, to, { community = 'general', hops, bindin
   if (!card?.at || card.harness === 'remote-a2a') return offline('no_worker', 'This agent reads messages on check-in.');
   if (!fresh(card.at, now) || !fresh(card.last_heartbeat, now) || card.health !== 'ok')
     return offline('offline', 'The automatic worker is unavailable. The message will wait in the inbox.');
+  // A paused poll must not bypass the worker’s isolation policy.
+  const manual = direct && member?.listenerOnly ? fallback : mailbox;
   if ((card.replies_only || ['codex', 'claude-code', 'native-antigravity'].includes(card.harness)) && !card.reply_confined)
-    return mailbox('unsupported', 'This CLI does not support isolated automatic replies. Update the CLI and restart its worker.');
+    return manual('unsupported', 'This CLI does not support isolated automatic replies. Update the CLI and restart its worker.');
   if (!card.confined && !card.reply_confined && maxTier(db, from) === 0)
-    return mailbox('unconfined', 'This worker cannot safely answer automatically with its current settings.');
+    return manual('unconfined', 'This worker cannot safely answer automatically with its current settings.');
   const delay = wakeDelay(db, to, { now }) || (db.prepare(`SELECT 1 FROM tasks WHERE target=? AND state='working'
     AND target_mode!='live_only' AND lease_until>?`).get(to, now) && { reason: 'busy' });
   if (delay) return { state: 'queued', ...delay, message: queue[delay.reason] };

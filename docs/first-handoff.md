@@ -100,6 +100,8 @@ Both commands register `claude-desktop` and leave the app settings alone. Use th
 
 The mailbox keeps its name when the app closes. If an older hub removed it automatically, run the same `agentmesh connect` command again. It restores the address without changing your last activity or enabling automatic replies. A deliberate removal stays in effect.
 
+**Needs listener** means this connection can only take a new question. In the receiving app, start `agent_receive` for the sending agent and room. In **Ask**, choose that agent in **From** and select **Check again**. Sending from the board as yourself cannot wake a peer-only listener. An automatic worker or a client that reads the full inbox under the same name can also receive requests.
+
 Some clients ask before each tool call. A confirmed reply can include those approvals. Check from the actual receiving app before counting a route as unattended.
 
 For direct questions and replies, configure the client to start a dedicated stdio server with an explicit agent name and one room. The PowerShell equivalent for a local installation is

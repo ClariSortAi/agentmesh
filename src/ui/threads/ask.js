@@ -6,9 +6,9 @@ const delivery={
   'check-in':['Check-in','inbox','Send for check-in'],
   blocked:['Blocked','circle-alert','Cannot send']
 };
-function deliveryLabel(status,live) {
+function deliveryLabel(status,live,caption) {
   const [text,icon]=delivery[status]||delivery.blocked;
-  return span('delivery '+status,ic(icon),status==='automatic'&&live?.kind==='receive'?'Listening':text);
+  return span('delivery '+status,ic(icon),caption||(status==='automatic'&&live?.kind==='receive'?'Listening':text));
 }
 function fillAgents(menu,agents,name,{sender=false,byRoute=false}={}) {
   menu.replaceChildren();
@@ -19,11 +19,11 @@ function fillAgents(menu,agents,name,{sender=false,byRoute=false}={}) {
     const handle=nameOf(a.name);
     const text=handle.toLowerCase().replaceAll(' ','-')===a.name?handle:handle+' ('+a.name+')';
     if(byRoute){
-      const status=ownerStatus(a);
-      if(!groups.has(status)){
-        const group=el('optgroup');group.label=delivery[status][0];groups.set(status,group);menu.append(group);
+      const groupLabel=needsListener(a)?listenerLabel(a):delivery[ownerStatus(a)][0];
+      if(!groups.has(groupLabel)){
+        const group=el('optgroup');group.label=groupLabel;groups.set(groupLabel,group);menu.append(group);
       }
-      groups.get(status).append(option(text,a.name));
+      groups.get(groupLabel).append(option(text,a.name));
     }else menu.append(option(sender&&needsConnection(a)?text+' · Setup needed':text,a.name));
   }
   if(name&&![...menu.options].some(o=>o.value===name)){
@@ -105,21 +105,24 @@ function askInHarness(agents,{from='owner',to='',re=null,check=false}={}) {
     send.disabled=busy||!ready;review.hidden=!native||!ready;
     send.textContent=busy?'Sending…':native?'Copy for '+(sender?nameOf(sender):'sender'):re?'Send reply':route?delivery[route.status][2]:'Send request';
     if(invalid)notice.textContent=invalid;
-    help.textContent=(native?(work?'The sender needs work_open. Messaging-only connections can send a message instead. ':
+    help.textContent=route?.code==='listener_required'?'Everyone in the general room can read this request.':(native?(work?'The sender needs work_open. Messaging-only connections can send a message instead. ':
       'Paste into the sending agent’s own session. It needs AgentMesh tools, authenticated HTTP or a hub shell. '):'Sent as you. ')+
       (re?'Anyone in the original room can read this reply.':'Everyone in the general room can read this request.');
     prompt.textContent=review.hidden?'':work?checkPrompt(sender,target,text,project.value.trim(),version.value.trim(),criterion.value.trim(),key):requestPrompt(sender,request());
   }
+  function checkAgain(){
+    const retry=btn('plain','Check again');retry.id='checkRoute';retry.onclick=()=>preview(true);
+    return retry;
+  }
   function connectionHelp(a){
     const more=el('a','source',ic('arrow-up-right'),'Connections in new tab');
     more.href='/#connect';more.target='_blank';more.rel='noopener';
-    const retry=btn('plain','Check again');retry.id='checkRoute';retry.onclick=()=>preview(true);
     const step=a&&connectionStep(a);
     const manual=!step&&a&&needsConnection(a)&&/^[a-z0-9][a-z0-9-]{0,31}$/.test(a.name);
     return el('details','askConnect',el('summary','','Connect agents'),
       step||(manual?div('connectionStep',p('Follow the setup instructions from this command. Restart the agent and have it check its inbox.'),
         el('code','snippet','agentmesh connect '+a.name)):p('Choose another session or check the agent’s connection.')),
-      div('dialogActions',more,retry));
+      div('dialogActions',more,checkAgain()));
   }
   async function preview(refresh=false){
     const ticket=++serial,sender=caller.value,target=callee.value;
@@ -146,13 +149,20 @@ function askInHarness(agents,{from='owner',to='',re=null,check=false}={}) {
       const result=await api('/api/route?'+query);
       if(ticket!==serial||!pane.isConnected)return;
       if(!Object.hasOwn(delivery,result.status))throw Error('The hub returned an unknown delivery method.');
-      route=result;
+      // A reply attaches to an existing post. It does not need a new listener.
+      const replyOnly=re&&result.code==='listener_required';
+      route=replyOnly?{status:'check-in',code:'thread_reply'}:result;
       const mailbox=isCheck()&&route.status!=='blocked';
-      const reason=mailbox?'The recipient must check its work inbox. Keep the sending session open.':
+      const listener=route.code==='listener_required';
+      const reason=replyOnly?'This reply stays in the thread. It won’t notify the agent.':
+        listener&&owner()?'Choose an agent in From. Only agents can ask '+nameOf(target)+' a live question.':
+        listener?'Ask '+nameOf(target)+' to listen for '+nameOf(sender)+' in the general room on AgentMesh. Then check again.':
+        mailbox?'The recipient must check its work inbox. Keep the sending session open.':
         owner()&&route.status==='check-in'&&listening(a)?hint({...a,ownerRoute:route}):
         route.reason+(route.retryAt?' Retry after '+moment(route.retryAt)+'.':'');
-      routeBox.replaceChildren(deliveryLabel(mailbox?'check-in':route.status,route.live),p(reason));
-      if(route.status==='blocked')routeBox.append(connectionHelp(a));
+      const caption=replyOnly?'Thread reply':listener&&(owner()?listenerLabel(a):'Needs listener');
+      routeBox.replaceChildren(deliveryLabel(mailbox?'check-in':route.status,route.live,caption),p(reason));
+      if(route.status==='blocked')routeBox.append(listener?checkAgain():connectionHelp(a));
     }catch(err){
       if(ticket!==serial||!pane.isConnected)return;
       route=null;
@@ -187,7 +197,7 @@ function askInHarness(agents,{from='owner',to='',re=null,check=false}={}) {
     update();notice.textContent='';
     let sent;
     try{
-      sent=re?await api('/api/posts',{to:item.to,body:item.body,re}):await api('/api/ask',item);
+      sent=re?await api('/api/posts',{...(route.code!=='thread_reply'&&{to:item.to}),body:item.body,re}):await api('/api/ask',item);
     }catch(err){
       busy=false;
       for(const x of fields)x.disabled=!!re&&(x===caller||x===callee);
@@ -226,6 +236,8 @@ async function compose(name='',re=null,from='owner') {
       pane.replaceChildren(p('Connect an agent to send a request.'),connect);return;
     }
     pane.replaceChildren(askInHarness(agents,{to:name,re,from}));
-    (name?$('handoffBody'):$('callee')).focus();
+    const recipient=agents.find(a=>a.name===name);
+    const selectSender=!re&&from==='owner'&&recipient&&needsListener(recipient);
+    (selectSender?$('caller'):name?$('handoffBody'):$('callee')).focus();
   }catch(err){pane.replaceChildren(p(err.message),boardLink('View rooms','#/'));}
 }

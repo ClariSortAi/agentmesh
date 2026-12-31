@@ -12,6 +12,7 @@ import { inbox, nextMail, peek, post, register, returnMail, wakeable } from '../
 import { defineCommunity } from '../src/core/scopes.mjs';
 import { claimMail, finishMail } from '../src/core/routing.mjs';
 import { waitForQuestion } from '../src/core/receive.mjs';
+import { registerConnection } from '../src/core/roster.mjs';
 import { screenFrame } from '../src/edges/viewer-frame.mjs';
 import { conversations } from '../src/edges/conversations.mjs';
 import { coverage, printCoverage } from '../src/edges/coverage.mjs';
@@ -31,6 +32,70 @@ function receiver(db, name = 'beta') {
   db.prepare("INSERT INTO agent_cards(name,harness,health,last_heartbeat) VALUES(?,'codex','ok',?)").run(name, now);
   db.prepare('INSERT INTO work_workers(agent,at,confined,reply_confined) VALUES(?,?,0,1)').run(name, now);
 }
+
+test('a six-tool connector needs an eligible listener before a direct question can be saved', async t => {
+  const db = mesh(t), caller = { me: 'beta', kind: 'messages-only', binding: nativeKey('codex', 'local') };
+  registerConnection(db, 'beta', true);
+  const blocked = who => {
+    const { status, code } = routeFor(db, who, question);
+    assert.deepEqual([status, code], ['blocked', 'listener_required']);
+    assert.throws(() => sendAsk(db, who, question), { code: 'forbidden' });
+  };
+  blocked(alpha);
+  assert.match(routeFor(db, { me: 'owner' }, question).reason, /sending agent/);
+  const active = waitForQuestion(db, caller, { peer: alpha.me, wait_ms: 300, hold_ms: 60000 });
+  assert.equal(routeFor(db, alpha, question).status, 'automatic');
+  blocked({ me: 'gamma' });
+  assert.equal(routeFor(db, alpha, { ...question, community: 'ops' }).code, 'listener_required');
+  const waiting = await active;
+  assert.equal(waiting.state, 'waiting');
+  assert.equal(routeFor(db, alpha, question).code, 'next_poll');
+  const next = { ...question, expected: 'queued', key: 'queued' };
+  const first = sendAsk(db, alpha, next);
+  assert.equal(first.route.status, 'queued');
+  blocked(alpha);
+  assert.equal(sendAsk(db, alpha, next).id, first.id, 'retries still identify the original reservation');
+  const reserved = await waitForQuestion(db, caller, { peer: alpha.me, wait_ms: 1000, cursor: waiting.cursor });
+  assert.equal(reserved.id, first.id);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM messages').get().n, 1);
+});
+
+test('shared mailboxes can check in after a real inbox read and workers still take priority', async t => {
+  const db = mesh(t);
+  registerConnection(db, 'beta', true);
+  await waitForQuestion(db, { me: 'beta' }, { peer: '*', wait_ms: 1 });
+  assert.equal(routeFor(db, alpha, question).code, 'listener_required', 'an expired listener is not an inbox');
+  assert.deepEqual(inbox(db, 'beta'), []);
+  assert.equal(routeFor(db, alpha, question).status, 'check-in');
+  const q = sendAsk(db, alpha, question);
+  assert.deepEqual(inbox(db, 'beta').map(row => row.id), [q.id]);
+  registerConnection(db, 'gamma', true);
+  receiver(db, 'gamma');
+  assert.equal(routeFor(db, alpha, { to: 'gamma' }).status, 'automatic');
+  assert.equal(routeFor(db, { me: 'owner' }, { to: 'gamma' }).status, 'automatic');
+});
+
+test('a paused listener cannot override worker isolation or strand a question', async t => {
+  const db = mesh(t);
+  registerConnection(db, 'beta', true);
+  receiver(db);
+  db.exec("UPDATE agent_cards SET health='offline' WHERE name='beta'");
+  assert.equal(routeFor(db, alpha, question).code, 'listener_required');
+  db.exec("UPDATE agent_cards SET health='ok'; UPDATE work_workers SET reply_confined=0");
+  assert.equal(routeFor(db, alpha, question).code, 'listener_required');
+  db.exec("UPDATE agent_cards SET harness='other'");
+  assert.equal(routeFor(db, alpha, question).code, 'listener_required');
+  await waitForQuestion(db, { me: 'beta' }, { peer: 'alpha', wait_ms: 1, hold_ms: 60000 });
+  assert.equal(routeFor(db, alpha, question).code, 'listener_required');
+  db.exec("UPDATE agent_cards SET harness='codex'");
+  assert.equal(routeFor(db, alpha, question).code, 'listener_required');
+  assert.throws(() => sendAsk(db, alpha, question), { code: 'forbidden' });
+  db.exec("UPDATE agent_cards SET health='offline'");
+  assert.equal(routeFor(db, alpha, question).code, 'next_poll');
+  inbox(db, 'gamma');
+  registerConnection(db, 'gamma', true);
+  assert.equal(routeFor(db, alpha, { to: 'gamma' }).status, 'check-in', 'a full reader can predate scoped setup');
+});
 
 test('a missing or malformed native session cannot silently become a shared mailbox', t => {
   const db = mesh(t);
