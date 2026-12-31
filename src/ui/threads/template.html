@@ -1,4 +1,5 @@
 <svg aria-hidden="true" class="sprites" xmlns="http://www.w3.org/2000/svg"><defs><!--icons-->
+<symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 6h4m4 0h8M4 12h10m4 0h2M4 18h2m4 0h10"/><circle cx="10" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="8" cy="18" r="2"/></symbol>
 <symbol id="brand" viewBox="0 0 40 40">
 <path d="M19.93 4.9 34.6 30.4H5.3Z" fill="none" stroke="#4d51f5" stroke-width="5.3" stroke-linejoin="round"/>
 <path d="M10 22.2h19.8M15 30.5l5-8.3 4.9 8.3" fill="none" stroke="#4d51f5" stroke-width="4.2" stroke-linejoin="round"/>
@@ -12,9 +13,9 @@
  <div class="identity"><svg aria-hidden="true" class="logo"><use href="#brand"/></svg><b>AgentMesh</b>
  <button type="button" id="hideNav" class="tool" title="Hide sidebar" aria-label="Hide sidebar"><svg class="ic" aria-hidden="true"><use href="#i-panel-left"/></svg></button></div>
  <div class="sideScroll">
-  <div class="searchbox"><svg class="ic" aria-hidden="true"><use href="#i-search"/></svg><input id="query" autocomplete="off" type="search" placeholder="Search threads" aria-label="Search threads and agents"><kbd>/</kbd></div>
+  <div class="searchbox"><svg class="ic" aria-hidden="true"><use href="#i-search"/></svg><input id="query" autocomplete="off" type="search" placeholder="Search conversations" aria-label="Search conversations and agents"><kbd>/</kbd></div>
   <div class="filters">
-   <button type="button" id="all" aria-pressed="true"><svg class="ic" aria-hidden="true"><use href="#i-messages-square"/></svg>Threads<span id="total"></span></button>
+   <button type="button" id="all" aria-pressed="true"><svg class="ic" aria-hidden="true"><use href="#i-messages-square"/></svg>All<span id="total"></span></button>
    <button type="button" id="history" aria-pressed="false">History</button>
    <button type="button" id="saved" aria-pressed="false"><svg class="ic" aria-hidden="true"><use href="#i-bookmark"/></svg>Saved<span id="numSaved"></span></button>
   </div>
@@ -22,25 +23,23 @@
    <label for="age">Period</label><select id="age"><option value="0">All available</option><option value="1">Last 24 hours</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option></select>
    <label for="source">From</label><select id="source"></select>
    <label for="target">To</label><select id="target"></select>
-   <label for="outcome">State</label><select id="outcome"><option value="">Any state</option><option value="waiting">Awaiting reply</option><option value="ready">Return pending</option><option value="returned">Replies &amp; results</option><option value="delivered">Return confirmed</option><option value="sources">With sources</option><option value="verified">Caller verified</option><option value="releases">Releases</option><option value="stopped">Needs attention</option></select>
+   <label for="outcome">State</label><select id="outcome"><option value="">Any state</option><option value="waiting">Awaiting reply</option><option value="ready">Return pending</option><option value="returned">Replies &amp; results</option><option value="delivered">Return confirmed</option><option value="sources">With sources</option><option value="checks">Evidence checks</option><option value="verified">Caller verified</option><option value="releases">Releases</option><option value="stopped">Needs attention</option></select>
    <button id="clearFilters" class="quiet">Clear filters</button>
   </div>
   <div class="list" id="list"></div>
  </div>
  <div class="sideEnd">
   <!--hostNav-->
-  <button id="findings" type="button"><svg class="ic" aria-hidden="true"><use href="#i-activity"/></svg>Mesh activity<svg class="ic" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
-  <button id="about" type="button"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg>Help</button>
  </div>
 </aside>
 <div class="workspace" id="workspace">
  <header class="top">
-  <button id="showNav" class="tool" aria-label="Open thread list" title="Open thread list"><svg class="ic" aria-hidden="true"><use href="#i-panel-left"/></svg></button>
+  <button id="showNav" class="tool" aria-label="Open conversations" title="Open conversations"><svg class="ic" aria-hidden="true"><use href="#i-panel-left"/></svg></button>
   <div class="minilogo" role="img" aria-label="AgentMesh"><svg aria-hidden="true" class="logo"><use href="#brand"/></svg><b>AgentMesh</b></div>
-  <div class="crumb"><span id="crumbLabel">Threads</span><svg class="ic" aria-hidden="true"><use href="#i-chevron-right"/></svg><strong id="crumbName"></strong></div>
+  <div class="crumb"><span id="crumbLabel">Conversations</span><svg class="ic" aria-hidden="true"><use href="#i-chevron-right"/></svg><strong id="crumbName"></strong></div>
   <div class="tools">
    <!--hostTools-->
-   <button type="button" id="threadsView" class="plain"><svg class="ic" aria-hidden="true"><use href="#i-messages-square"/></svg>Threads</button>
+   <button type="button" id="threadsView" class="plain" aria-label="Conversations"><svg class="ic" aria-hidden="true"><use href="#i-messages-square"/></svg><span>Conversations</span></button>
    <button type="button" id="live" class="feedButton" aria-pressed="false" title="Open live map"><i id="light"></i><span id="status">Live map</span></button>
    <button type="button" class="tool" aria-label="Save thread" title="Save thread" id="save"><svg class="ic" aria-hidden="true"><use href="#i-bookmark"/></svg></button>
    <button id="mobileMap" class="tool" aria-label="See route" title="See route"><svg class="ic" aria-hidden="true"><use href="#i-network"/></svg></button>
@@ -74,24 +73,14 @@
    <div class="ending" id="ending"></div>
   </article>
   <aside class="inspect" id="right" aria-label="Route details">
-   <section class="traffic" id="traffic" aria-label="Traffic replay">
+   <section class="traffic" id="traffic" aria-label="Conversation route">
     <div class="graphHead"><h2><svg class="ic" aria-hidden="true"><use href="#i-radio"/></svg>Agent traffic</h2>
      <!--openMesh--><button id="enlarge" title="Expand map" aria-label="Expand map"><svg class="ic" aria-hidden="true"><use href="#i-maximize-2"/></svg></button></div>
     <div id="graph"></div>
     <div class="legend" id="legend">
      <span><i></i>Request</span><span><i></i>Reply</span>
     </div>
-    <div id="replay">
-     <div id="line"></div>
-     <div id="progress" class="progress"><div class="base"><div id="fill"></div><div id="ticks"></div></div>
-     <input aria-label="Replay position" id="scrub" type="range" min="0" step="1" value="0" max="4"></div>
-     <div class="transport">
-      <button id="back" type="button" aria-label="Previous event" title="Previous event"><svg class="ic" aria-hidden="true"><use href="#i-skip-back"/></svg></button>
-      <button id="play" type="button" class="play"></button>
-      <button id="forward" type="button" aria-label="Next event" title="Next event"><svg class="ic" aria-hidden="true"><use href="#i-skip-forward"/></svg></button>
-      <div id="clock"></div><button id="rate" title="Change replay speed" aria-label="1× replay speed">1×</button>
-     </div>
-    </div>
+    <div id="line"></div>
    </section>
    <div class="contextPane" id="context"></div>
    <div class="jump" id="jump"></div>

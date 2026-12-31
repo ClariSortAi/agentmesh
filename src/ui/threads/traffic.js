@@ -1,6 +1,6 @@
-let timer=0,flight=0,liveTimer=0;
-function halt() {
-  clearTimeout(timer);timer=0;running=false;
+let flight=0,liveTimer=0;
+function halt(){
+  cancelAnimationFrame(flight);$('graph').querySelector('.pulseDot')?.remove();
 }
 function svgRoute(i,j,n){
  if(n===2)return i===0?'M82 136 C151 29 229 29 298 136':'M298 136 C193 219 187 219 82 136';
@@ -17,7 +17,7 @@ function animateAlong(path){
  bead.setAttribute('class','pulseDot');
  for (const [r,opacity] of [[13,.08],[8,.19],[4.3,1],[2.5,1]]) bead.append(svg('circle',{r,opacity,fill:r===2.5?'#fff':'currentColor'}));
  group.append(bead);
- const t0=performance.now(),duration=1120/speed;
+ const t0=performance.now(),duration=1120;
  function paint(now){
    const t=Math.min(1,Math.max(0,(now-t0)/duration)),p=path.getPointAtLength(26+(n-52)*(.5-Math.cos(t*Math.PI)/2));
    bead.setAttribute('transform','translate('+p.x+' '+p.y+')');
@@ -101,33 +101,13 @@ function graph(animate) {
     [m.kind==='received'?'Received by '+nameOf(m.from):m.kind==='accepted'?'Accepted by '+nameOf(m.from):m.headline];
   $('line').replaceChildren(...words);
 }
-function transport() {
-  if(!story)return;
-  const total=story.events.length;
-  $('back').disabled=idx===0;$('forward').disabled=isEnd();
-  const action=running?'Pause':isEnd()?'Replay':'Play';
-  $('play').replaceChildren(ic(running?'pause':'play'));label($('play'),action);
-  $('rate').textContent=speed+'×';
-  $('rate').setAttribute('aria-label',speed+'× replay speed');
-  $('clock').textContent=(idx+1)+' / '+total;
-  $('scrub').max=total-1;$('scrub').value=idx;
-  $('scrub').setAttribute('aria-valuetext','Event '+(idx+1)+' of '+total+'. '+curr().headline);
-  const percent=i=> total===1?100:i/(total-1)*100;
-  $('progress').hidden=total===1;
-  $('fill').style.width=percent(idx)+'%';
-  $('ticks').replaceChildren(...story.events.map((e,i)=>{
-    const tick=el('i',(i<=idx?'passed ':'')+(i===idx?'here':''));
-    tick.style.left=percent(i)+'%';return tick;
-  }));
-}
 function updateStage(animate=false) {
-  graph(animate);transport();highlight();storyInfo();
+  graph(animate);highlight();storyInfo();
 }
-function go(pos,{play=false,animate=true,focus=false,automatic=false}={}) {
+function go(pos,{animate=true,focus=false,automatic=false}={}) {
   if(!story)return;
   if(!automatic)unfollow();
   halt();idx=Math.max(0,Math.min(story.events.length-1,pos));
-  running=!!play&&!isEnd();
   let parent=curr().parent,refresh=false;
   while(parent) {
     if(fold.delete(parent))refresh=true;
@@ -136,7 +116,7 @@ function go(pos,{play=false,animate=true,focus=false,automatic=false}={}) {
   if(refresh)drawReplies();
   updateStage(animate);
   if(focus&&!$('big').open&&!phone.matches) {
-    // The full board indexes actual posts. The read-only projection indexes hops,
+    // Room threads index actual posts. The read-only projection indexes hops,
     // including lifecycle events that have no corresponding post on the board.
     const post=curr().post;
     const card=$('thread-view')
@@ -145,21 +125,7 @@ function go(pos,{play=false,animate=true,focus=false,automatic=false}={}) {
     const {top,bottom}=$('main').getBoundingClientRect(),rect=card?.getBoundingClientRect();
     if(rect&&(rect.top<top+2||rect.bottom>bottom-8)) $('main').scrollBy({top:rect.top-(top+bottom-rect.height)/2,behavior:reduce.matches?'instant':'smooth'});
   }
-  if(running)timer=setTimeout(()=>go(idx+1,{play:true,focus:true}),2600/speed);
 }
-function pauseAll(){
-  halt();transport();cancelAnimationFrame(flight);$('graph').querySelector('.pulseDot')?.remove();
-}
-function togglePlay(){
-  if(!story)return;
-  if(running){pauseAll();return;}
-  go(isEnd()?0:idx,{play:true,focus:true});
-}
-$('play').onclick=togglePlay;
-$('back').onclick=()=>go(idx-1,{focus:true});
-$('forward').onclick=()=>go(idx+1,{focus:true});
-$('rate').onclick=()=>{speed=speed===1?1.5:speed===1.5?2:speed===2?0.5:1;if(running)go(idx,{play:true});else transport();};
-$('scrub').oninput=e=>go(Number(e.target.value),{focus:true});
 $('graph').onclick=e=>{
   const a=e.target.closest('[data-station]')?.dataset.station;
   if(!a||!story)return;
@@ -168,5 +134,5 @@ $('graph').onclick=e=>{
     if(!m.system&&(a===m.from||a===m.to)){go(dest,{focus:true});break;}
   }
 };
-document.addEventListener('visibilitychange',()=>{if(document.hidden)pauseAll();});
-reduce.addEventListener('change',()=>{if(reduce.matches)pauseAll();});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)halt();});
+reduce.addEventListener('change',()=>{if(reduce.matches)halt();});

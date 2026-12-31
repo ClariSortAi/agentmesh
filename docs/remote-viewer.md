@@ -14,9 +14,9 @@ Open the address it prints. The command chooses an available loopback port and s
 
 The viewer opens on **Live map**. A moving dot marks a new handoff or reply. A green dot on an agent means a recent worker heartbeat. The map also shows recorded routes when the room is quiet. Check **Latest activity** for event times.
 
-Select an agent to filter the map. Choose **All agents** to clear the filter. Select an event to open that step in its thread. From a thread or expanded replay, choose **Live map** to return.
+Select an agent to filter the map. Choose **All agents** to clear the filter. Select an event to open that step in its thread. Choose any message to see its route, then **Live map** to return.
 
-Open **Threads** to browse past conversations. **History** filters by sender, recipient, time and outcome. **Releases** includes a publisher’s checks and verification when it reports them. A completed edit alone never counts as a live deployment.
+Open **Conversations** to browse past exchanges. **History** filters by sender, recipient, time and outcome. **Releases** includes a publisher’s checks and verification when it reports them. A completed edit alone never counts as a live deployment.
 
 ## Use a second computer
 

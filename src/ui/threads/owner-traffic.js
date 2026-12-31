@@ -1,4 +1,4 @@
-// Local owner surfaces share the graph, spacing, icons and transport controls
+// Local owner surfaces share the graph, spacing, icons and route details
 // with the display. Restricted conversations never borrow an unrelated map.
 let routeKey='', signature='', scope='', chosen='';
 function showNav(want) {
@@ -15,7 +15,7 @@ compact.addEventListener('change',()=>showNav(!compact.matches));
 showNav(!compact.matches);
 $('nav').addEventListener('click',ev=>{if(compact.matches && ev.target.closest('a'))closeNav();});
 function toggled(hide) {
-  if(hide)pauseAll();
+  if(hide)halt();
   $('shell').classList.toggle('noInspect',hide);pressed($('toggleRight'),!hide);
   label($('toggleRight'),hide?'Show details':'Hide details');
 }
@@ -63,22 +63,20 @@ function update(view, route, post=null) {
     if(route.view==='work')return g.type==='work' && g.thread===route.id;
     if(route.view==='thread')return g.thread===route.id;
     if(route.view==='agent')return g.events.some(e=>e.from===route.name||e.to===route.name);
-    if(route.view==='home'&&route.room)return false;
-    return ['home','activity','agents'].includes(route.view);
+    return route.view==='activity';
   });
   const focus=post && routes.find(g=>g.events.some(m=>m.post===post));
   if(focus){chosen=focus.key;unfollow();}
   const group=focus||(!following&&routes.find(g=>g.key===(chosen||routeKey)))||routes[0];
   $('routeBox').hidden=$('mobileMap').hidden=!group;
   if(!group) {
-    if(story){pauseAll();story=null;routeKey='';signature='';}
+    if(story){halt();story=null;routeKey='';signature='';}
     return false;
   }
   const current=storySignature(group);
   if(signature===current&&!focus){highlight();return true;}
   const prior=story&&routeKey===group.key?curr().id:null;
   const animate=!!signature && following && !changed && !document.hidden;
-  const playing=running;
   halt();signature=current;routeKey=group.key;
   selected=asEntry(group);story=toStory(selected);active=group.key;
   const match=story.events.findIndex(m=>focus?m.post===post:m.id===prior);
@@ -87,9 +85,8 @@ function update(view, route, post=null) {
   $('routeLink').replaceChildren(ic('route'),route.view==='thread'?'Trace this exchange':'Open '+selected.title);
   $('resumeRoute').textContent=route.view==='thread'?'Latest':'Resume live';
   updateStage(animate);
-  if(playing&&!focus&&!isEnd())go(idx,{play:true,animate:false});
   if(focus){toggled(false);if(phone.matches&&!$('big').open)expand();}
   return true;
 }
-return {avatar,ic,nameOf,noteHarnesses,showNav,closeNav,compact,update,pause:pauseAll,
+return {avatar,ic,nameOf,noteHarnesses,showNav,closeNav,compact,update,pause:halt,
   follow(){following=true;chosen='';signature='';$('resumeRoute').hidden=true;}};

@@ -136,7 +136,7 @@ In this real review of AgentMesh, the [connector](design.md#calls-outside-the-hu
 | Return confirmed | The caller acknowledged the answer or a connector recorded delivery |
 | Verified | The caller recorded what it checked |
 
-The [full board](http://localhost:8787/board) includes the original posts and restricted rooms. The map covers recent open-room exchanges and eligible connector receipts. A connection indicator describes the feed. Check event times for activity.
+Open **Conversations → [Rooms](http://localhost:8787/board)** for original posts and restricted rooms. The map covers recent open-room exchanges and eligible connector receipts. A connection indicator describes the feed. Check event times for activity.
 
 ## When a step stalls
 

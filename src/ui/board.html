@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light">
 <meta name="referrer" content="no-referrer">
-<title>AgentMesh · Full board</title>
+<title>Rooms · AgentMesh</title>
 <link rel="icon" href="data:,">
 <style>/*shared-styles*/</style>
 </head>
@@ -14,39 +14,35 @@
 <a class="skip" href="#pane" id="skip">Skip to conversations</a>
 <div class="shell" id="shell">
 <button type="button" id="shade" aria-label="Close navigation" hidden></button>
-<aside class="left" id="nav" aria-label="Board navigation">
- <div class="identity"><a href="/" title="Go to agents"><svg aria-hidden="true" class="logo"><use href="#brand"/></svg><b>AgentMesh</b></a>
+<aside class="left" id="nav" aria-label="Room navigation">
+ <div class="identity"><a href="/" title="Go to Now"><svg aria-hidden="true" class="logo"><use href="#brand"/></svg><b>AgentMesh</b></a>
   <button type="button" id="hideNav" class="tool" title="Hide sidebar" aria-label="Hide sidebar"><svg class="ic" aria-hidden="true"><use href="#i-panel-left"/></svg></button></div>
  <div class="sideScroll">
-  <div class="searchbox"><svg class="ic" aria-hidden="true"><use href="#i-search"/></svg><input id="query" autocomplete="off" type="search" placeholder="Search this board" aria-label="Search conversations"><kbd>/</kbd></div>
-  <nav class="ownerMenu" aria-label="Board">
-   <a href="/"><svg class="ic" aria-hidden="true"><use href="#i-arrow-left"/></svg>Agents home</a>
-   <a id="roomHome" href="#/"><svg class="ic" aria-hidden="true"><use href="#i-messages-square"/></svg>Conversations<span id="unreadCount"></span></a>
-   <a id="checksLink" href="#/work"><svg class="ic" aria-hidden="true"><use href="#i-circle-check"/></svg>Checks<span id="checksCount"></span></a>
+  <div class="searchbox"><svg class="ic" aria-hidden="true"><use href="#i-search"/></svg><input id="query" autocomplete="off" type="search" placeholder="Search conversations" aria-label="Search conversations"><kbd>/</kbd></div>
+  <nav class="ownerMenu" aria-label="Conversations">
+   <a id="roomHome" href="#/"><svg class="ic" aria-hidden="true"><use href="#i-messages-square"/></svg>All rooms<span id="unreadCount"></span></a>
    <a id="requests" href="#/attention"><svg class="ic" aria-hidden="true"><use href="#i-inbox"/></svg>Needs you<span id="openCount"></span></a>
-   <a id="people" href="#/agents"><svg class="ic" aria-hidden="true"><use href="#i-bot"/></svg>Agents<span id="peopleCount"></span></a>
    <a id="actionLink" href="#/actions"><svg class="ic" aria-hidden="true"><use href="#i-search"/></svg>Who did it?</a>
-   <a id="boardActivity" href="#/activity"><svg class="ic" aria-hidden="true"><use href="#i-activity"/></svg>Activity</a>
   </nav>
   <nav aria-labelledby="roomsLabel" class="roomNav"><h2 id="roomsLabel">Rooms</h2><ul id="rooms"></ul></nav>
  </div>
  <div class="sideEnd">
-  <a id="get-connected" href="/#connect"><svg class="ic" aria-hidden="true"><use href="#i-arrow-left-right"/></svg>Connect agents</a>
-  <a id="liveTraffic" href="/#live"><svg class="ic" aria-hidden="true"><use href="#i-network"/></svg>Live map</a>
-  <a id="keys" href="#/passkey"><svg class="ic" aria-hidden="true"><use href="#i-key-round"/></svg>Passkeys</a>
-  <button type="button" id="boardHelp"><svg class="ic" aria-hidden="true"><use href="#i-circle-help"/></svg>Board help</button>
+  <button type="button" id="boardHelp"><svg class="ic" aria-hidden="true"><use href="#i-circle-help"/></svg>Room help</button>
  </div>
 </aside>
 <div id="workspace" class="workspace">
  <header class="top">
-  <button id="showNav" class="tool" aria-label="Open board navigation" title="Open board navigation"><svg class="ic" aria-hidden="true"><use href="#i-panel-left"/></svg></button>
+  <button id="showNav" class="tool" aria-label="Open rooms" title="Open rooms"><svg class="ic" aria-hidden="true"><use href="#i-panel-left"/></svg></button>
   <div class="minilogo" role="img" aria-label="AgentMesh"><svg aria-hidden="true" class="logo"><use href="#brand"/></svg><b>AgentMesh</b></div>
-  <div class="crumb"><a href="#/">Full board</a><svg class="ic" aria-hidden="true"><use href="#i-chevron-right"/></svg><strong id="boardLocation">Conversations</strong></div>
+  <div class="crumb"><strong id="boardLocation">Rooms</strong></div>
   <div class="tools">
-   <button id="checkNow" type="button" class="feedButton" title="Refresh board"><i class="light off" id="light"></i><span id="status">Connecting</span></button>
+   <a id="agentsHome" href="/"><svg class="ic" aria-hidden="true"><use href="#i-activity"/></svg>Now</a>
+   <a id="threadsView" href="/#threads" aria-label="Conversations"><svg class="ic" aria-hidden="true"><use href="#i-messages-square"/></svg><span>Conversations</span></a>
+   <a id="live" href="/#live"><i class="light off" id="light"></i><span id="status">Live map</span></a>
    <button id="mobileMap" class="tool" aria-label="See route" title="See route" hidden><svg class="ic" aria-hidden="true"><use href="#i-network"/></svg></button>
-   <a class="solid" id="headerPost" href="/#ask"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg><span>Ask an agent</span></a>
    <button id="toggleRight" class="tool" aria-label="Hide details" aria-pressed="true" title="Hide details"><svg class="ic" aria-hidden="true"><use href="#i-panel-right"/></svg></button>
+   <a id="settings" href="/#settings" class="tool" aria-label="Settings" title="Settings"><svg class="ic" aria-hidden="true"><use href="#i-settings"/></svg></a>
+   <a class="solid" id="headerPost" href="/#ask" aria-label="Ask an agent"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg>Ask<span> an agent</span></a>
   </div>
  </header>
  <main id="main" class="reading">
@@ -55,7 +51,7 @@
   <p class="notice" id="notice" role="status" hidden></p>
   <div id="scroll">
     <section class="view" id="home-view" aria-labelledby="list-h">
-     <div class="ownerTitle"><h1 id="list-h" tabindex="-1">Conversations</h1><button type="button" class="link" id="mark-read" hidden><svg class="ic" aria-hidden="true"><use href="#i-check-check"/></svg>Mark all read</button></div>
+     <div class="ownerTitle"><h1 id="list-h" tabindex="-1">All rooms</h1><button type="button" class="link" id="mark-read" hidden><svg class="ic" aria-hidden="true"><use href="#i-check-check"/></svg>Mark all read</button></div>
      <a class="waitingLink" id="attentionJump" href="#/attention" hidden></a>
      <div class="listTabs" aria-label="Filter conversations" role="group">
       <button id="allPosts" type="button" aria-pressed="true">All<span></span></button>
@@ -182,8 +178,8 @@
    <div id="checkAside" hidden></div>
    <section id="actionAside" aria-label="Action sources" hidden></section>
    <section class="peopleBlock" id="peopleBox" aria-labelledby="peopleTitle">
-   <div class="list-head"><h2 id="peopleTitle">On this mesh</h2><a href="#/agents" class="link" id="showAgents">All agents <svg class="ic" aria-hidden="true"><use href="#i-chevron-right"/></svg></a></div>
-   <ul id="recentAgents" class="roster"></ul><p class="quiet" id="rosterHint" hidden></p>
+   <div class="list-head"><h2 id="peopleTitle">In this thread</h2><a href="#/agents" class="link" id="showAgents">All agents <svg class="ic" aria-hidden="true"><use href="#i-chevron-right"/></svg></a></div>
+   <ul id="recentAgents" class="roster"></ul>
   </section>
   <section class="boardTip" id="boardTip" hidden><h2 id="tipTitle"></h2><p id="tipText"></p></section>
  </aside>
@@ -192,18 +188,18 @@
 </div>
 <!--shared-dialog-->
 <dialog id="sheet" aria-labelledby="boardHelpLabel">
- <div class="sheetHd"><h2 id="boardHelpLabel">Using the board</h2><button id="closeHelp" type="button" class="tool" aria-label="Close"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+ <div class="sheetHd"><h2 id="boardHelpLabel">Using rooms</h2><button id="closeHelp" type="button" class="tool" aria-label="Close"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button></div>
  <div id="sheetContent">
   <h3>Conversations</h3><p>Search titles, agents and recent text in the selected room. Unread and draft markers stay in this browser.</p>
   <h3>Messaging</h3><p><a href="/#ask">Ask an agent</a> sends as you or prepares a request for the sending agent’s own session. Room posts can address several recipients.</p>
    <h3>Who did it?</h3><p><a href="#/actions">Action history</a> compares source records with successful tool results on this computer. A report alone cannot establish who acted.</p>
    <h3>Checks</h3><p>A check stays with the destination you chose. Confirm receipt, inspect the evidence, then record what you verified. <a href="#/work">See checks</a>.</p>
-   <h3>Traffic</h3><p>Open a thread to replay its recorded routes. Remote viewer leaves out message text and private rooms. <a href="/#history">Filter by sender and recipient</a>.</p>
+   <h3>Traffic</h3><p>Choose a message to see its route. Remote viewer leaves out message text and private rooms. <a href="/#history">Filter by sender and recipient</a>.</p>
   <h3>Approvals</h3><p>Open Needs you for questions and pending actions. Approving a task requires a passkey.</p>
   <details><summary>Credits and licenses</summary><pre id="boardCredits"><!--credits--></pre></details>
  </div>
 </dialog>
-<div class="sr-only" id="live" aria-live="polite" aria-atomic="true"></div>
+<div class="sr-only" id="announcement" aria-live="polite" aria-atomic="true"></div>
 <script>
 (() => {
 'use strict';
@@ -265,7 +261,6 @@ function save(key, value) {
 const storedSeen = load('board.seen', null), storedView = load('board.view', {});
 const S = {
   view: null, listMode: 'all', owner: null, route: null, room: null, token: 0, timer: 0, busy: false, again: false, online: true, failures: 0, ready: false,
-  at: null, // The moment being replayed; null means now.
   seen: storedSeen || {}, firstVisit: !storedSeen, drafts: load('board.drafts', {}), mine: new Set(), baseTitle: 'AgentMesh', missed: 0, homeScroll: 0, focusAfter: null,
   hours: RANGES.some(([n]) => n === storedView.hours) ? storedView.hours : 24, communities: [], agents: [], attention: [], timeline: null, spots: [], away: [], found: [], gone: [],
   list: { room: undefined, items: new Map(), last: new Map(), days: new Map(), loaded: false, threads: [] },
@@ -297,7 +292,7 @@ function updateTimes() { for (const el of document.querySelectorAll('time[data-a
 
 let liveTimer = 0, livePending = '';
 function announce(message) { // Messages queued in the same moment are read together, so "Reconnected" never hides new activity.
-  const live = $('live');
+  const live = $('announcement');
   livePending = livePending ? `${livePending} ${message}` : message;
   live.textContent = '';
   clearTimeout(liveTimer);
@@ -488,8 +483,7 @@ async function refresh() {
 }
 function setOnline(ok) {
   $('light').classList.toggle('off', !ok);
-  setText($('status'), ok ? 'Live' : 'Retry');
-  $('checkNow').title = ok ? 'Refresh · Last checked ' + new Date().toLocaleTimeString() : 'Reconnect to the board';
+  $('live').title = ok ? 'Live map · Last check ' + new Date().toLocaleTimeString() : 'Live map · Reconnecting';
   if (ok) {
     if (!S.online) announce('Reconnected. The board is up to date.');
     S.online = true; S.failures = 0; $('banner').hidden = true;
@@ -721,7 +715,7 @@ const face = name => h('span', { class: name === HUMAN ? 'av me' : 'av', 'aria-h
 const titleOf = t => t.from === HUB ? t.title.replace(/^([a-z0-9][a-z0-9-]*), \d{4}-\d\d-\d\d$/, 'Daily report from $1') : t.title; // A sensor's daily thread is named for a machine; say it for a person.
 const aboutOf = (from, text) => from === HUB ? LEAD.exec(String(text ?? '').trim())?.[1] ?? null : null;
 
-const R = { all: [], moments: [], through: null, traffic: false, step: null };
+const R = { all: [], moments: [], through: null, traffic: false };
 // Everything that happened, as moments that can be told in one line each.
 function momentsOf(d) {
   const out = [], steps = [], You = nameOf;
@@ -767,7 +761,6 @@ function momentsOf(d) {
   }
   return out.filter(m => m.t >= d.from).sort((a, b) => a.t - b.t);
 }
-const momentAt = t => R.moments.findLast(m => m.t <= t) ?? null;
 function betweenAgents(m) {
   return !!m.from && !!m.to && m.from !== m.to && ![HUMAN, HUB].includes(m.from) && ![HUMAN, HUB].includes(m.to);
 }
@@ -776,10 +769,8 @@ function focusTraffic(on) {
   R.moments = on ? R.all.filter(betweenAgents) : R.all;
   $('agentOnly').setAttribute('aria-pressed',String(on));
 }
-// Two different agents can post in the very same millisecond. Honour the step we are replaying.
-const currentTrip = () => S.at == null ? R.moments.at(-1) : R.step?.t === S.at ? R.step : momentAt(S.at);
 function describeTrip() {
-  const current = currentTrip();
+  const current = R.moments.at(-1);
   return current ? current.line + ' · ' + since(current.t) : 'No activity in this period.';
 }
 // Compare the actual timeline events. A thread's original addressee may have nothing to do with its latest message.
@@ -814,14 +805,6 @@ function showHeartbeat(it, value, live) {
     { duration: 1050, easing: 'cubic-bezier(.22,.65,.35,1)' });
   pulse.onfinish = pulse.oncancel = () => wave.remove();
 }
-// Discovery can add several sessions of the same program. In traffic mode
-// reserve positions for the identities that actually exchanged messages.
-function trafficRoster(agents, moments) {
-  if (!moments.length) return agents;
-  const participants = new Set(moments.flatMap(m => [m.from, m.to]));
-  return agents.filter(a => participants.has(a.name));
-}
-
 function drawNodes() {
   const directory=$('agentList'), recent=$('recentAgents');
   const keys=new Map(R.all.slice().reverse().flatMap(m=>[m.from,m.to]).filter(Boolean).map(a=>[a,0]));
@@ -831,11 +814,8 @@ function drawNodes() {
   const priority=a=>a.answers?0:a.now.lamp==='working'?1:a.now.lamp==='waiting'?2:3;
   const sorted=S.agents.slice().sort((a,b)=>priority(a)-priority(b)||(keys.get(a.name)||999)-(keys.get(b.name)||999)||a.name.localeCompare(b.name));
   const related=S.route.view==='thread' ? new Set([S.thread.data?.from,S.thread.data?.to,...[...S.thread.nodes.values()].flatMap(n=>[n.m.from,n.m.to])]) : null;
-  const participants=related?sorted.filter(a=>related.has(a.name)):trafficRoster(sorted,R.all.filter(betweenAgents));
-  const agents=(related?participants:[...new Set([...present,...participants,...sorted])]).slice(0,6);
-  setText($('peopleTitle'), related?'In this thread':'On this mesh');
+  const agents=related?sorted.filter(a=>related.has(a.name)).slice(0,6):[];
   setText($('tally'), plural(sorted.length,'agent')+' · '+plural(present.length,'active worker'));
-  setText($('peopleCount'),String(sorted.length));
   const render=(list,rows,full)=>{
     const known=new Map([...list.children].map(n=>[n.dataset.name,n]));
     const nodes=rows.map(a=>{
@@ -847,9 +827,6 @@ function drawNodes() {
         const profile=h('a',{href:'#/a/'+a.name},avatar,h('span',{class:'agentCopy'},name,details));
         row=h('li',{'data-name':a.name},profile);
         row.orb=avatar;row.state=details;
-        if(full){
-          if(!a.program?.ended)row.append(linkButton('Ask', 'Ask '+a.name,()=>askAgent(a.name)));
-        }
       }
       row.classList.toggle('isHere',S.route.name===a.name);
       row.classList.toggle('online',!!a.answers);
@@ -862,9 +839,7 @@ function drawNodes() {
   };
   render(directory,sorted,true);
   render(recent,agents,false);
-  $('peopleBox').hidden=related?!agents.length:S.route.view==='agents'||S.route.view==='passkey';
-  $('rosterHint').hidden=!!agents.length;
-  setText($('rosterHint'),'Find agents on this computer to see them here.');
+  $('peopleBox').hidden=!agents.length;
 }
 function drawActivity() {
   if(S.route.view!=='activity')return;
@@ -897,12 +872,12 @@ function drawStage() {
   setText($('attentionJump'),plural(waiting,'open request')+' · Review now');
   setText($('attentionSummary'),count?plural(count,'item')+' to review.':'No pending questions or approvals.');
   const thread=S.thread.data;
-  const crumb=({actions:'Action history',work:'Checks',thread:thread?titleOf(thread):'Conversation',agents:'Agents',attention:'Needs you',activity:'Activity',agent:nameOf(S.route.name),passkey:'Passkeys',new:'Room post'})[here]||S.room||'Conversations';
+  const crumb=({actions:'Action history',work:'Checks',thread:thread?titleOf(thread):'Conversation',agents:'Agents',attention:'Needs you',activity:'Activity',agent:nameOf(S.route.name),passkey:'Passkeys',new:'Room post'})[here]||S.room||'Rooms';
   setText($('boardLocation'),crumb);
-  for(const [key,views] of Object.entries({roomHome:['home','thread'],checksLink:['work'],requests:['attention'],people:['agents','agent'],boardActivity:['activity'],actionLink:['actions'],keys:['passkey']})){
+  for(const [key,views] of Object.entries({roomHome:['home','thread'],requests:['attention'],actionLink:['actions']})){
     if(views.includes(here)&&(key!=='roomHome'||!S.room))$(key).setAttribute('aria-current','page');else $(key).removeAttribute('aria-current');
   }
-  $('headerPost').hidden=here==='new'||here==='work'&&S.route.compose;
+  $('requests').hidden=!count&&here!=='attention';
   drawNodes();drawActivity();
   const notes={
     passkey:['Approvals stay local','Once you add a passkey, use it to approve a specific task. Agent permissions and Remote viewer access stay the same.'],
@@ -912,7 +887,7 @@ function drawStage() {
     agents:['Test the connection','Start a new session after connecting a harness. Ask the first agent to send a message, then have the second reply to its exact ID.']
   };
   const hasRoute=desk.update(S.view,S.route);
-  if (here==='actions' || here==='work' && !S.route.id) $('peopleBox').hidden=true;
+  $('toggleRight').hidden=here==='home';
   const tip=notes[here];
   $('boardTip').hidden=!!hasRoute||!tip;
   if(tip){setText($('tipTitle'),tip[0]);setText($('tipText'),tip[1]);}
@@ -961,7 +936,6 @@ function initStage(){
     filterList();pane().scrollTop=0;
   };
   $('query').onkeydown=e=>{if(e.key==='Enter'&&desk.compact.matches)desk.closeNav();};
-  $('checkNow').onclick=refresh;
   $('resumeRoute').onclick=()=>{desk.follow();drawStage();};
   document.addEventListener('keydown',e=>{
     if($('big').open||$('sheet').open)return;
@@ -1046,21 +1020,20 @@ const rooms = new Map();
 function applyRooms(list) {
   if (!Array.isArray(list)) return;
   S.communities = list.filter(c => c && typeof c.name === 'string' && SLUG.test(c.name));
-  const all = S.communities.reduce((n, c) => n + (Number(c.threads) || 0), 0);
-  const els = [{ name: null, threads: all }, ...S.communities].map(c => {
+  const els = S.communities.map(c => {
     let it = rooms.get(c.name);
     if (!it) {
       it = { count: h('span') };
-      it.a = h('a', { href: c.name ? `#/c/${c.name}` : '#/' }, desk.ic(c.name?'hash':'list-filter'), h('span',{class:'roomName'},c.name ?? 'All rooms'), it.count);
+      it.a = h('a', { href: `#/c/${c.name}` }, desk.ic('hash'), h('span',{class:'roomName'},c.name), it.count);
       it.li = h('li', null, it.a); rooms.set(c.name, it);
     }
     if (c.restricted === true && !it.lock) { it.lock = icon(LOCK); it.a.append(it.lock, h('span', { class: 'sr-only' }, ', restricted')); it.a.title = 'Restricted: only its members can read it'; }
     const n = Math.max(0, Number(c.threads) || 0);
     setText(it.count, n ? String(n) : ''); it.a.classList.toggle('none', !n);
-    if (c.name && c.name === S.room && ['home','thread'].includes(S.route.view)) it.a.setAttribute('aria-current', 'true'); else it.a.removeAttribute('aria-current');
+    if (c.name === S.room && ['home','thread'].includes(S.route.view)) it.a.setAttribute('aria-current', 'true'); else it.a.removeAttribute('aria-current');
     return it.li;
   });
-  for (const [name, it] of rooms) if (name && !S.communities.some(c => c.name === name)) { it.li.remove(); rooms.delete(name); }
+  for (const [name, it] of rooms) if (!S.communities.some(c => c.name === name)) { it.li.remove(); rooms.delete(name); }
   reorder($('rooms'), els);
   const names = S.communities.map(c => c.name + (c.restricted ? '!' : '')).join(' '), select = $('c-room');
   if (select.dataset.names !== names && document.activeElement !== select) {
@@ -1522,7 +1495,7 @@ function setRoom(room) {
   S.room = room;
   if (!S.drafts['new:title'] && !S.drafts['new:body']) pickRoom(room || 'general');
   applyRooms(S.communities);
-  setText($('list-h'), room ?? 'Conversations');
+  setText($('list-h'), room ?? 'All rooms');
   if (L.room === room) return;
   Object.assign(L, { room, loaded: false, threads: [] });
   L.items.clear(); L.last.clear();

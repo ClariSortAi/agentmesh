@@ -8,7 +8,7 @@ function navState(want) {
 function closeNav(){navState(false);$('showNav').focus({preventScroll:true});}
 function openNav(){navState(true);$('query').focus();}
 $('showNav').onclick=openNav;$('hideNav').onclick=closeNav;$('shade').onclick=closeNav;
-compact.addEventListener('change',()=>navState(!compact.matches));
+compact.addEventListener('change',()=>navState(!compact.matches&&!currentHost.atHome?.()));
 function filter(key) {
   tab=key;clearFilters();drawList();updateHead();
   $('list').parentElement.scrollTop=0;
@@ -51,7 +51,7 @@ $('save').onclick=()=>{
   toast(saved.has(active)?(persistent?'Thread saved on this device':'Saved for this session'):'Removed from saved');
 };
 function setTraffic(show) {
-  if(!show)pauseAll();
+  if(!show)halt();
   $('shell').classList.toggle('noInspect',!show);
   pressed($('toggleRight'),show);label($('toggleRight'),show?'Hide traffic':'Show traffic');
 }
@@ -99,7 +99,7 @@ $('article').onclick=e=>{
   }
 };
 function sheet(title,...content) {
-  pauseAll();stopLiveSteps();
+  halt();stopLiveSteps();
   $('sheet').dataset.entry=location.hash;
   $('dialogTitle').textContent=title;$('sheetContent').replaceChildren(...content.filter(Boolean));
   if(!$('sheet').open)$('sheet').showModal();else $('close').focus();
@@ -128,7 +128,7 @@ $('jump').onclick=e=>{
   }
 };
 function activitySheet() {
-  if(!frame)return;
+  if(!frame){sheet('Mesh activity',p('Waiting for a connection to the hub.'));return;}
   const recent=frame.items.filter(g=>frame.checked-g.updated<=86400000);
   const live=frame.beats.map(b=>nameOf(b.name)).join(', ');
   const metrics=el('ul','metrics');
@@ -146,27 +146,34 @@ function activitySheet() {
     [recent.filter(g=>needs.has(g.state)).length,'Paused, interrupted or past the reporting window.']
   ])metrics.append(el('li','',el('b','',String(number)),span('',description)));
   const inspect=btn('solid','Browse history',ic('arrow-right'));
-  inspect.onclick=()=>{unfollow();$('sheet').close();filter('history');navState(true);$('age').focus();};
+  inspect.onclick=()=>{
+    $('sheet').close();
+    if(currentHost.atHome?.()){currentHost.navigate('history');return;}
+    unfollow();filter('history');navState(true);$('age').focus();
+  };
   sheet('Mesh activity',el('p','eyeline','Last checked '+moment(frame.checked)+' · '+stamp(frame.checked)),
     el('h3','bigIntro',frame.items.length+' conversations across '+frame.actors.filter(x=>x!=='owner').length+' agents'),
     metrics,head('Recent worker heartbeats'),p(live||'No healthy worker reported in the last minute.'),
     p('Heartbeat data shows worker availability. Each conversation tracks replies independently.'),p(historyLabel()),inspect);
 }
-$('findings').onclick=activitySheet;
-$('about').onclick=()=>{
+$('findings')?.addEventListener('click',activitySheet);
+function aboutSheet(){
   const credits=btn('quiet','Credits and licenses',ic('chevron-right'));credits.id='licenses';
   credits.onclick=()=>sheet('Credits and licenses',el('pre','',licenses));
-  sheet('Using AgentMesh',p('Live map shows all agents and the latest activity. Choose an agent to filter the map, or select an event to open the exact receipt. Threads opens the conversation list.'),
+  sheet('Using AgentMesh',p('Live map shows all agents and the latest activity. Choose an agent to filter the map, or select an event to open the exact receipt. Choose Conversations for the full history.'),
     p('History filters by time, sender, recipient, outcome and evidence. A source can be a statement, attachment or local review. Verification requires the caller to check the answer. Times use this browser’s time zone.'),
-    p('Replay walks through the recorded events in this thread. Choose Live map to return to all agents.'),
     currentHost.help?.(),credits);
-};
+}
+$('about')?.addEventListener('click',aboutSheet);
 document.addEventListener('keydown',e=>{
   if(e.ctrlKey||e.metaKey||e.altKey||$('sheet').open||!frame)return;
   if(e.key==='Escape'&&compact.matches&&$('shell').classList.contains('navOpen')){closeNav();return;}
   if(e.target.matches('input,select,textarea')||$('shell').classList.contains('navOpen'))return;
-  if(e.key==='/'&&!$('big').open){e.preventDefault();openNav();return;}
+  if(e.key==='/'&&!$('big').open){
+    e.preventDefault();
+    if(currentHost.atHome?.())$('agentFilter').focus();else openNav();
+    return;
+  }
   if(meshOpen()||!story||e.target.closest('button,summary,a')&&(e.key===' '||e.key==='Enter'))return;
-  if(e.key===' '){e.preventDefault();if(phone.matches&&!$('big').open)showLarge();setTraffic(true);togglePlay();}
   if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();go(idx+(e.key==='ArrowRight'?1:-1),{focus:true});}
 });

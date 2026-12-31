@@ -1,18 +1,11 @@
 <main id="home" hidden aria-labelledby="homeTitle">
  <div class="homeBody">
   <div class="homeHead">
-   <h1 id="homeTitle" tabindex="-1">Agents</h1>
-   <span id="agentScope"></span>
-   <span id="agentSync">Checking the hub…</span>
-   <button type="button" id="autoHelp" class="quiet"><svg class="ic" aria-hidden="true"><use href="#i-zap"/></svg>Automatic replies</button>
+   <h1 id="homeTitle" tabindex="-1">Now</h1>
+   <label id="agentTools" class="searchbox" hidden><svg class="ic" aria-hidden="true"><use href="#i-search"/></svg><input id="agentFilter" type="search" autocomplete="off" placeholder="Find an agent or project" aria-label="Find an agent or project"><kbd>/</kbd></label>
   </div>
+  <div id="agentSync" role="status">Checking the hub…</div>
   <section id="firstReply" hidden aria-labelledby="firstTitle"></section>
-  <button type="button" id="latestExchange" hidden></button>
-  <div id="agentTools" hidden>
-   <div id="agentViews" role="group" aria-label="Filter agents by status"></div>
-   <label class="searchbox"><svg class="ic" aria-hidden="true"><use href="#i-search"/></svg><input id="agentFilter" type="search" autocomplete="off" placeholder="Find an agent" aria-label="Find an agent or project"></label>
-  </div>
-  <div id="agentList" aria-label="Agents and sessions" role="list"></div>
-  <div id="homeFooter" hidden><button type="button" class="quiet" id="expandAgents"></button><button type="button" class="quiet" id="seeClosed" aria-pressed="false"></button></div>
+  <div id="agentList"></div>
  </div>
 </main>

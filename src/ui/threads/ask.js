@@ -51,7 +51,7 @@ function requestPrompt(sender,request) {
     'with the same id and received set to reply.id. Never post to the room as a fallback.';
 }
 function askInHarness(agents,{from='owner',to='',re=null,check=false}={}) {
-  const available=rows=>rows.filter(a=>!isClosed(a)&&a.name!=='owner'&&a.name!=='agentmesh').sort(orderAgents);
+  const available=rows=>rows.filter(a=>!isClosed(a)&&a.name!=='owner'&&a.name!=='agentmesh'&&(!discoveredOnly(a)||a.name===to||a.name===from)).sort(orderAgents);
   let ranked=available(agents);
   const caller=el('select'),callee=el('select');caller.id='caller';callee.id='callee';
   fillAgents(caller,ranked.filter(a=>ownerStatus(a)!=='blocked'),from,{sender:true});
@@ -213,11 +213,11 @@ async function compose(name='',re=null,from='owner') {
   try{
     const {agents}=await api('/api/agents');
     if(!pane.isConnected)return;
-    if(!agents.some(a=>!isClosed(a))){
+    if(!agents.some(a=>!isClosed(a)&&(!discoveredOnly(a)||a.name===name))){
       const connect=btn('solid','Connect agents');connect.onclick=()=>roster();
       pane.replaceChildren(p('Connect an agent to send a request.'),connect);return;
     }
     pane.replaceChildren(askInHarness(agents,{to:name,re,from}));
     (name?$('handoffBody'):$('callee')).focus();
-  }catch(err){pane.replaceChildren(p(err.message),boardLink('Open the board'));}
+  }catch(err){pane.replaceChildren(p(err.message),boardLink('View rooms','#/'));}
 }

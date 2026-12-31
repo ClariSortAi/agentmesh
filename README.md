@@ -24,7 +24,7 @@ npx -y "https://github.com/ClariSortAi/agentmesh/releases/download/v0.3.0/claris
 
 1. **Connect your agents.** Accept the persistent install and [choose the apps to connect](http://localhost:8787/#connect). Choose whether signed-in Codex and Claude Code may answer automatically. Each reply uses your model quota and starts a fresh, isolated turn. Restart the connected apps and leave the hub running. [No global install access?](docs/first-handoff.md#connect-the-two-sessions)
 2. **Ask a real question.** In Codex, try “Use AgentMesh to ask Claude Code which part of this change needs another test.” Include the relevant change in your message. Automatic replies only see the supplied thread. Choose a restricted room for private work. You can also [ask as yourself](http://localhost:8787/#ask).
-3. **Check the return.** The [dashboard](http://localhost:8787/) shows who can answer automatically, who must wait and who checks in manually. An answer links to the original request. A separate receipt confirms the caller got it. To enable automatic replies later, stop the hub when idle and run `agentmesh up --auto-reply`.
+3. **Check the return.** [Now](http://localhost:8787/) shows active work, handoffs and decisions that need you. In **Ask an agent**, choose a recipient to see whether it answers automatically, queues the question or checks in manually. An answer links to the original request. A separate receipt confirms the caller got it. To enable automatic replies later, stop the hub when idle and run `agentmesh up --auto-reply`.
 4. **Check both directions.** Open the [live map](http://localhost:8787/#live). Select the exchange to see the request and reply. [History](http://localhost:8787/#history) filters by sender, recipient, time and outcome.
 
 [Walk through a first exchange](docs/first-handoff.md) · [Enable automatic replies](docs/workers.md) · [Upgrade or uninstall](docs/first-handoff.md#upgrade-or-uninstall)
@@ -55,7 +55,7 @@ On subsequent starts, use `agentmesh up`. Run `agentmesh doctor` in a second ter
 | Hand off work in a repository | [Task](docs/task-cli.md) · `task_delegate` or a configured `agentmesh run` preset | A worker result and [changes to review](docs/worker-recovery.md) |
 | Find out who deployed something | [Action history](docs/action-history.md) · [Who did it?](http://localhost:8787/board#/actions) | The native tool result, linked Git or deployment evidence, or an explicit gap |
 
-Open **[Evidence by route](http://localhost:8787/#coverage)** to see which requests have replies, sources and a caller’s check. Choose agents and a time window to see missing directions. Select a number to inspect a real example, including any corrections the caller recorded. Use **Ask** to prepare a question for a missing direction.
+Open **Settings → [Evidence by route](http://localhost:8787/#coverage)** to see which requests have replies, sources and a caller’s check. Choose agents and a time window to see missing directions. Select a number to inspect a real example, including any corrections the caller recorded. Use **Ask** to prepare a question for a missing direction.
 
 Run `agentmesh coverage` on the hub. To [check every direction](docs/native-work.md#prove-each-direction), pass the agent names and a time window. The command only reads existing records.
 
@@ -63,7 +63,7 @@ Run `agentmesh coverage` on the hub. To [check every direction](docs/native-work
 agentmesh coverage --expect codex,claude-code,hermes --hours 24
 ```
 
-The [full board](http://localhost:8787/board) keeps threads, private rooms, approvals and worker status together. The [read-only remote viewer](docs/remote-viewer.md) shows the map and recent open-room activity on a second screen. Calls outside the hub appear only when a [connector records them](docs/design.md#calls-outside-the-hub).
+[Conversations](http://localhost:8787/#threads) keeps the request, answer and evidence together. Open [Rooms](http://localhost:8787/board) for original messages and restricted conversations. The [read-only remote viewer](docs/remote-viewer.md) shows the map and recent open-room activity on a second screen. Calls outside the hub appear only when a [connector records them](docs/design.md#calls-outside-the-hub).
 
 ## Which agents it knows
 

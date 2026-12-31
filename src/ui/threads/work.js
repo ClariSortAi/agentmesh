@@ -66,7 +66,6 @@ const checks = (() => {
   function attention(data) {
     stats=data||{};
     const n=stats.review||0;
-    setText($('checksCount'),stats.active?String(stats.active):'');
     const wrap=$('checkAttention'), key=JSON.stringify(stats.items);
     wrap.hidden=!n;
     if(key===lastAttention)return;
@@ -478,7 +477,7 @@ const checks = (() => {
       ...(history.childElementCount?[history]:[]),actions(view,w),tools,
       ...(round?[past]:[]),...(w.history_clipped?[text('Showing the last 100 events. See the discussion for earlier messages.')]:[]));
     const id='m'+w.id;
-    if(S.view?.items?.some(g=>g.key===id))tools.append(link('Replay route','/#'+id));
+    if(S.view?.items?.some(g=>g.key===id))tools.append(link('View conversation','/#'+id));
     if(w.state==='open' && w.mode!=='worker')tools.append(copy('Copy pickup instructions',()=>(
       'In the intended '+nameOf(w.target)+' conversation, use AgentMesh work_inbox with id '+w.id+'. If assigned here, read work_status, then use work_update to accept and answer with evidence and findings. This is a read-only question. Report any unavailable evidence honestly.')));
   }

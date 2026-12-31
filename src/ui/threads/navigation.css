@@ -1,0 +1,53 @@
+/* Same three destinations on the local activity, conversation and room pages. */
+#shell .top .tools{gap:5px;flex:none;margin-left:auto}
+#shell .top :is(#agentsHome,#threadsView,#live,#settings,#new,#headerPost){
+  display:inline-flex;align-items:center;justify-content:center;gap:7px;border-radius:9px;
+  flex:none;min-height:40px;padding:7px 12px;white-space:nowrap;text-decoration:none;
+  border:0;box-shadow:none;font-size:13.5px;font-weight:560;line-height:1.35;
+}
+#shell .top :is(#agentsHome,#threadsView,#live){color:#485368;background:transparent}
+#shell .top :is(#agentsHome,#threadsView,#live,#settings):hover{background:#f3f4f9;color:#242d43}
+#shell .top :is(#agentsHome,#threadsView,#live)[aria-pressed=true],
+.owner:is([data-view=home],[data-view=thread],[data-view=work],[data-view=new]) #shell .top #threadsView{
+  background:#eef0ff;color:#383bc4
+}
+#shell .top #settings{padding:0;width:40px}
+#shell .top :is(#new,#headerPost){gap:0;padding-inline:15px;color:white;margin-left:4px}
+#shell .top :is(#new,#headerPost) .ic{margin-right:7px;width:16px;height:16px}
+#shell .top :is(#new,#headerPost) span{white-space:pre}
+#shell.showHome :is(#showNav,.crumb,#save,#mobileMap,#toggleRight){display:none}
+#shell .tools #status{max-width:none}
+#shell .tools #light{display:block}
+@media(max-width:810px){
+  #shell .top .tools{gap:3px}
+  #shell .top :is(#agentsHome,#threadsView,#live,#new,#headerPost){padding-inline:9px;font-size:13px}
+  #shell:not(.showHome) .minilogo b{display:none}
+}
+@media(max-width:685px){
+  #shell .top :is(#new,#headerPost) span,#shell .top :is(#agentsHome,#new,#headerPost) .ic{display:none}
+  #shell .top #threadsView .ic,#shell:not(.showHome) .top .minilogo{display:none}
+  #shell .top{padding-inline:13px;gap:4px}
+  #shell.showHome .top .minilogo{display:flex}
+  #shell.showHome .top .minilogo b{display:none}
+}
+@media(max-width:520px){
+  #shell .top .tools{gap:1px}
+  #shell .top :is(#agentsHome,#threadsView,#live,#new,#headerPost){font-size:12.5px;padding-inline:8px}
+  #shell .top :is(#settings,#mobileMap,#save){width:36px}
+  #shell .top :is(#new,#headerPost){margin-left:2px;min-width:43px}
+  #shell:not(.showHome) .top #threadsView span{display:none}
+  #shell:not(.showHome) .top #threadsView .ic{display:block}
+  #shell .top #live{gap:6px}
+}
+@media(max-width:395px){
+  #shell .top{padding-inline:8px;gap:0}
+  #shell.showHome .top .minilogo{display:none}
+  #shell .top :is(#agentsHome,#threadsView,#live,#new,#headerPost){font-size:12px;padding-inline:6px}
+  #shell .top .tools{gap:0}
+  #shell .top :is(#settings,#mobileMap,#save,#showNav){width:32px}
+  #shell .top #showNav{margin-left:0}
+}
+@media(max-width:345px){
+  /* A tap on any message also opens its route. */
+  #shell:not(.showMesh) .top #mobileMap{display:none}
+}

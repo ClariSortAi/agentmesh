@@ -103,8 +103,8 @@ h1{font-size:clamp(30px,2.55vw,41px);font-weight:685;line-height:1.16;letter-spa
 .traffic{--sent:#85a6ff;--back:#74e4be;position:relative;isolation:isolate;overflow:hidden;border-radius:20px;color:#f7f8ff;background:radial-gradient(ellipse at 95% 4%,#383e78a0,transparent 60%),radial-gradient(ellipse at 3% 32%,#232e4f 0%,transparent 50%),#141a2d;box-shadow:0 6px 20px -8px #0e11352a,0 1px 3px #0e11351a;container-type:inline-size}
 .traffic:before{content:'';position:absolute;inset:0;z-index:-1;opacity:.27;background:radial-gradient(#8a9dcb .72px,transparent .9px) center 45%/16px 16px;mask-image:linear-gradient(transparent 4%,#000 20%,#000 58%,transparent 82%)}
 .graphHead{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:17px 15px 0 21px}.graphHead h2{font-size:15px;font-weight:600;letter-spacing:-.02em;display:flex;align-items:center;gap:9px}
-.graphHead h2 .ic{color:#a9bfff;width:20px;height:20px}.graphHead button,.transport button:not(.play){width:34px;height:34px;color:#d6dcf3;flex:none;border-radius:8px}
-.graphHead button:hover,.transport button:not(.play):hover:enabled{background:#ffffff18;color:#fff}
+.graphHead h2 .ic{color:#a9bfff;width:20px;height:20px}.graphHead button{width:34px;height:34px;color:#d6dcf3;flex:none;border-radius:8px}
+.graphHead button:hover{background:#ffffff18;color:#fff}
 .graphHead button .ic{width:17px;height:17px}
 #graph{position:relative;width:100%;aspect-ratio:380/284;margin:0 auto 4px}
 .routes{display:block;position:absolute;inset:0;width:100%;height:100%;overflow:visible}
@@ -123,23 +123,9 @@ h1{font-size:clamp(30px,2.55vw,41px);font-weight:685;line-height:1.16;letter-spa
 .legend span{display:flex;gap:6px;align-items:center}.legend i{display:block;width:14px;border-top:2px solid var(--sent);border-radius:2px;position:relative}
 .legend i:after{content:"";height:5px;width:5px;border-top:1.5px solid var(--sent);border-right:1.5px solid var(--sent);display:block;position:absolute;right:0;top:-3.5px;transform:rotate(45deg)}
 .legend span+span i{--sent:var(--back);transform:rotate(180deg)}
-#replay{position:relative;padding:15px 21px 14px;border-top:1px solid #c3c8ff24;background:#0f1425b5}
+#line{position:relative;padding:15px 21px 14px;border-top:1px solid #c3c8ff24;background:#0f1425b5}
 #line{display:flex;align-items:center;justify-content:flex-start;gap:9px;line-height:20px;color:#f2f5ff;font-weight:590;font-size:14px}
 #line .ic{color:var(--sent);width:18px;height:17px}#line.reply .ic{color:var(--back)}
-.progress{height:26px;position:relative;display:flex;align-items:center;margin:3px 4px;--play:#a5afff}
-.base{height:3px;background:#424960;width:100%;position:relative;border-radius:2px}
-#fill{background:var(--play);height:100%;border-radius:inherit}
-#ticks i{position:absolute;top:50%;transform:translate(-50%,-50%);display:block;width:6px;aspect-ratio:1;border-radius:50%;background:#a2aac0;box-shadow:0 0 0 2px #111727}
-#ticks .passed{background:var(--play)}#ticks .here{background:#fff;width:10px;box-shadow:0 0 0 3px #7688f858}
-#scrub{appearance:none;-webkit-appearance:none;position:absolute;height:26px;width:calc(100% + 12px);left:-6px;cursor:pointer;background:transparent}
-#scrub::-webkit-slider-thumb{width:12px;height:22px;background:transparent;appearance:none}#scrub::-moz-range-thumb{width:12px;height:22px;background:transparent;border:0}
-.transport{display:flex;align-items:center;gap:5px;margin:0 -5px}
-.transport .ic{width:15px;height:15px;stroke-width:2;fill:currentColor}
-.transport button:disabled{opacity:.35}
-.transport .play{height:36px;width:36px;border-radius:50%;background:#fff;color:#171d2c;margin:0 4px}.play .ic{width:16px;height:16px}.play[aria-label=Play] .ic,.play[aria-label=Replay] .ic{margin-left:2px}
-.transport .play:hover{background:#cdd5ff}
-#clock{margin-left:auto;font-size:12.5px;color:#dae1f2;line-height:18px;font-variant-numeric:tabular-nums}
-.transport #rate{font-size:12px;font-weight:570;margin-left:7px;background:#ffffff0f;border:1px solid #ffffff21;height:27px;width:40px}
 .resolution{padding:23px 3px 20px}
 .decision{display:flex;align-items:center;gap:10px}
 .decision h3{font-size:16px;font-weight:640;letter-spacing:-.023em}
@@ -177,7 +163,7 @@ dialog::backdrop{background:rgba(15,20,42,.42);backdrop-filter:blur(4px)}
 #big .graphHead{padding:18px 20px 0 24px}
 #big .graphHead h2{font-size:17px}
 #big .legend{margin-left:24px;font-size:12px}
-#big #replay{padding-inline:24px}
+#big #line{padding-inline:24px}
 #big #graph{max-width:700px}
 #largeText{display:flex;flex-direction:column;gap:5px;border-top:1px solid #c3c8ff24;padding:17px 24px 22px;background:#161c30}
 #largeText strong{font-size:15px;font-weight:600}#largeText span{color:#c9d0eb;font-size:14px;line-height:1.5}
@@ -199,7 +185,7 @@ dialog::backdrop{background:rgba(15,20,42,.42);backdrop-filter:blur(4px)}
  .conversation{padding-top:22px}.inspect{padding-top:19px}
  .list h2{margin-top:14px}.searchbox{margin-bottom:12px}
  .graphHead{padding-top:12px}#right #graph{max-width:435px}#right .legend{margin-bottom:12px}
- #right #replay{padding-block:11px}.resolution p{margin-top:5px}
+ #right #line{padding-block:11px}.resolution p{margin-top:5px}
 }
 @media(max-width:1230px) and (min-width:1160px){
  :root{--edge:26px;--gap:25px;--nav:245px;--flow:335px}
@@ -225,8 +211,7 @@ dialog::backdrop{background:rgba(15,20,42,.42);backdrop-filter:blur(4px)}
  .inspect #context,.inspect #jump{max-width:500px;margin:auto}
  .ending:empty{display:none}
  .top{gap:10px}
- .tool,#hideNav,.graphHead button,.transport button:not(.play){width:40px;height:40px}
- .transport .play{height:40px;width:40px}.transport #rate{height:34px;width:42px}
+ .tool,#hideNav,.graphHead button{width:40px;height:40px}
  .plain,.solid,.quiet{min-height:40px}
  .graphHead{padding-top:11px}.legend{margin-bottom:14px}
  .toast{bottom:max(24px,env(safe-area-inset-bottom))}
@@ -263,7 +248,7 @@ dialog::backdrop{background:rgba(15,20,42,.42);backdrop-filter:blur(4px)}
  #sheetContent{padding:18px 18px 20px}
  .metrics li{gap:4px;grid-template-columns:1fr}.metrics b{font-size:17px}
  #big .graphHead{padding:10px 12px 0 19px}
- #big #replay{padding:13px 19px}#big .legend{margin-left:19px}#largeText{padding:14px 19px 18px}
+ #big #line{padding:13px 19px}#big .legend{margin-left:19px}#largeText{padding:14px 19px 18px}
  .recordNote{font-size:11.5px;gap:9px}.recordNote span+span{padding-left:9px}
 }
 @media(max-width:410px){
@@ -286,13 +271,12 @@ dialog::backdrop{background:rgba(15,20,42,.42);backdrop-filter:blur(4px)}
  .sideEnd{padding-block:4px}.sideEnd button{min-height:30px}
  #big{width:min(660px,calc(100vw - 22px))}
  #big .graphHead{padding-block:4px 0}#big #graph{max-width:340px;margin-top:-14px}
- #big .legend{margin-block:-6px 8px}#big #replay{padding-block:7px}
+ #big .legend{margin-block:-6px 8px}#big #line{padding-block:7px}
 }
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{transition:none!important;scroll-behavior:auto!important}}
 .legend .qlegend i{transform:none;border:0;border-top:1.5px dashed #9fa8c6}.legend .qlegend i:after{display:none}
 .post.focused .byline .who,.topicMeta .rootAuthor{border-radius:5px}
 #graph button:focus-visible{outline:2px solid #fff;outline-offset:7px}
-#scrub:focus-visible{outline:2px solid #b4bcff;outline-offset:1px}
 @media(max-width:395px){.rootActions{gap:10px;font-size:12.5px}.rootActions span,.rootActions button{gap:5px}}
 @media(max-width:355px){.rootActions .metaDivider{display:none}.rootActions{justify-content:space-between;gap:4px}.rootActions .ic{height:14px;width:14px}}
 @media(min-width:971px) and (max-height:797px){.post{padding-block:11px}.comments{--head:28px}.fold{top:53px}.rootActions{margin:11px 0 14px}.byline{margin-bottom:4px}.family>.post:before{top:51px}}

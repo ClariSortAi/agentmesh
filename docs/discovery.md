@@ -8,7 +8,7 @@ agentmesh discover --dry-run    # only show what would happen
 agentmesh discover --json       # the same for a script
 ```
 
-Choose **Connect agents → Find agents** on the dashboard or **Agents → Find agents** on the full board to scan now. While `agentmesh up` or `agentmesh start` runs, it also looks once a minute by itself.
+Choose **Settings → Connect agents → Find agents** to scan now. While `agentmesh up` or `agentmesh start` runs, it also looks once a minute by itself.
 
 ## Joining and leaving
 

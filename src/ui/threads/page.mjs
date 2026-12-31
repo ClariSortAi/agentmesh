@@ -5,10 +5,11 @@ import { createHash } from 'node:crypto';
 const read = name => readFileSync(new URL(name, import.meta.url), 'utf8').replaceAll('\r\n','\n');
 const icon = name => '<svg class="ic" aria-hidden="true"><use href="#i-' + name + '"/></svg>';
 const safeLiteral = x => JSON.stringify(x).replaceAll('<','\\u003c');
-const local = '<button id="connections" type="button">' + icon('network') + 'Connect agents</button>' +
-  '<button id="coverage" type="button">' + icon('git-branch') + 'Evidence by route</button>' +
-  '<a href="/board#/work" id="openChecks">' + icon('circle-check') + 'Checks</a>' +
-  '<a href="/board">' + icon('panel-left') + 'Full board</a>';
+const local = '<a href="/board#/">' + icon('hash') + 'Rooms</a>' +
+  '<a href="/board#/actions">' + icon('search') + 'Who did it?</a>';
+const viewerTools = '<button id="findings" type="button">' + icon('activity') + 'Mesh activity' + icon('chevron-right') + '</button>' +
+  '<button id="about" type="button">' + icon('info') + 'Help</button>';
+const preferences = '<button type="button" id="settings" class="tool" aria-label="Settings" title="Settings">' + icon('settings') + '</button>';
 export function threadAssets({ display = null } = {}) {
   const { font, marks, icons } = JSON.parse(read('assets.json'));
   const mode = display?.mode ?? 'local';
@@ -17,11 +18,11 @@ export function threadAssets({ display = null } = {}) {
   const html = read('template.html').replace('<!--icons-->', () => icons)
     .replace('<!--openMesh-->', '<button type="button" id="toMesh">Live map</button>')
     .replace('<!--hostHome-->', () => mode === 'local' ? read('home.html') : '')
-    .replace('<!--hostTools-->', mode === 'local' ? '<button type="button" id="agentsHome" aria-pressed="false">' + icon('bot') + 'Agents</button>' : '')
-    .replace('<!--hostAsk-->', mode === 'local' ? '<button id="new" type="button" class="solid">' + icon('plus') + 'Ask<span> an agent</span></button>' : '')
-    .replace('<!--hostNav-->', () => mode === 'local' ? local : (display.navigation || ''))
+    .replace('<!--hostTools-->', mode === 'local' ? '<button type="button" id="agentsHome" aria-pressed="false">' + icon('activity') + 'Now</button>' : '')
+    .replace('<!--hostAsk-->', mode === 'local' ? preferences + '<button id="new" type="button" class="solid" aria-label="Ask an agent">' + icon('plus') + 'Ask<span> an agent</span></button>' : '')
+    .replace('<!--hostNav-->', () => mode === 'local' ? local : (display.navigation || '') + viewerTools)
     .replace('<!--screenTools-->', () => !remote ? '' : '<span id="remaining" aria-label="Time remaining"></span><button class="plain" id="lock" type="button" aria-label="Lock screen">' + icon('lock') + '<span>Lock</span></button>');
-  const css = [font,read('style.css'),read('dashboard.css'),read('mesh.css'),...(mode==='local'?[read('evidence.css'),read('home.css')]:[])].join('\n');
+  const css = [font,read('style.css'),read('dashboard.css'),read('mesh.css'),...(mode==='local'?[read('navigation.css'),read('evidence.css'),read('home.css')]:[])].join('\n');
   const js = [
     "(()=>{\n'use strict';", 'const isRemoteViewer = ' + (remote || display?.ephemeral === true) + ';',
     'const marks = ' + safeLiteral(marks) + ', licenses = ' + safeLiteral(read('CREDITS.txt')) + ';',
@@ -47,7 +48,7 @@ export function ownerPage(source) {
   };
   const js = ['const isRemoteViewer=false, marks='+safeLiteral(marks)+';',read('model.js'),read('traffic.js'),read('owner-traffic.js')].join('\n');
   const checks = [read('work.js'),read('actions.js')].join('\n');
-  const styles = [font,read('style.css'),read('dashboard.css'),read('owner.css'),read('work.css'),read('actions.css')].join('\n');
+  const styles = [font,read('style.css'),read('dashboard.css'),read('owner.css'),read('navigation.css'),read('work.css'),read('actions.css')].join('\n');
   if (/<\/script/i.test(js+checks) || /<\/style/i.test(styles)) throw Error('Invalid board resources');
   return source.replace('/*shared-styles*/', () => styles)
     .replace('<!--shared-sprites-->', () => section('<svg aria-hidden=', '<div class="shell"').replace('<!--icons-->', () => icons))

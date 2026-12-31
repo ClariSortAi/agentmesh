@@ -7,6 +7,7 @@ function showStatus() {
   const healthy=feedHealthy();
   $('light').className=healthy?'light':'light off';
   pressed($('live'),meshOpen());
+  pressed($('threadsView'),!meshOpen()&&!currentHost.atHome?.());
   $('status').textContent='Live map';
   label($('live'),(healthy?'Live map':'Live map · Reconnecting')+(frame?' · Last check '+moment(frame.checked):''));
   meshStatus(healthy);
@@ -112,6 +113,7 @@ function receive(view) {
     if(requested==='live'||(viewerHome&&!requested)){
       openMesh({refresh:false});return;
     }
+    if(requested==='history'&&currentHost.navigate?.(requested))return;
     if(requested && requested!=='threads') {
       if(!selectTopic(requested,{remember:false}) && !isRemoteViewer){unfollow();showStart(true);}
     }
@@ -140,19 +142,17 @@ function receive(view) {
       if(backlog.length>10)backlog=backlog.slice(-10);
       if(!liveTimer)nextLiveStep();
     } else {
-      // Keep a selected, pending request on its own newest receipt. Scrubbing
-      // away from the end still holds the chosen event in place.
-      const watch=!running&&story&&isEnd()&&followReceipt(story.record);
+      // Follow the latest receipt unless a previous event is selected.
+      const watch=story&&isEnd()&&followReceipt(story.record);
       if(!following)incoming+=added.filter(e=>!watch||e.key!==active).length;
       const record=list.find(t=>t.id===active);
       if(story && !record) {
         if(following&&list.length)selectTopic(rootKey(list[0].g),{keepLive:true,remember:false});
         else showStart(!following);
       } else if(record && storySignature(record.g)!==currentSignature) {
-        const prior=curr().id,wasEnd=isEnd(),playing=running;
+        const prior=curr().id,wasEnd=isEnd();
         const dest=toStory(record).events.findIndex(e=>e.id===prior);
         selectTopic(active,{keepLive:following,remember:false,step:(following||watch)&&wasEnd?undefined:Math.max(0,dest),scroll:false,animate:!!watch&&!document.hidden&&!reduce.matches});
-        if(playing && !isEnd())go(idx,{play:true,animate:false});
       } else if(!story&&following&&list.length)selectTopic(rootKey(list[0].g),{keepLive:true,remember:false});
     }
   }
@@ -170,19 +170,18 @@ function lost() {
   }
 }
 function clearDisplay() {
-  // No old data, active replay, open dialog or saved session survives a lock.
-  pauseAll();stopLiveSteps();clearTimeout(toastTimer);clearMesh();
+  // No old data, open dialog or saved session survives a lock.
+  halt();stopLiveSteps();clearTimeout(toastTimer);clearMesh();
   if($('big').open)$('big').close();
   if($('sheet').open)$('sheet').close();
-  for(const id of ['graph','ticks','line','root','messages','ending','context','jump','list','sheetContent','largeText','sr','dialogTitle','start','target','source','toast','crumbName','clock','catchup','replies','foldAll','total','numSaved','legend','remaining'])$(id)?.replaceChildren();
-  $('toast').hidden=true;$('catchup').hidden=true;$('scrub').removeAttribute('aria-valuetext');
-  $('scrub').value=0;$('scrub').max=0;$('fill').style.width='0%';
+  for(const id of ['graph','line','root','messages','ending','context','jump','list','sheetContent','largeText','sr','dialogTitle','start','target','source','toast','crumbName','catchup','replies','foldAll','total','numSaved','legend','remaining'])$(id)?.replaceChildren();
+  $('toast').hidden=true;$('catchup').hidden=true;
   saved.clear();fold.clear();tab='all';active='';story=null;selected=null;frame=null;online=false;
   list=[];lastGood=0;incoming=0;lastActors='';currentSignature='';following=true;idx=0;lastListDraw=0;
-  $('scrub').disabled=false;$('article').hidden=true;$('right').hidden=true;
+  $('article').hidden=true;$('right').hidden=true;
   clearFilters();updateFilters();navState(!compact.matches);setTraffic(true);
   label($('live'),'Open live map');pressed($('live'),false);
-  $('status').textContent='Live map';$('light').className='light off';$('crumbLabel').textContent='Threads';
+  $('status').textContent='Live map';$('light').className='light off';$('crumbLabel').textContent='Conversations';
   saveState();
   document.title=isRemoteViewer?'Remote viewer · AgentMesh':'AgentMesh';
 }

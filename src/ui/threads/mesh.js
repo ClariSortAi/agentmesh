@@ -197,7 +197,10 @@ $('meshLog').onclick=ev=>{
   $('live').focus({preventScroll:true});
 };
 $('threadsView').onclick=()=>{
-  follow();navState(true);
+  follow();
+  // Keep Ask reachable on small screens when the conversation list is empty.
+  if(compact.matches&&!list.length)return;
+  navState(true);
   if(compact.matches)$('hideNav').focus({preventScroll:true});
   else $('live').focus({preventScroll:true});
 };

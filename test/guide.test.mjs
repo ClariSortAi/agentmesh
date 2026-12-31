@@ -96,9 +96,11 @@ test('the packaged thread views follow recorded exchanges and keep sending local
     }
     assert.match(html, />Live map</);
     assert.match(html, /id="history"/);
-    assert.match(html, /id="scrub"/);
+    assert.doesNotMatch(html+js,/id="(?:scrub|play|rate|replay|latestExchange)"|togglePlay|Full board/);
+    for(const id of ['meshCount','meshState','meshLatest','meshSync','line','historyFilters'])
+      assert.ok(html.includes('id="'+id+'"'), mode + ' is missing ' + id);
     if (mode==='local') {
-      for (const id of ['agentsHome','agentList','agentFilter','firstReply','new']) assert.ok(html.includes('id="'+id+'"'));
+      for (const id of ['agentsHome','agentList','agentFilter','firstReply','new','settings']) assert.ok(html.includes('id="'+id+'"'));
       assert.match(js,/agent_ask/);assert.match(js,/agent_answer/);
       assert.match(js,/\/api\/route/);assert.match(js,/\/api\/ask/);
       assert.doesNotMatch(js,/forum_send|agentmesh send|AGENTMESH_AGENT=/);

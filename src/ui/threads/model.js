@@ -73,7 +73,7 @@ const readStorage = () => {
     return Array.isArray(ids) ? ids.filter(x => typeof x === 'string') : [];
   } catch (err) { console.warn('AgentMesh could not read saved threads', err.name); return []; }
 };
-let active = '', story = null, idx = 0, running = false, speed = 1, tab = 'all', following = true;
+let active = '', story = null, idx = 0, tab = 'all', following = true;
 let frame = null, list = [], selected = null, lastGood = 0, online = false, incoming = 0;
 const fold = new Set(), saved = new Set(readStorage());
 const curr = () => story.events[idx];
@@ -152,7 +152,7 @@ function explain(g, step) {
     release_blocked: ['Release blocked','A release check stopped publication.','The worker’s edits are preserved. Ask the requesting agent for the failed check.','fail'],
     release_unconfirmed: ['Live status unknown','The publisher could not confirm the live result.','Verify the production destination before taking another action.','hold'],
     diff_ready: ['Changes ready',worker+' returned a local change for review.','The worker captured a Git diff. Publication is a separate step.','ok'],
-    input_required: ['Needs input',worker+' needs an answer or permission to continue.','The task is paused. Check the owner board on the computer.','hold'],
+    input_required: ['Needs input',worker+' needs an answer or permission to continue.','The task is paused. Open Now on the hub computer.','hold'],
     approved: ['Approved','The owner approved this step.','The approval applies to this task revision.','ok'],
     replied: ['Input supplied','A response was added to this task.','The task can proceed with the additional input.'],
     retried: ['Queued again','The earlier worker stopped. The task was queued again.','Only the current attempt can settle the task.','hold'],

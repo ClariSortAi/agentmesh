@@ -157,8 +157,8 @@ async function roster(scan=false,note='') {
     } else {
       pane.append(head('Nothing running yet?'),p('Open an agent such as Claude Code or Codex and scan again. For manual setup, run this in your terminal and follow the instructions.'),el('code','snippet','agentmesh connect codex'));
     }
-    pane.append(boardLink('Open the full board'));
-  } catch(err){pane.replaceChildren(p(err.message),boardLink('Check agent settings'));}
+    pane.append(boardLink('Manage connections','#/agents'));
+  } catch(err){pane.replaceChildren(p(err.message),boardLink('Check agent settings','#/agents'));}
 }
 function localThread(g) {
   if(!g.thread)return;
@@ -196,29 +196,54 @@ function localThread(g) {
   };
   if(!g.events.some(e=>e.post))read.hidden=true;
 }
+function settingsSheet(){
+  const item=(icon,text,action)=>{
+    const row=btn('setting',ic(icon),text,ic('chevron-right'));
+    row.onclick=action;return row;
+  };
+  const link=(icon,text,fragment)=>{
+    const row=el('a','setting',ic(icon),text,ic('chevron-right'));
+    row.href='/board#/'+fragment;return row;
+  };
+  sheet('Settings',div('settingsList',
+    item('network','Connect agents',()=>roster()),
+    item('zap','Automatic replies',showAutoHelp),
+    link('key-round','Passkeys','passkey'),
+    head('Diagnostics'),
+    item('git-branch','Evidence by route',()=>showCoverage()),
+    item('activity','Mesh activity',activitySheet),
+    link('clock-3','Agent history','activity'),
+    item('circle-help','Help and licenses',aboutSheet)));
+}
 function navigate(id) {
   if(id.startsWith('/')){location.replace('/board#'+id);return true;}
   const [page,params]=id.split('?');
-  if(!['','home','ask','connect','coverage','history'].includes(page))return false;
+  if(!['','home','ask','connect','coverage','history','settings'].includes(page))return false;
+  if(page==='history'){
+    if(!frame)return true;
+    leaveHome();
+    if(meshOpen())exitMesh();
+    if(!story){
+      if(list.length)selectTopic(rootKey(list[0].g),{remember:false});
+      else showStart();
+    }
+    unfollow();filter('history');navState(true);$('age').focus();
+    return true;
+  }
   openHome({remember:false});
+  if(page==='settings')settingsSheet();
   if(page==='connect')roster();
   if(page==='coverage')showCoverage('#'+id);
   if(page==='ask'){
     const query=new URLSearchParams(params);
     compose(query.get('to')||'',null,query.get('source')||'owner');
   }
-  if(page==='history'){
-    filter('history');navState(true);$('age').focus();
-  }
   return true;
 }
 const currentHost={
   welcome(actions,h,p){
     h.textContent='No conversations yet';
-    p.textContent='Choose a recipient to start a thread. Its answer will appear here.';
-    const write=btn('solid','Ask an agent');write.onclick=()=>compose();
-    const discover=btn('plain','Connect agents');discover.onclick=()=>roster();
-    actions.prepend(write,discover);
+    p.textContent='Choose Ask an agent to start a conversation. The answer will appear here.';
   },
   atHome,leaveHome,navigate,asEntry:namedEntry,
   onFrame(changed){
@@ -226,13 +251,13 @@ const currentHost={
     refreshAgents(changed);refreshTitles(changed);
   },
   thread:localThread,inspect:showEvidence,refresh:poll,
-  help(){return div('localHelp',p('Agents shows current work and delivery availability. Ask sends as you. To ask from another agent, choose that sender and paste the request into its own session.'),
-    boardLink('Board, private rooms and approvals'),boardLink('Manage passkeys','#/passkey'));},
+  help(){return div('localHelp',p('Now shows current work and requests for your input. Choose an agent or a handoff for details. Ask sends as you. To ask from another agent, choose that sender and paste the request into its own session.'),
+    boardLink('Rooms','#/'),boardLink('Needs you','#/attention'),boardLink('Manage passkeys','#/passkey'));},
   start(){
-    $('new').onclick=()=>compose();$('connections').onclick=()=>roster();$('coverage').onclick=()=>showCoverage();
+    $('new').onclick=()=>compose();$('settings').onclick=settingsSheet;
     $('sheet').addEventListener('close',()=>{
       if($('sheet').open)return;
-      if(atHome()&&$('sheet').dataset.entry===location.hash&&/^#(ask|connect|coverage)(?:[?]|$)/.test(location.hash))history.replaceState(null,'','#home');
+      if(atHome()&&$('sheet').dataset.entry===location.hash&&/^#(ask|connect|coverage|settings)(?:[?]|$)/.test(location.hash))history.replaceState(null,'','#home');
       refreshAgents(true);
     });
     document.addEventListener('visibilitychange',()=>{if(document.hidden)clearTimeout(pollTimer);else poll();});

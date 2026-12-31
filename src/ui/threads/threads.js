@@ -12,6 +12,7 @@ function filteredEntries() {
     const g = e.g;
     if (tab === 'history') {
       if (selectedState && !selectedState.has(g.state)) return false;
+      if ($('outcome').value==='checks' && g.type!=='work') return false;
       if ($('outcome').value==='sources' && !sourceCount(g)) return false;
       if ($('outcome').value==='verified' && (g.type!=='work' || g.state!=='verified')) return false;
       const since = age ? frame.checked - age * 86400000 : 0;
@@ -95,7 +96,7 @@ function saveState() {
 }
 function updateHead() {
   $('crumbName').textContent=selected?.title||'Get started';
-  $('crumbLabel').textContent = tab==='history'?'History':tab==='saved'?'Saved':'Threads';
+  $('crumbLabel').textContent = tab==='history'?'History':tab==='saved'?'Saved':'Conversations';
   for (const id of ['mobileMap','toggleRight','save']) $(id).hidden = !story;
   document.title=(selected?.title ? selected.title+' · ' : '')+(isRemoteViewer?'Remote viewer · ':'')+'AgentMesh';
   saveState();

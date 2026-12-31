@@ -116,9 +116,10 @@ test('agents home and conversations share a strict policy and self-contained cli
   assert.match(html, /Connect your first agent/);
   assert.match(html, /id="agentsHome"/);
   assert.match(html, /id="agentList"/);
-  assert.match(html, /id="autoHelp"/);
+  assert.match(html, /id="settings"/);
+  assert.doesNotMatch(html,/id="(?:autoHelp|latestExchange|agentScope|openChecks|replay|scrub)"|class="agentAsk"|Full board/);
   assert.match(html, /\/api\/conversations/);
-  assert.match(html, /href="\/board"/);
+  assert.match(html, /href="\/board#\/"/);
   const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
   assert.equal(scripts.length, 1);
   new Script(scripts[0][1]);
@@ -140,27 +141,42 @@ const inspectDashboard = (dir,base,inspect) => boardDom(dashboardBrowser,[
   '--no-default-browser-check','--no-proxy-server','--user-data-dir='+join(dir,'browser')
 ],base,inspect);
 
+test('opening empty Conversations leaves the primary action reachable on a compact screen',dashboardOptions,async t=>{
+  const {base,dir}=await board(t);
+  const result=await inspectDashboard(dir,base,async()=>{
+    const q=s=>document.querySelector(s);
+    for(let n=0;!q('#welcomeAgents')&&n<180;n++)await new Promise(resolve=>setTimeout(resolve,40));
+    q('#threadsView').click();
+    const action=q('#new'),r=action.getBoundingClientRect();
+    return {reachable:action.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)),
+      title:q('#startTitle').textContent,blocked:q('#workspace').inert};
+  });
+  assert.deepEqual(result,{reachable:true,title:'No conversations yet',blocked:false});
+});
+
 test('home keeps the original direction when the recipient returns a cancellation', dashboardOptions, async t => {
   const {db,base,dir}=await board(t);
   const task=delegate(db,'alpha',{target:'beta',prompt:'Inspect the selected revision.'});
   cancel(db,'beta',{id:task.task_id});
   const result=await inspectDashboard(dir,base,async()=>{
-    const preview=document.querySelector('#latestExchange');
-    for(let n=0;preview.hidden&&n<150;n++)await new Promise(resolve=>setTimeout(resolve,40));
-    const legs=[...preview.querySelectorAll('.exchangeLeg')].map(row=>({
-      agents:[...row.querySelectorAll('.exchangePeer')].map(x=>x.textContent),
-      outcome:row.querySelector('.exchangeResult').textContent,
-      answer:row.classList.contains('inbound')
-    }));
+    const current=()=>document.querySelector('#recent [data-state=canceled]');
+    for(let n=0;!current()&&n<150;n++)await new Promise(resolve=>setTimeout(resolve,40));
+    const row=current();
+    const agents=[...row.querySelectorAll('.pair span:not(.sr)')].map(x=>x.textContent);
+    const outcome=row.querySelector('.agentState span').textContent;
     const search=document.querySelector('#agentFilter');
     search.value='no-match';search.dispatchEvent(new Event('input'));
-    return {legs,empty:document.querySelector('#agentList > [role=listitem] .plain')?.textContent};
+    const empty=document.querySelector('#agentList .plain');
+    empty.click();current().querySelector('button').click();
+    return {agents,outcome,empty:empty.textContent,selected:document.querySelector('#line').textContent,
+      thread:location.hash,decision:document.querySelector('.decision h3').textContent};
   });
-  assert.deepEqual(result.legs,[
-    {agents:['alpha','beta'],outcome:'Sent',answer:false},
-    {agents:['beta','alpha'],outcome:'Canceled',answer:false}
-  ]);
-  assert.equal(result.empty,'Show all agents');
+  assert.deepEqual(result.agents,['alpha','beta']);
+  assert.equal(result.outcome,'Canceled');
+  assert.equal(result.empty,'Clear search');
+  assert.match(result.thread,/^#t[\da-f]{24}$/);
+  assert.match(result.decision,/cancel/i);
+  assert.doesNotMatch(result.selected,/replied|answered/i);
 });
 
 test('home ranks working sessions across families by displayed activity and follows live changes', dashboardOptions, async t => {
@@ -195,23 +211,106 @@ test('home ranks working sessions across families by displayed activity and foll
     await until(()=>names().includes('claude-project'));
     const first=names();
     const active=[...document.querySelectorAll('.agentState.working time')].map(t=>Date.parse(t.dateTime));
-    q('#expandAgents').click();const expanded=names();
-    q('#expandAgents').click();
-    q('[data-home-focus="filter:working"]').click();
-    const working=names();
-    q('[data-agent=claude-project] .agentIdentity').focus();
+    const search=value=>{q('#agentFilter').value=value;q('#agentFilter').dispatchEvent(new Event('input'));};
+    search('claude');const expanded=names();search('');
+    q('[data-agent=claude-project] button').focus();
     const response=await fetch('/api/discover',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
     if(!response.ok)throw Error('Could not refresh the isolated roster');
     await until(()=>names()[0]==='codex');
-    return {first,active,expanded,working,after:names(),focus:document.activeElement.dataset.homeFocus};
+    return {first,active,expanded,after:names(),focus:document.activeElement.dataset.homeFocus};
   });
   const working=['claude-project','codex','claude-review'];
-  assert.deepEqual(result.working,working);
+  assert.deepEqual(result.first,working,'inactive sessions stay folded, even with a fresh worker heartbeat');
   assert.deepEqual(result.active,[16,36,51].map(age=>now-age*1000));
-  assert.deepEqual(result.first,[...working,'beta','grok','claude-code','alpha']);
-  assert.deepEqual(result.expanded,[...working,'beta','grok','claude-code','claude-older','alpha']);
+  assert.deepEqual(result.expanded,['claude-project','claude-review','claude-code','claude-older']);
   assert.deepEqual(result.after,['codex','claude-project','claude-review']);
-  assert.equal(result.focus,'profile:claude-project');
+  assert.equal(result.focus,'agent:claude-project');
+});
+
+test('Now links pending decisions to the exact task or evidence without opening private content', dashboardOptions, async t=>{
+  const {db,base,dir,send,signIn}=await board(t);
+  await signIn();
+  const approval=delegate(db,'alpha',{target:'beta',prompt:'Approval text stays in the room',tier:2});
+  const peer={me:'beta',...connection()}, project='Project';
+  const {route}=workCall(db,peer,'work_join',{project,label:'Window 2'});
+  const {work}=await send('/api/work',{operation:'open',data:{mode:'session',target:'beta',route,project,version:'A',
+    title:'Protected review title',question:'Ready?',criterion:'Include a source',idempotency_key:'review decision'}});
+  workCall(db,peer,'work_update',{id:work.id,expected_revision:1,action:'accept'});
+  workCall(db,peer,'work_update',{id:work.id,expected_revision:2,action:'answer',note:'Yes',evidence:'Entry 82'});
+  const result=await inspectDashboard(dir,base,async()=>{
+    const q=s=>document.querySelector(s);
+    for(let n=0;n<180 && (!q('#needsYou a')||!q('#list [data-pick]'));n++)
+      await new Promise(resolve=>setTimeout(resolve,40));
+    const links=Object.fromEntries([...document.querySelectorAll('#needsYou a')].map(a=>[
+      a.querySelector('.currentWork').textContent,a.getAttribute('href')]));
+    const home=q('#home').innerText,duplicate=!!q('#awaiting,#stopped');
+    q('#settings').click();
+    const settings=q('#sheetContent').innerText;
+    q('#close').click();q('#threadsView').click();
+    q('#history').click();q('#outcome').value='checks';q('#outcome').dispatchEvent(new Event('change',{bubbles:true}));
+    const filtered=[...document.querySelectorAll('#list [data-pick]')].map(b=>b.dataset.pick);
+    return {links,home,duplicate,settings,filtered};
+  });
+  assert.deepEqual(result.links,{'Review approval':'/board#/t/'+approval.thread_id,'Review answer':'/board#/work/'+work.id});
+  assert.doesNotMatch(result.home,/Approval text stays|Protected review title|Entry 82/);
+  assert.equal(result.duplicate,false);
+  assert.match(result.settings,/Connect agents[\s\S]*Automatic replies[\s\S]*Evidence by route/);
+  assert.deepEqual(result.filtered,['m'+work.id]);
+  assert.equal(workCall(db,peer,'work_status',{id:work.id}).work.state,'answered');
+});
+
+test('Now, the 15-participant live map and Conversations share stored receipts without a player',dashboardOptions,async t=>{
+  const {db,base,dir}=await board(t);
+  for(let i=1;i<=14;i++){
+    const request=post(db,'alpha',{to:'peer-'+i,title:'Review '+i,body:'Review this change'});
+    post(db,'peer-'+i,{to:'alpha',re:request.id,body:'Reviewed'});
+  }
+  const result=await inspectDashboard(dir,base,async()=>{
+    const q=s=>document.querySelector(s),count=s=>document.querySelectorAll(s).length;
+    for(let n=0;n<180 && !q('#recent button.feedRow');n++)await new Promise(resolve=>setTimeout(resolve,40));
+    const folded=count('#recent .feedRow');
+    q('#recent .disclose').click();const expanded=count('#recent .feedRow');
+    q('#live').click();
+    const map={count:q('#meshCount').textContent,state:q('#meshState').textContent,
+      members:count('#meshRoutes [data-member]'),routes:count('#meshRoutes .netArc'),
+      directions:!!q('.netArc[data-from=alpha][data-to=peer-14]')&&!!q('.netArc.answer[data-from=peer-14][data-to=alpha]')};
+    q('[data-member=peer-14]').click();
+    const focus=q('#meshHeading').textContent;
+    const event=q('#meshLog [data-thread]'),id=event.dataset.thread;
+    event.click();
+    const linked=location.hash==='#'+id&&!q('#main').hidden&&q('#mesh').hidden;
+    const current=q('#line').textContent;
+    q('#root [data-step]').click();
+    const first=q('#line').textContent;
+    q('#toMesh').click();const restored=!q('#mesh').hidden;
+    q('#agentsHome').click();
+    return {folded,expanded,map,focus,linked,current,first,restored,home:!q('#home').hidden,player:!!q('#play,#scrub')};
+  });
+  assert.deepEqual(result,{folded:4,expanded:14,map:{count:'15 participants',state:'Connected',members:15,
+    routes:28,directions:true},focus:'peer-14',linked:true,current:'peer-14alpha',first:'alphapeer-14',
+    restored:true,home:true,player:false});
+});
+
+test('Now keeps a forwarded request separate from the reply on its original parent',dashboardOptions,async t=>{
+  const {db,base,dir}=await board(t);
+  const copy=post(db,'alpha',{to:'gamma',title:'Daily check-in',body:'For your information.'});
+  db.prepare('UPDATE messages SET at=? WHERE id=?').run(Date.now()-7200000,copy.id);
+  const first=post(db,'alpha',{to:'beta',title:'Review',body:'Inspect the revision.'});
+  const handoff=post(db,'beta',{to:'gamma',re:first.id,body:'Can you check too?'});
+  post(db,'beta',{to:'alpha',re:first.id,body:'Reviewed.'});
+  const result=await inspectDashboard(dir,base,async()=>{
+    const q=s=>document.querySelector(s);
+    for(let n=0;n<150&&!q('#awaiting button.feedRow');n++)await new Promise(resolve=>setTimeout(resolve,40));
+    const direction=s=>q(s+' .pair')?.textContent;
+    if(q('#stopped'))throw Error('An older unacknowledged message is not a stalled job.');
+    const routes=[direction('#awaiting'),direction('#recent')];
+    q('#awaiting button.feedRow').click();
+    const exact=q('#line').textContent;
+    q('#agentsHome').click();q('#recent button.feedRow').click();
+    return {routes,exact,answer:q('#line').textContent};
+  });
+  assert.ok(handoff.id>first.id);
+  assert.deepEqual(result,{routes:['beta to gamma','alpha to beta'],exact:'betagamma',answer:'betaalpha'});
 });
 
 test('blocked connection help keeps an unsent question in the open form only', dashboardOptions, async t => {
@@ -265,7 +364,7 @@ test('the local dashboard follows a recorded pickup and sends only a directed ow
       q(id).value=value;q(id).dispatchEvent(new Event(event,{bubbles:true}));
     };
     await until(()=>q('[data-agent=beta] .working')&&q('[data-agent=writer] .waiting'));
-    const pulse=q('#latestExchange').innerText;
+    const pulse=[q('[data-agent=writer] .agentPeer').textContent,q('[data-agent=beta] .agentPeer').textContent];
     const progress=q('#list h2')?.textContent;
     q('#new').click();await until(()=>q('#callee'));
     change('#handoffBody','Which route was selected?','input');
@@ -282,7 +381,7 @@ test('the local dashboard follows a recorded pickup and sends only a directed ow
     await until(()=>q('#localEvidence .evidenceText'));
     return {pulse,progress,needsRecipient,distinct,native,prepared,action,shown:q('#localEvidence .evidenceText').textContent};
   });
-  assert.match(result.pulse,/writer[\s\S]*beta[\s\S]*Picked up/);
+  assert.deepEqual(result.pulse,['Waiting for beta','Answering writer']);
   assert.equal(result.progress,'In progress');
   assert.ok(result.needsRecipient&&result.distinct);
   assert.equal(result.native,'Copy for writer');
@@ -344,8 +443,12 @@ test('the page runs only its own script, and text can never become markup', asyn
   const resources = html.replace(/<pre id="boardCredits">[^<]*<\/pre>/, '').replace(/'https?:'|https\?:/g, '');
   assert.doesNotMatch(resources, /https?:\/\/(?!www\.w3\.org)[a-z]/);
   assert.match(html, /id="routeBox"/);
+  assert.doesNotMatch(html,/Full board|id="(?:play|rate|scrub|replay|checksLink|peopleCount)"/);
+  for(const id of ['agentsHome','threadsView','live','settings','headerPost'])assert.ok(html.includes('id="'+id+'"'));
   assert.match(html, /id="agentList"/);
   assert.doesNotMatch(html, /id="ring"|id="wires"|#0b2fd6/);
+  const staticIds=[...html.split('<script>')[0].matchAll(/ id="([^"]+)"/g)].map(m=>m[1]);
+  assert.equal(new Set(staticIds).size,staticIds.length,'shared navigation and announcements must have distinct IDs');
   const ids = new Set([...html.matchAll(/ id="([^"]+)"/g)].map(m => m[1])), used = [...html.matchAll(/\$\('([^']+)'\)/g)].map(m => m[1]);
   assert.ok(used.length > 50);
   assert.deepEqual(used.filter(name => !ids.has(name) && name !== 'wires'), [], 'the script only looks up elements that the page has, or makes itself');
@@ -564,7 +667,7 @@ test('live traffic follows each message, including a reply and a handoff in the 
   assert.deepEqual(data.posts.map(p => [p.to, p.replyTo]), [['beta', null], [null, 'alpha'], ['gamma', null], ['beta', 'beta'], [null, null]]);
   const html = readFileSync(new URL('../src/ui/board.html', import.meta.url), 'utf8');
   const part = (start, end) => html.slice(html.indexOf(start), html.indexOf(end, html.indexOf(start)));
-  const { momentsOf, arrivals } = runInNewContext(`${part('function momentsOf(', 'const momentAt')}${part('function arrivals(', 'function applyAgents(')};({ momentsOf, arrivals })`,
+  const { momentsOf, arrivals } = runInNewContext(`${part('function momentsOf(', 'function betweenAgents(')}${part('function arrivals(', 'function applyAgents(')};({ momentsOf, arrivals })`,
     { POLL: 5000, LEAD: /^$/, plain: s => s, nameOf: s => s, toName: s => s });
   const now = Date.parse(data.to), events = momentsOf({ ...data, from: Date.parse(data.from) });
   assert.equal(arrivals([], events, null, now).length, 0, 'opening the board is not live traffic');
@@ -577,13 +680,13 @@ test('live traffic follows each message, including a reply and a handoff in the 
   assert.equal(arrivals(events, events, events[0].t, now).length, 0, 'unchanged refresh');
 });
 
-test('agent traffic keeps a simultaneous handoff, omits room and owner activity and replays each step', () => {
+test('agent activity preserves simultaneous handoffs in order and excludes broadcasts and owner traffic', () => {
   const html = readFileSync(new URL('../src/ui/board.html', import.meta.url), 'utf8');
   const part = (start, end) => html.slice(html.indexOf(start), html.indexOf(end, html.indexOf(start)));
-  const R = {}, S = {};
-  const { momentsOf, betweenAgents, currentTrip } = runInNewContext(
-    `${part('function momentsOf(', 'function focusTraffic(')}${part('const currentTrip =', 'function describeTrip(')};({ momentsOf, betweenAgents, currentTrip })`,
-    { R, S, HUMAN: OWNER, HUB: SYSTEM, LEAD: /^$/, plain: s => s, nameOf: s => s, toName: s => s });
+  const R = {};
+  const { momentsOf, betweenAgents, describeTrip } = runInNewContext(
+    `${part('function momentsOf(', 'function arrivals(')};({ momentsOf, betweenAgents, describeTrip })`,
+    { R, since:()=> 'just now', HUMAN: OWNER, HUB: SYSTEM, LEAD: /^$/, plain: s => s, nameOf: s => s, toName: s => s });
   const at = new Date().toISOString();
   const postAt = (id, from, to, thread = id) => ({ id, from, to, thread, at, text: 'Update' });
   const all = momentsOf({ from: 0, incidents: [], posts: [
@@ -595,11 +698,7 @@ test('agent traffic keeps a simultaneous handoff, omits room and owner activity 
   assert.deepEqual(Array.from(R.moments, m => [m.from, m.to, !!m.reply]), [
     ['alpha', 'beta', false], ['beta', 'alpha', true], ['beta', 'gamma', false],
   ]);
-  assert.equal(currentTrip().key, 'post:3');
-  S.at = Date.parse(at);
-  for (const event of R.moments) { R.step = event; assert.equal(currentTrip(), event); }
-  S.at = null;
-  assert.equal(currentTrip().key, 'post:3');
+  assert.equal(describeTrip(), 'beta wrote to gamma · just now');
 });
 
 test('direct requests and confirmed replies cross the board in opposite directions without posting or waking anyone', async t => {
@@ -617,7 +716,7 @@ test('direct requests and confirmed replies cross the board in opposite directio
   const html = readFileSync(new URL('../src/ui/board.html', import.meta.url), 'utf8');
   const part = (a, b) => html.slice(html.indexOf(a), html.indexOf(b, html.indexOf(a)));
   const { momentsOf, cleanTimeline, arrivals } = runInNewContext(
-    `${part('function cleanTimeline(', 'function ticks(')}${part('function momentsOf(', 'const momentAt')}${part('function arrivals(', 'function applyAgents(')};({ momentsOf, cleanTimeline, arrivals })`,
+    `${part('function cleanTimeline(', 'function ticks(')}${part('function momentsOf(', 'function betweenAgents(')}${part('function arrivals(', 'function applyAgents(')};({ momentsOf, cleanTimeline, arrivals })`,
     { SLUG: /^[a-z]+$/, POLL: 5000, nameOf: s => s });
   const moments = async () => momentsOf(cleanTimeline(await get('/api/timeline')));
   const first = await moments();
@@ -646,12 +745,24 @@ test('direct requests and confirmed replies cross the board in opposite directio
   assert.equal((await read())[0].replied, undefined, 'a partial line cannot establish a return');
 });
 
-test('traffic mode keeps both senders and recipients without adding unrelated discovered programs', () => {
-  const html = readFileSync(new URL('../src/ui/board.html', import.meta.url), 'utf8');
-  const roster = runInNewContext(html.slice(html.indexOf('function trafficRoster('), html.indexOf('function drawNodes(')) + ';trafficRoster');
-  const agents = ['a', 'a-2', 'b', 'c', 'd'].map(name => ({ name }));
-  assert.equal(roster(agents, []), agents, 'an empty window still shows the available agents');
-  assert.deepEqual(roster(agents, [{ from: 'b', to: 'c' }, { from: 'c', to: 'a' }]).map(a => a.name), ['a', 'b', 'c']);
+test('the map stays focused on participants even when discovery finds unrelated programs',dashboardOptions,async t=>{
+  const now=Date.now(),{db,base,dir,send}=await board(t,[],async()=>({
+    agents:[{pid:101,started:now-50000,at:now-6000,harness:'codex',state:'running',spot:'unrelated',
+      base:['unrelated'],label:'Other program',wanted:[],sure:true}],processes:[]
+  }));
+  await send('/api/discover',{});
+  const request=post(db,'alpha',{to:'beta',body:'Review this change'});
+  const result=await inspectDashboard(dir,base+'/#live',async()=>{
+    const q=s=>document.querySelector(s);
+    for(let n=0;n<160&&!q('#meshRoutes .netArc');n++)await new Promise(resolve=>setTimeout(resolve,40));
+    const people=[...document.querySelectorAll('#meshRoutes [data-member]')].map(b=>b.dataset.member);
+    q('#agentsHome').click();
+    const pending=q('#awaiting .feedRow');
+    if(pending)pending.click();
+    return {people,hash:location.hash};
+  });
+  assert.deepEqual(result.people.sort(),['alpha','beta']);
+  assert.equal(result.hash,'#m'+request.id);
 });
 
 test('a kickoff reaches every chosen agent once, or nobody', async t => {

@@ -31,181 +31,140 @@ async function refreshTitles(changed) {
     }
   }
 }
-const stateLabel={working:'Working',waiting:'Waiting',idle:'Idle',running:'Running',open:'Session open',silent:'Reports stopped',ended:'Closed',seen:'Last seen',said:'Last report',unknown:'No activity yet',
-  replied:'Replied',answered:'Reply on board',delivered:'Return confirmed',unconfirmed:'Reply unconfirmed',failed:'Reply failed'};
 const activeState=s=>s==='working'||s==='waiting';
-const familyOf=a=>a.program?.harness==='codex-cli'?'codex':a.program?.harness==='agy'?'antigravity':a.program?.harness||a.name;
 const ownerStatus=a=>a.ownerRoute?.status||'blocked';
 const needsConnection=a=>a.ownerRoute?.code==='unavailable'||(!!a.program&&!a.program.connected&&!a.answers&&ownerStatus(a)==='blocked');
 const isClosed=a=>!!a.program?.ended||a.now?.state==='ended';
+const discoveredOnly=a=>a.program&&!a.program.connected&&needsConnection(a)&&!activeState(a.now?.state);
 const rankRoute=a=>['automatic','queued','check-in','blocked'].indexOf(ownerStatus(a));
 const orderAgents=(a,b)=>rankRoute(a)-rankRoute(b)||nameOf(a.name).localeCompare(nameOf(b.name),undefined,{numeric:true});
-// A worker heartbeat reports availability, not activity. Use the same clock
-// for both the time on the row and its place in the list.
+// Worker heartbeats show availability. Always sort by the activity clock shown on the row.
 function homeTime(a){
   const now=a.now;
   const heartbeat=now?.from==='check'&&['silent','seen'].includes(now.state);
   const contact=a.lastSeen!==a.workerHeartbeat?a.lastSeen:null;
   return Date.parse((!heartbeat&&now?.at)||contact)||0;
 }
-const activityFirst=(a,b)=>Number(activeState(b.now?.state))-Number(activeState(a.now?.state))||
-  homeTime(b)-homeTime(a)||Number(b.now?.state==='working')-Number(a.now?.state==='working')||
-  a.name.localeCompare(b.name,undefined,{numeric:true});
-const views=[
-  ['all','All',()=>true],
-  ['working','Working',a=>a.now?.state==='working'],
-  ['waiting','Waiting',a=>a.now?.state==='waiting'],
-  ['automatic','Automatic',a=>['automatic','queued'].includes(ownerStatus(a))]
-];
-let rosterData=null,rosterAt=0,rosterPending=false,rosterFailed=false,rosterDigest='',agentView='all',includeClosed=false;
-const expandedFamilies=new Set();
+const activityFirst=(a,b)=>homeTime(b)-homeTime(a)||Number(b.now?.state==='working')-Number(a.now?.state==='working')||a.name.localeCompare(b.name,undefined,{numeric:true});
+let rosterData=null,rosterAt=0,rosterPending=false,rosterFailed=false,rosterDigest='';
+let attention=null,attentionPending=false,attentionFailed=false;
+const expandedSections=new Set();
+
 function openHome({remember=true}={}) {
   if($('big').open)$('big').close();
   if(meshOpen())exitMesh();
-  pauseAll();stopLiveSteps();following=false;incoming=0;active='';story=null;selected=null;
+  halt();stopLiveSteps();following=false;incoming=0;active='';story=null;selected=null;
   $('home').hidden=false;$('main').hidden=true;
   $('shell').classList.add('showHome');
   if(remember)history.replaceState(null,'','#home');
-  if(compact.matches)navState(false);
+  navState(false);
   pressed($('agentsHome'),true);
-  document.title='Agents · AgentMesh';
-  drawList();showStatus();refreshAgents(true);
+  document.title='Now · AgentMesh';
+  drawList();showStatus();renderAgents();refreshAgents(true);
 }
 function leaveHome(){
   if(!atHome())return;
   $('home').hidden=true;$('main').hidden=false;
   $('shell').classList.remove('showHome');
-  pressed($('agentsHome'),false);
+  pressed($('agentsHome'),false);navState(!compact.matches);
+}
+function homeStatus(){
+  const status=$('agentSync');
+  status.textContent=rosterFailed?(rosterAt?'Agent updates paused · Last check '+moment(rosterAt):'Waiting for the hub'):
+    attentionFailed?'Could not check for requests that need you.':rosterAt?'':'Checking the hub…';
+  status.classList.toggle('offline',rosterFailed||attentionFailed);
+}
+// Only real owner decisions and checks requesting review belong here. Ignore
+// advisory findings, agent prompts, evidence, and private room text.
+function ownerActions({tasks,checks}){
+  const items=tasks.filter(t=>t.waiting_for).map(t=>({
+    id:'task:'+t.task_id,agent:t.target,at:Date.parse(t.updated_at),thread:t.thread_id,
+    link:'#/t/'+t.thread_id,action:t.waiting_for.kind==='approval'?'Review approval':'Answer question'
+  }));
+  const total=items.length+(checks?.review||0);
+  for(const w of checks?.items||[])items.push({
+    id:'check:'+w.id,agent:w.target,at:w.updated,thread:w.id,link:'#/work/'+w.id,
+    action:({answered:'Review answer',received:'Verify evidence',blocked:'Review blocked check'})[w.state]||'Review pending check'
+  });
+  return {items:items.sort((a,b)=>b.at-a.at),total};
+}
+async function refreshAttention(){
+  if(attentionPending)return;
+  attentionPending=true;
+  try{
+    const next=ownerActions(await api('/api/attention',undefined,false));
+    if(attentionFailed||JSON.stringify(attention)!==JSON.stringify(next)){
+      attentionFailed=false;attention=next;renderAgents();
+    }
+  }catch{
+    if(!attentionFailed){attentionFailed=true;attention=null;renderAgents();}
+  }finally{attentionPending=false;homeStatus();}
 }
 function refreshAgents(force=false) {
   if((!atHome()&&rosterAt)||rosterPending||(!force&&Date.now()-rosterAt<4000))return;
+  if(atHome())refreshAttention();
   rosterPending=true;
   api('/api/agents',undefined,false).then(data=>{
     if(!Array.isArray(data.agents))throw Error('Agent list unavailable.');
     data.agents=data.agents.filter(a=>a.name!=='owner'&&a.name!=='agentmesh');
-    const first=!rosterAt;
+    const first=!rosterAt,restored=rosterFailed;
     rosterData=data;rosterAt=Date.now();rosterFailed=false;
     noteHarnesses(data.agents.map(a=>a.harness==='native-antigravity'?{...a,harness:'agy'}:a));
     if(first&&frame){drawList();if(meshOpen())drawMesh();else if(story)graph(false);}
-    const digest=JSON.stringify([data.setup,data.agents.map(a=>[a.name,a.now,a.ownerRoute,a.program,a.lastSeen]),Math.floor(rosterAt/30000)]);
-    if(force||digest!==rosterDigest){rosterDigest=digest;renderAgents();}
+    const digest=JSON.stringify([data.setup,data.agents.map(a=>[a.name,a.now,a.ownerRoute,a.program,a.lastSeen,a.health]),Math.floor(rosterAt/30000)]);
+    if(force||restored||digest!==rosterDigest){rosterDigest=digest;renderAgents();}
     else for(const t of $('agentList').querySelectorAll('time'))t.textContent=ago(Date.parse(t.dateTime));
-    $('agentSync').className='';
-    $('agentSync').textContent='Updated '+moment(rosterAt);
   }).catch(err=>{
     console.warn('AgentMesh agent refresh failed',err.name);
     if(!rosterFailed){rosterFailed=true;renderAgents();}
-    $('agentSync').className='offline';
-    $('agentSync').textContent=rosterAt?'Updates paused · Last check '+moment(rosterAt):'Waiting for the hub';
-  }).finally(()=>{rosterPending=false;});
+  }).finally(()=>{rosterPending=false;homeStatus();});
 }
 function showAutoHelp(){
   const find=btn('plain','Connect agents');find.onclick=()=>roster();
   sheet('Automatic replies',
-    p('Automatic starts a worker when the request arrives. If the worker is busy or cooling down, you can queue a request. Check-in leaves the question in the recipient’s inbox.'),
-    head('Enable automatic replies'),
+    p('Automatic sends your question to a listening session or a worker. Busy agents can queue requests. Check-in leaves the question in the recipient’s inbox.'),
+    head('Enable local workers'),
     p('Let supported, signed-in agents answer in read-only mode. Replies use your model quota. Stop the hub when it’s idle, then run this in a terminal.'),
     el('code','snippet','agentmesh up --auto-reply'),
-    p('Check the delivery label beside each agent before sending. A worker can answer for its own address. A separate session may still need to check in.'),find);
+    p('Choose a recipient in Ask to see how your request will reach it. A worker can answer for its own address. A separate session may still need to check in.'),find);
 }
-function isLiveRequest(g){
-  // Picking up a message does not update the CLI's activity report. A real
-  // pickup overrides old idle metadata until a reply or terminal receipt.
-  return frame.checked-g.updated<3600000&&(g.state==='working'||(g.type==='post'&&g.state==='picked'));
-}
-function lastReceipt(a,entry){
-  const g=entry?.g;
-  if(g?.type!=='post'||activeState(a.now?.state)||g.updated<=homeTime(a))return;
-  const first=g.events[0],sender=first.from===a.name;
-  if(!['answered','delivered','unconfirmed','failed'].includes(g.state))return;
-  const replied=returned.has(g.state),other=sender?first.to:first.from;
-  // Later comments on this thread are not evidence of another answer.
-  const answer=e=>e.kind==='reply'&&e.parent===first.k&&e.from===first.to&&e.to===first.from;
-  const receipt=sender&&g.state==='delivered'
-    ?g.events.findLast(e=>e.kind==='received'&&e.from===first.from&&g.events.some(r=>answer(r)&&r.k===e.parent))
-    :g.events.findLast(e=>replied?answer(e):e.kind===g.state&&e.parent===first.k);
-  if(!receipt||receipt.at<=homeTime(a))return;
-  const at=new Date(receipt.at).toISOString();
-  const direction=(sender===replied?'From ':'To ')+nameOf(other);
-  return {state:!sender&&replied?'replied':g.state,at,receipt:true,doing:direction+' · #'+first.post};
-}
-function activityFor(agents){
-  const work=new Map(),latest=new Map();
+// A forum thread can hold several independent requests. Only a return to
+// the exact sender on the exact parent settles that leg. Keep the original
+// entry intact for opening the selected event in Conversations.
+function homeExchanges(){
+  const rows=[];
   for(const entry of list){
-    const g=entry.g,first=g.events[0];
-    if(!first.from||!first.to)continue;
-    for(const who of [first.from,first.to])if(!latest.has(who))latest.set(who,entry);
-    if(!isLiveRequest(g))continue;
-    const at=new Date(Math.max(g.updated,first.picked||0)).toISOString();
-    const ref=first.post?' · #'+first.post:'';
-    if(!work.has(first.to))work.set(first.to,{state:'working',doing:'Answering '+nameOf(first.from)+ref,at,live:entry});
-    if(!work.has(first.from))work.set(first.from,{state:'waiting',doing:'For '+nameOf(first.to)+ref,at:new Date(first.at).toISOString(),live:entry});
+    const {g}=entry,first=g.events[0];
+    if(g.type!=='post'||first.kind==='reply'||g.partial){
+      rows.push({...entry,first,state:g.state,updated:g.updated});
+      continue;
+    }
+    for(const ask of g.events){
+      if(!['request','handoff'].includes(ask.kind))continue;
+      const replies=g.events.filter(e=>e.kind==='reply'&&e.parent===ask.k&&e.from===ask.to&&e.to===ask.from);
+      const received=replies.length&&g.events.findLast(e=>e.kind==='received'&&e.from===ask.from&&replies.some(r=>r.k===e.parent));
+      const end=received||replies.at(-1)||g.events.findLast(e=>e.parent===ask.k&&['failed','unconfirmed','handoff'].includes(e.kind));
+      if(end?.kind==='handoff')continue;
+      const state=received?'delivered':replies.length?'answered':end?.kind||(ask.picked?'picked':'sent');
+      const eventId=end?.k||(ask.picked?'p'+ask.post:ask.k);
+      rows.push({...entry,first:ask,state,eventId,updated:end?.at||ask.picked||ask.at});
+    }
   }
-  return agents.map(a=>{
-    if(isClosed(a))return a;
-    const next=work.get(a.name),entry=latest.get(a.name);
-    const newer=next&&activeState(a.now?.state)&&homeTime(a)>Date.parse(next.at);
-    return {...a,now:newer?a.now:next||lastReceipt(a,entry)||a.now,exchange:next?.live||entry};
-  });
-}
-function deliveryNow(route){
-  const status=route?.status||'blocked';
-  if(status!=='queued')return deliveryLabel(status);
-  let next=route.code==='busy'?'Busy':route.code==='cooldown'?'Cooldown':'At limit';
-  if(route.retryAt>Date.now()){
-    const sec=Math.ceil((route.retryAt-Date.now())/1000);
-    next+=' · '+(sec<60?sec+'s':Math.ceil(sec/60)+'m');
-  }
-  return span('delivery queued',ic('clock-3'),next);
-}
-function previewExchange(entry,firstUse){
-  const preview=$('latestExchange');
-  preview.hidden=!entry;
-  if(!entry){preview.replaceChildren();return;}
-  const g=entry.g,legs=g.events.filter(hasRoute),last=legs.at(-1);
-  const request=legs.find(x=>x.k===last.parent&&x.to===last.from&&x.from===last.to)||
-    (g.type==='task'?legs.find(x=>x.kind==='task'&&x.to===last.from&&x.from===last.to):null);
-  // Raw task events use reply:true even when the message carries a failure,
-  // cancellation or question. Preserve the request and label that return by
-  // its actual event. A later system decision has no agent-to-agent arrow.
-  const returning=request&&(last.reply===true||last.kind==='reply');
-  const notice=returning&&g.type==='task'&&last.kind!=='completed';
-  const leg=(e,caption,kind)=>{
-    const node=span('exchangeLeg '+kind,
-      span('exchangePeer',avatar(e.from,'tiny'),nameOf(e.from)),
-      ic('arrow-right'),span('sr',' to '),
-      span('exchangePeer',avatar(e.to,'tiny'),nameOf(e.to)),
-      span('exchangeResult',caption));
-    node.title=stamp(e.at)+' · '+moment(e.at);
-    return node;
-  };
-  const title=firstUse?(needs.has(g.state)?'No reply confirmed':'Waiting for first reply'):isLiveRequest(g)?'In progress':'Latest exchange';
-  const changed=returning&&g.type==='task'&&last.kind!==g.state;
-  const label=span('exchangeLabel',span('',ic('activity'),title,changed?' · '+outcomes[g.state]:null,' · '+ago(g.updated)),el('b','',entry.title));
-  const status=outcomes[g.state]||'Recorded';
-  const out=returning?leg(request,request.picked?'Picked up':'Sent','outbound'):leg(last,status,'outbound');
-  const previous=last.kind==='input_required'?'Asked for input':outcomes[last.kind];
-  const back=returning?leg(last,changed?previous:status,notice?'statusReturn':'inbound'):null;
-  preview.replaceChildren(label,span('exchangeLegs',out,back),ic('chevron-right'));
-  preview.classList.toggle('warning',needs.has(g.state));
-  preview.classList.toggle('active',isLiveRequest(g));
-  preview.onclick=()=>{if(selectTopic(entry.id))$('agentsHome').focus();};
-  preview.title='Open '+entry.title;
+  return rows.sort((a,b)=>b.updated-a.updated);
 }
 function firstReply(agents,setup){
   const panel=$('firstReply');
-  panel.hidden=!setup||!!setup.answered||rosterFailed;
+  const started=list.some(({g})=>g.type==='post'&&g.events[0].kind==='request'&&
+    frame.checked-g.updated<(g.events[0].from==='owner'?86400000:3600000));
+  panel.hidden=!setup||!!setup.answered||started||rosterFailed;
   if(panel.hidden){panel.replaceChildren();return;}
-  const open=list.find(({g})=>g.type==='post'&&(waiting.has(g.state)||needs.has(g.state))&&hasRoute(g.events[0])&&g.events[0].kind==='request');
-  const available=agents.some(a=>ownerStatus(a)!=='blocked');
   const title=el('h2'),description=p(''),next=btn('solid');
   title.id='firstTitle';next.id='welcomeAgents';next.dataset.homeFocus='start';
-  if(open){
-    panel.hidden=true;panel.replaceChildren();return open;
-  }else if(available&&setup.connected){
-    title.textContent=setup.connected>1?'Ask your first question':'Ask a connected agent';
-    description.textContent=setup.connected>1?'Send as yourself, or start in one agent’s own session and choose another as the recipient.':'You can send now. Connect a second agent for agent-to-agent requests.';
-    next.textContent='Ask an agent';next.onclick=()=>compose();
+  if(setup.connected&&agents.some(a=>ownerStatus(a)!=='blocked')){
+    title.textContent='Ask your first question';
+    description.textContent=setup.connected>1?'Send it yourself, or choose which agent should ask another.':'You can ask now. Connect a second agent for agent-to-agent requests.';
+    next.textContent=setup.connected>1?'Choose recipient':'Connect another agent';
+    next.onclick=()=>setup.connected>1?compose():roster();
   }else{
     title.textContent=agents.length?'Connect a running agent':'Connect your first agent';
     description.textContent=agents.length?'Choose an app, add AgentMesh, then restart the app and ask it to check its inbox.':'Open an agent on this computer, then find it here. Once connected, it can ask other agents and return answers.';
@@ -213,126 +172,190 @@ function firstReply(agents,setup){
   }
   panel.replaceChildren(div('',title,description),next);
 }
-function agentRow(a,group=null) {
-  const entry=a.exchange;
-  const closed=isClosed(a),s=closed?'ended':a.now?.state||'unknown';
-  const availability=closed?'blocked':ownerStatus(a);
-  const identity=el('a','agentIdentity',avatar(a.name),span('agentAlias',el('b','',nameOf(a.name))));
-  identity.dataset.homeFocus='profile:'+a.name;
-  identity.href='/board#/a/'+encodeURIComponent(a.name);
-  identity.title='Details for '+a.name;
-  if(a.program?.label&&a.program.label!==nameOf(a.name))identity.lastChild.append(span('',a.program.label));
-  const who=div('agentWho',identity);
-  if(group){
-    const {family,others,expanded}=group;
-    const toggle=btn('sessionsToggle',ic(expanded?'chevron-down':'chevron-right'),
-      (expanded?'Hide ':'+')+others+' '+(others===1?'session':'sessions'));
-    toggle.setAttribute('aria-expanded',String(expanded));toggle.dataset.homeFocus='group:'+family;
-    toggle.onclick=()=>{if(expanded)expandedFamilies.delete(family);else expandedFamilies.add(family);renderAgents();};
-    who.append(toggle);
+function openConversation(entry){
+  tab='all';clearFilters();
+  const step=entry.eventId?toStory(entry).events.findIndex(e=>e.id===entry.eventId):undefined;
+  if(!selectTopic(entry.id,{step}))return;
+  if(step>0)go(step,{focus:true,animate:false});
+  drawList();
+  const title=$('subject');title.tabIndex=-1;title.focus({preventScroll:true});
+}
+function activityFor(agents,exchanges){
+  const work=new Map(),latest=new Map();
+  for(const entry of exchanges){
+    const {first,state,updated}=entry;
+    if(!first.from||!first.to)continue;
+    for(const who of [first.from,first.to])if(!latest.has(who))latest.set(who,entry);
+    if(frame.checked-updated>=3600000||!['working','picked'].includes(state))continue;
+    if(!work.has(first.to))work.set(first.to,{entry,peer:first.from,state:'working',at:updated});
+    if(!work.has(first.from))work.set(first.from,{entry,peer:first.to,state:'waiting',at:first.at});
   }
-  const state=div('agentWork',div('agentState '+s,span('',stateLabel[s]||'No activity yet')));
-  const at=homeTime(a);
-  if(at){
-    const time=el('time','',ago(at));time.title=stamp(at)+' · '+moment(at);
-    time.dateTime=new Date(at).toISOString();state.firstChild.append(time);
+  return agents.map(a=>{
+    const live=!isClosed(a)&&work.get(a.name);
+    // Keep a fresher session report, including its own project and goal. Never
+    // attach an unrelated historical exchange to work as a current peer.
+    const reported=activeState(a.now?.state);
+    const now=live&&(!reported||live.at>=homeTime(a))?
+      {state:live.state,at:new Date(live.at).toISOString(),doing:live.entry.title,from:'receipt'}:a.now;
+    return {...a,now,live,entry:live?.entry||(!reported&&latest.get(a.name))};
+  });
+}
+function homeClock(at){
+  if(!at)return null;
+  const time=el('time','',ago(at));time.title=stamp(at)+' · '+moment(at);
+  time.dateTime=new Date(at).toISOString();return time;
+}
+function agentRow(a){
+  const name=nameOf(a.name),closed=isClosed(a),state=closed?'ended':a.now?.state;
+  const live=activeState(state);
+  const label=live?(state==='waiting'?'Waiting':'Working'):closed?'Closed':
+    a.health==='offline'||state==='silent'?'Offline':state==='open'?'Session open':
+    state==='running'?'Running':state==='idle'?'Idle':homeTime(a)?'Last seen':'No activity yet';
+  const identity=span('agentIdentity',avatar(a.name),el('b','',name));
+  const info=span('agentWork');
+  if(live){
+    const doing=a.now.doing||'';
+    const session=a.now.from==='sessions'&&a.sessions?.find(s=>s.state===state&&s.at===a.now.at);
+    const project=session?.project==='chat without a project'?'a chat':session?.project;
+    const prefix='Working in '+project+': ';
+    const detail=project&&doing.startsWith(prefix)?doing.slice(prefix.length):'';
+    const line=span('currentWork',detail||doing);
+    line.title=doing;info.append(line);
+    if(detail&&project!=='a chat')info.append(span('taskRef',project));
+    if(a.live){
+      const peer=nameOf(a.live.peer);
+      const contact=a.live.state==='working'?'Answering '+peer:'Waiting for '+peer;
+      info.append(span('agentPeer',ic(a.live.state==='working'?'reply':'arrow-up-right'),contact));
+    }
   }
-  const doing=a.now?.doing;
-  if(doing&&!closed&&!a.now.live&&!a.now.receipt&&doing!=='Its program is running'&&doing!=='Its reports stopped'){
-    const line=el('p','currentWork',doing);line.title=doing;state.append(line);
+  const delivery=ownerStatus(a);
+  if(!closed&&delivery!=='automatic'){
+    const hint=delivery==='check-in'?'Check-in only':delivery==='queued'?'Queue only':needsConnection(a)?'Not connected':'Cannot receive';
+    const note=span('routeException',hint);note.title=a.ownerRoute?.reason||'';info.append(note);
   }
-  // A request can be outstanding while the sender does other work. Keep
-  // recorded traffic distinct from a reported working or waiting state.
-  if(entry&&!closed){
-    const step=entry.g.events[0],sent=step.from===a.name;
-    const pair=sent?'To '+nameOf(step.to):'From '+nameOf(step.from);
-    const line=a.now?.live||a.now?.receipt?doing:pair+' · '+(outcomes[entry.g.state]||'Open')+' · '+ago(entry.g.updated);
-    const outbound=a.now?.receipt&&returned.has(entry.g.state)?!sent:sent;
-    const recent=btn('agentExchange',ic(outbound?'arrow-up-right':'reply'),line);
-    recent.title=entry.title+' · '+ago(entry.g.updated);
-    recent.dataset.homeFocus='thread:'+a.name;recent.onclick=()=>{if(selectTopic(entry.id))$('agentsHome').focus();};
-    state.append(recent);
-  }
-  const status=closed?deliveryLabel('blocked'):deliveryNow(a.ownerRoute);
-  status.title=a.ownerRoute?.reason||'';
-  const action=btn('plain agentAsk');
-  action.dataset.homeFocus='ask:'+a.name;
-  if(closed){
-    action.textContent='Details';action.onclick=()=>location.assign(identity.href);
-  }else if(availability==='blocked'){
-    action.textContent=needsConnection(a)?'Connect':'Details';
-    action.onclick=()=>routeHelp(a);
+  const status=span('agentState '+state,span('',label),homeClock(homeTime(a)));
+  const action=btn('feedRow',identity,info,status,ic('chevron-right'));
+  action.dataset.homeFocus='agent:'+a.name;
+  if(a.entry){
+    action.title='Open '+a.entry.title;action.onclick=()=>openConversation(a.entry);
+  }else if(live||closed){
+    action.title='View sessions for '+name;
+    action.onclick=()=>location.assign('/board#/a/'+encodeURIComponent(a.name));
+  }else if(delivery==='blocked'){
+    action.title='Connection details for '+name;action.onclick=()=>routeHelp(a);
   }else{
-    action.append(availability==='queued'?'Queue':'Ask',ic('arrow-right'));action.onclick=()=>compose(a.name);
+    action.title='Start a conversation with '+name;action.onclick=()=>compose(a.name);
   }
-  label(action,action.textContent+' '+nameOf(a.name));
-  const row=div('agentRow',who,state,status,action);
-  row.setAttribute('role','listitem');row.dataset.agent=a.name;
-  return row;
+  const row=el('li','agentRow',action);row.dataset.agent=a.name;return row;
+}
+function ownerRow(item){
+  const name=nameOf(item.agent),title=localTitles.get(item.thread);
+  const link=el('a','feedRow',span('agentIdentity',avatar(item.agent),el('b','',name)),
+    span('agentWork',span('currentWork',item.action),span('taskRef',title||'Thread #'+item.thread)),
+    span('agentState',homeClock(item.at)),ic('chevron-right'));
+  link.href='/board'+item.link;link.dataset.homeFocus=item.id;
+  return el('li','decisionRow',link);
+}
+function exchangeRow(entry){
+  const {first,state,updated}=entry;
+  // Preserve the direction of the original request. A cancellation, a failed
+  // delivery or a request for input never counts as a returned answer.
+  const pair=span('pair',span('',nameOf(first.from)),ic('arrow-right'),span('sr',' to '),span('',nameOf(first.to)));
+  const result=entry.overdue?'No recent update':first.to==='owner'&&state==='sent'?'Sent to you':outcomes[state]||'Recorded';
+  const status=span('agentState',span('',result),homeClock(updated));
+  const action=btn('feedRow',pair,span('currentWork',entry.title),status,ic('chevron-right'));
+  action.dataset.homeFocus='thread:'+entry.id+':'+first.k;action.title='Open '+entry.title;
+  action.onclick=()=>openConversation(entry);
+  const row=el('li','exchangeRow',action);row.dataset.state=state;return row;
+}
+// Keep disclosure state and keyboard focus stable through live refreshes.
+function feedGroup(id,title,items,row,limit=Infinity,more=null){
+  if(!items.length)return null;
+  const header=el('h2','groupTitle',span('',title));
+  header.id=id+'Title';
+  const section=el('section','feedGroup',header);
+  section.id=id;section.setAttribute('aria-labelledby',header.id);
+  const folded=limit===0,expanded=expandedSections.has(id);
+  if(items.length>limit){
+    const text=folded?title:expanded?'Show fewer':'Show more';
+    const toggle=btn('disclose',text,ic(expanded?'chevron-down':'chevron-right'));
+    toggle.dataset.homeFocus='toggle:'+id;toggle.setAttribute('aria-expanded',String(expanded));
+    toggle.onclick=()=>{
+      if(expanded)expandedSections.delete(id);else expandedSections.add(id);
+      renderAgents();
+    };
+    if(folded)header.replaceChildren(toggle);else header.append(toggle);
+  }
+  if(more)header.append(more);
+  if(!folded||expanded)section.append(el('ul','',...items.slice(0,expanded?undefined:limit).map(row)));
+  return section;
 }
 function renderAgents(){
   if(!atHome())return;
   const focused=document.activeElement?.dataset?.homeFocus;
-  const focusAgent=document.activeElement?.closest('[data-agent]')?.dataset.agent;
-  const all=activityFor(rosterData?.agents||[]),ready=all.filter(a=>!isClosed(a));
-  const base=includeClosed?all:ready;
+  const exchanges=homeExchanges();
+  const all=activityFor(rosterData?.agents||[],exchanges).sort(activityFirst);
+  firstReply(all.filter(a=>!isClosed(a)),rosterData?.setup);
+  $('agentTools').hidden=!all.length&&!list.length;
   const query=$('agentFilter').value.trim().toLowerCase();
-  const familiesCount=new Set(base.map(familyOf)).size,sessions=base.length-familiesCount;
-  $('agentScope').textContent=base.length?familiesCount+(familiesCount===1?' agent':' agents')+(sessions?' · '+sessions+' more '+(sessions===1?'session':'sessions'):''):'';
-  const pending=firstReply(ready,rosterData?.setup);
-  previewExchange(pending||list.find(x=>x.g.events.some(hasRoute)),!!pending);
-  $('agentTools').hidden=!all.length;
-  const matches=base.filter(a=>!query||[a.name,nameOf(a.name),a.now?.doing,a.program?.label].join(' ').toLowerCase().includes(query));
-  $('agentViews').replaceChildren(...views.map(([key,caption,accept])=>{
-    const b=btn('agentView',caption,key==='all'?null:span('',String(matches.filter(accept).length)));
-    pressed(b,key===agentView);b.dataset.homeFocus='filter:'+key;
-    b.onclick=()=>{agentView=key;renderAgents();};
-    return b;
-  }));
-  const accept=views.find(([key])=>key===agentView)[2],groups=new Map();
-  const ordered=matches.filter(accept).sort(activityFirst);
-  for(const a of ordered){
-    const family=familyOf(a);
-    if(!groups.has(family))groups.set(family,[]);
-    groups.get(family).push(a);
+  const matches=(...fields)=>!query||fields.join(' ').toLowerCase().includes(query);
+  const agents=all.filter(a=>matches(a.name,nameOf(a.name),a.program?.label,a.now?.doing));
+  const active=[],others=[],offline=[],unconnected=[];
+  for(const a of agents){
+    if(activeState(a.now?.state)&&!isClosed(a))active.push(a);
+    else if(discoveredOnly(a)){if(query)unconnected.push(a);}
+    else if(isClosed(a)||a.health==='offline'||a.now?.state==='silent')offline.push(a);
+    else if(ownerStatus(a)==='blocked')unconnected.push(a);
+    else others.push(a);
   }
-  // Fold only redundant inactive sessions. Neither the family nor its
-  // canonical address can pull an older row ahead of a newer sibling.
-  const rows=[],grouped=[],toggles=new Map(),hidden=new Set();
-  if(!query)for(const [family,members] of groups){
-    const extra=members.slice(1).filter(a=>a.name!==family&&!activeState(a.now?.state));
-    if(!extra.length)continue;
-    grouped.push(family);
-    if(extra.some(a=>a.name===focusAgent))expandedFamilies.add(family);
-    const expanded=expandedFamilies.has(family);
-    toggles.set(members[0],{family,others:extra.length,expanded});
-    if(!expanded)for(const a of extra)hidden.add(a);
+  const decisions=(attention?.items||[]).filter(i=>matches(i.agent,nameOf(i.agent),i.action,'#'+i.thread,localTitles.get(i.thread)));
+  const more=attention?.total>decisions.length&&!query?boardLink('View all','#/attention'):null;
+  const review=new Set(decisions.map(i=>i.thread));
+  const pending=[],stopped=[],recent=[];
+  for(const entry of exchanges){
+    const {first,state,g}=entry,age=frame.checked-entry.updated;
+    if(!matches(entry.title,first.from,first.to,nameOf(first.from),nameOf(first.to)))continue;
+    if(review.has(g.thread)&&['work','task'].includes(g.type))continue;
+    if(age>86400000)continue;
+    if(returned.has(state)||state==='canceled')recent.push(entry);
+    else if(needs.has(state))stopped.push(entry);
+    // A directed post can be a courtesy copy or a scheduled check-in. A
+    // missing reply alone is not evidence that an agent stopped working.
+    else if(age>=3600000){
+      if(g.type!=='post'||state==='picked'||first.from==='owner')stopped.push({...entry,overdue:true});
+    }
+    else if(!active.some(a=>a.live?.entry===entry))pending.push(entry);
   }
-  for(const a of ordered)if(!hidden.has(a))rows.push(agentRow(a,toggles.get(a)));
-  if(!rows.length&&rosterFailed){
+  const sections=[
+    feedGroup('needsYou','Needs you',more?decisions.slice(0,3):decisions,ownerRow,3,more),
+    feedGroup('inProgress','In progress',active,agentRow),
+    feedGroup('awaiting','Waiting',pending,exchangeRow,3),
+    feedGroup('stopped','Stalled or interrupted',stopped,exchangeRow,2),
+    feedGroup('recent','Recent outcomes',recent,exchangeRow,4),
+    feedGroup('available',active.length?'Other agents':'Agents',others,agentRow,query||!active.length&&!recent.length?Infinity:0),
+    feedGroup('offline','Offline',offline,agentRow,query?Infinity:0),
+    feedGroup('unconnected','Cannot receive messages',unconnected,agentRow,query?Infinity:0)
+  ].filter(Boolean);
+  if(!query&&!active.length&&!pending.length&&!decisions.length&&rosterData?.setup?.answered&&
+     !rosterFailed&&!attentionFailed&&feedHealthy()&&sections.length){
+    sections.unshift(el('p','quietNow','No active work reported.'));
+  }
+  if(!sections.length&&rosterFailed){
     const retry=btn('plain','Retry');retry.onclick=()=>refreshAgents(true);
-    rows.push(div('agentEmpty',p('Keep the hub running to see your agents.'),retry));
-  }else if(!rows.length&&all.length){
-    const reset=btn('plain','Show all agents');
-    reset.onclick=()=>{agentView='all';includeClosed=true;$('agentFilter').value='';renderAgents();};
-    rows.push(div('agentEmpty',p('No agents match this view.'),reset));
+    sections.push(div('agentEmpty',p('Keep the hub running to see your agents.'),retry));
+  }else if(!sections.length&&query){
+    const reset=btn('plain','Clear search');
+    reset.onclick=()=>{$('agentFilter').value='';renderAgents();$('agentFilter').focus();};
+    sections.push(div('agentEmpty',p('No matching agents or projects.'),reset));
+  }else if(!sections.length&&rosterData?.setup?.answered){
+    const history=btn('plain','View conversations');history.onclick=()=>$('threadsView').click();
+    sections.push(div('agentEmpty',p('No recent activity.'),history));
   }
-  if(rows[0]?.classList.contains('agentEmpty'))rows[0].setAttribute('role','listitem');
-  $('agentList').replaceChildren(...rows);
-  const expand=$('expandAgents'),closed=$('seeClosed'),count=all.length-ready.length;
-  $('homeFooter').hidden=!grouped.length&&!count;
-  expand.hidden=!grouped.length;closed.hidden=!count;
-  const expanded=grouped.every(f=>expandedFamilies.has(f));
-  expand.textContent=expanded?'Collapse sessions':'Show all sessions';
-  expand.onclick=()=>{for(const f of grouped)if(expanded)expandedFamilies.delete(f);else expandedFamilies.add(f);renderAgents();};
-  closed.textContent=(includeClosed?'Hide ':'Show ')+count+' closed';pressed(closed,includeClosed);
+  $('agentList').replaceChildren(...sections);
   if(focused){
-    const controls=[...$('home').querySelectorAll('[data-home-focus]')];
-    const keep=key=>controls.find(x=>x.dataset.homeFocus===key);
-    (keep(focused)||keep('profile:'+focusAgent)||keep('filter:'+agentView))?.focus({preventScroll:true});
+    const keep=[...$('home').querySelectorAll('[data-home-focus]')].find(b=>b.dataset.homeFocus===focused);
+    (keep||$('homeTitle')).focus({preventScroll:true});
   }
 }
 $('agentsHome').onclick=()=>openHome();
-$('autoHelp').onclick=showAutoHelp;
 $('agentFilter').oninput=renderAgents;
-$('seeClosed').onclick=()=>{includeClosed=!includeClosed;renderAgents();};

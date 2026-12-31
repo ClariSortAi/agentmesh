@@ -4,7 +4,8 @@
 .owner .skip:focus{clip-path:none;position:fixed;inset:12px auto auto 12px;z-index:10;background:white;border-radius:9px;padding:10px;width:auto;height:auto}
 .owner .identity a{display:flex;align-items:center;gap:10px;color:var(--ink);text-decoration:none}
 .owner .identity .tool{margin-left:auto}
-.owner .crumb a{color:var(--less)}
+.owner[data-view=home] :is(#right,.crumb){display:none}
+.owner[data-view=home] .reading{grid-template-columns:minmax(0,870px);justify-content:center}
 .owner .ownerMenu a,.owner #rooms a{color:#414957;display:flex;align-items:center;gap:10px;border-radius:9px;padding:9px 12px;min-height:41px;font-size:14px;font-weight:515;text-decoration:none}
 .owner .ownerMenu .ic,.owner .roomNav .ic{height:17px;width:17px;color:#576072}
 .owner .ownerMenu a+a,.owner .roomNav li+li{margin-top:2px}
@@ -20,10 +21,7 @@
 .owner #rooms a svg:not(.ic),.back svg{width:15px;height:15px;flex:none;stroke:currentColor;stroke-width:1.85;fill:none;stroke-linecap:round;stroke-linejoin:round}
 .owner #rooms a .ic{width:15px;color:#778096}
 .owner #rooms a.none:not([aria-current]){color:#626c7f}
-.owner #get-connected{color:var(--blue)}
-.owner #headerPost,.owner .btn,.owner .back,.owner .link,.owner .connectGuide{display:inline-flex;gap:7px;align-items:center;justify-content:center;min-width:0;overflow-wrap:anywhere;font-weight:550;text-decoration:none}
-.owner #headerPost{min-height:38px;padding:8px 13px;gap:6px;font-size:13.5px}
-.owner #headerPost .ic{height:16px;width:16px}
+.owner .btn,.owner .back,.owner .link,.owner .connectGuide{display:inline-flex;gap:7px;align-items:center;justify-content:center;min-width:0;overflow-wrap:anywhere;font-weight:550;text-decoration:none}
 .owner .link,.owner .back,.connectGuide{color:var(--blue);font-size:13.5px;min-height:32px}
 .owner .link:hover,.owner .back:hover,.connectGuide:hover,.owner .log a:hover{text-decoration:underline;text-underline-offset:3px}
 .owner .back{margin:0 0 21px;color:#535d70;gap:4px;min-height:24px}
@@ -233,7 +231,6 @@
  .owner .msg-head{gap:4px 6px}
  .owner .msg-head .receipt:not(:empty){order:2}
  .owner .logTools a{margin-left:0}
- .owner #headerPost{font-size:13px;gap:4px;padding-inline:12px}
 }
 @media(max-width:490px){
  .owner #room-post{font-size:12.5px;white-space:normal;min-width:0;text-align:right;line-height:1.2}
@@ -252,9 +249,7 @@
 @media(max-width:376px){
  .owner .listTabs button span{display:none}
  .owner #mark-read{min-height:30px}
- .owner #headerPost{padding-inline:8px;gap:4px}
  .owner .tools #mobileMap{width:30px}
- .owner #headerPost .ic{display:none}
 }
 @media(prefers-reduced-motion:reduce){
  .owner *{transition:none!important;animation:none!important}
