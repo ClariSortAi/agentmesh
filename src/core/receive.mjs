@@ -3,15 +3,15 @@
 import { randomBytes } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { MeshError, tx } from './db.mjs';
-import { claimLive, closeLive, keepLive, openLive, readLive, replyLive } from './live.mjs';
+import { claimLive, closeLive, keepLive, openLive, readLive, replyLive, rotateReceive } from './live.mjs';
 import { digest } from './work-routes.mjs';
 
 function listener({ me, kind: role, binding }, kind, secret) {
   const parts = [kind, me, secret];
-  if (role === 'messages-only') {
-    if (!binding) throw new MeshError('forbidden', 'A private connection is required.');
-    parts.push(binding);
-  }
+  if (role === 'messages-only' && !binding) throw new MeshError('forbidden', 'A private connection is required.');
+  // An MCP connection cannot resume another session’s poll under a shared name.
+  if (kind === 'receive-wait') parts.push(role, binding);
+  else if (role === 'messages-only') parts.push(binding);
   return { me, kind, binding: digest(parts) };
 }
 
@@ -21,11 +21,19 @@ export function useTicket(db, caller, { id, receipt, body }, kind = 'receive') {
   return body === undefined ? readLive(db, who, slot, id) : replyLive(db, who, slot, id, body);
 }
 
-export async function waitForQuestion(db, caller, { peer, community, wait_ms = 25000 }, signal, write) {
+export async function waitForQuestion(db, caller, input, signal, write) {
   if (signal?.aborted) throw new MeshError('conflict', 'Listening canceled.');
+  const { peer, community, wait_ms = 25000, hold_ms, cursor } = input;
   const secret = randomBytes(32).toString('base64url');
   const who = listener(caller, write ? 'terminal' : 'receive', secret);
-  const { id: slot } = openLive(db, who, { from: peer === '*' ? '*' : [peer], community, once: true });
+  let slot;
+  if (cursor) {
+    const [id, prior] = cursor.split('.');
+    rotateReceive(db, listener(caller, 'receive-wait', prior), id, who, input);
+    slot = id;
+  } else {
+    slot = openLive(db, who, { from: peer === '*' ? '*' : [peer], community, once: true }).id;
+  }
   const deadline = performance.now() + wait_ms;
   let renew = performance.now() + 1000, released = false;
   try {
@@ -36,10 +44,16 @@ export async function waitForQuestion(db, caller, { peer, community, wait_ms = 2
         keepLive(db, who, slot);
         renew = now + 1000;
       }
-      // At timeout, close in the same transaction as the final claim.
+      // Close or pause atomically with the final claim. A paused slot takes
+      // only a new direct question routed to it, never a previous inbox item.
+      let waiting;
       const found = now < deadline ? claimLive(db, who, slot) : tx(db, () => {
         const last = claimLive(db, who, slot);
-        if (!last) closeLive(db, who, slot);
+        if (!last && hold_ms) {
+          const key = randomBytes(32).toString('base64url');
+          const expiresAt = rotateReceive(db, who, slot, listener(caller, 'receive-wait', key), input);
+          waiting = { state: 'waiting', cursor: slot + '.' + key, expiresAt };
+        } else if (!last) closeLive(db, who, slot);
         return last;
       });
       if (found || now >= deadline) {
@@ -47,7 +61,7 @@ export async function waitForQuestion(db, caller, { peer, community, wait_ms = 2
         // terminal pipe cannot mark a question read or expose it to another session.
         const result = found
           ? { state: 'reserved', id: found.mail.id, receipt: slot + '.' + secret }
-          : { state: 'timeout' };
+          : waiting ?? { state: 'timeout' };
         if (write) await write(result);
         released = true;
         return result;

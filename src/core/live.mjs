@@ -34,7 +34,7 @@ export function liveRoute(db, from, to, community, now) {
 // Sender-specific availability still goes through routeFor, including quota and cooldown.
 export function activeReceivers(db, community = 'general') {
   const result = new Map();
-  const rows = db.prepare(`SELECT s.agent,s.kind,s.senders FROM live_sessions s WHERE ${offered}
+  const rows = db.prepare(`SELECT s.agent,s.kind,s.senders FROM live_sessions s WHERE ${offered} AND s.kind!='receive-wait'
     AND NOT EXISTS (SELECT 1 FROM retired WHERE agent=s.agent) ORDER BY s.kind`).all(community, Date.now());
   for (const { agent, kind, senders } of rows) {
     if (!canSee(db, agent, community) || !JSON.parse(senders).some(a => a === '*' || (!retired(db, a) && canSee(db, a, community)))) continue;
@@ -74,6 +74,22 @@ export function keepLive(db, who, id) {
   return tx(db, () => {
     session(db, who, id);
     db.prepare('UPDATE live_sessions SET expires=max(expires,?) WHERE id=?').run(Date.now() + lease(who.kind), id);
+  });
+}
+
+// A poll can pause or resume until pickup. Rotate its binding under the same
+// lock as the scope check. Only a digest ever reaches the database.
+export function rotateReceive(db, who, id, next, { peer, community = 'general', hold_ms }) {
+  return tx(db, () => {
+    const row = session(db, who, id);
+    const pause = row.kind === 'receive' && next.kind === 'receive-wait';
+    const resume = row.kind === 'receive-wait' && next.kind === 'receive';
+    if ((!pause && !resume) || !row.single_use || next.me !== row.agent
+      || row.community !== community || row.senders !== JSON.stringify([peer])) throw missing();
+    if (db.prepare('SELECT 1 FROM direct_asks WHERE live_id=? AND (wake_id IS NOT NULL OR failed_at IS NOT NULL)').get(id)) throw missing();
+    const expires = Date.now() + (pause ? hold_ms : lease('receive'));
+    db.prepare('UPDATE live_sessions SET kind=?, binding=?, expires=? WHERE id=?').run(next.kind, next.binding, expires, id);
+    return expires;
   });
 }
 

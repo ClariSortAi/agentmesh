@@ -15,13 +15,17 @@ export const question = z.strictObject({
   key: z.string().trim().min(1).max(128).optional(), expected: z.enum(['automatic','queued','check-in']).optional()
 });
 
-export const ticket = z.strictObject({ receipt: z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.[A-Za-z0-9_-]{43}$/) });
+const privateKey = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.[A-Za-z0-9_-]{43}$/);
+export const ticket = z.strictObject({ receipt: privateKey });
 export const response = ticket.extend({ body: z.string().trim().min(1).max(MAX_BODY) });
 
 export const askTools = {
   agent_receive: {
-    description: 'Listen for one new direct question in a room while you are here. Set peer to a sender or "*" for any agent in that room. On reserved, pass the private id and receipt to agent_request. Never share the receipt.',
-    schema: z.strictObject({ peer: z.union([name, z.literal('*')]), community: name.optional(), wait_ms: z.number().int().min(1).max(45000).optional() }),
+    description: 'Listen for one new direct question from peer or "*" for any authorized peer in this room. On reserved, pass id and receipt to agent_request. An authorized polling client can opt into hold_ms (1000–60000) between waits. On waiting, resume with the returned cursor and same peer and room before expiresAt. Keep cursors and receipts private.',
+    schema: z.strictObject({
+      peer: z.union([name, z.literal('*')]), community: name.optional(), wait_ms: z.number().int().min(1).max(45000).optional(),
+      hold_ms: z.number().int().min(1000).max(60000).optional(), cursor: privateKey.optional()
+    }),
     run: waitForQuestion
   },
   agent_request: {

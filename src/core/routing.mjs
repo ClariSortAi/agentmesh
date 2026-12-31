@@ -40,16 +40,23 @@ export function messageRoute(db, from, to, { community = 'general', hops, bindin
   if ((hops ?? runDepth(db, from, now, binding)) >= MAX_HOPS) return fallback('hop_limit', 'This conversation has reached the automatic handoff limit.');
   // A live session opts in to new direct questions only. It never takes the worker's backlog.
   const live = direct && liveRoute(db, from, to, community, now);
-  if (live) {
+  if (live && live.kind !== 'receive-wait') {
     const delay = wakeDelay(db, to, { now });
     if (delay) return { state: 'queued', ...delay, message: queue[delay.reason], live };
     if (live.kind === 'grok-webhook')
       return { state: 'automatic', reason: 'webhook', message: 'AgentMesh will request a Grok Bot reply by webhook.', live };
     return { state: 'automatic', reason: 'live_session', message: 'A running session is listening for your questions.', live };
   }
-  if (!card?.at || card.harness === 'remote-a2a') return fallback('no_worker', 'This agent reads messages on check-in.');
+  // A poll in between calls can queue one question. Never displace a working
+  // receiver, promise a wake, or apply this fallback to a hop-limited request.
+  const offline = live ? () => {
+    const delay = wakeDelay(db, to, { now });
+    return { state: 'queued', reason: 'next_poll', ...delay, live: { kind: 'receive', id: live.id },
+      message: delay ? queue[delay.reason] : 'Waiting for the receiver’s next check. No pickup yet.' };
+  } : fallback;
+  if (!card?.at || card.harness === 'remote-a2a') return offline('no_worker', 'This agent reads messages on check-in.');
   if (!fresh(card.at, now) || !fresh(card.last_heartbeat, now) || card.health !== 'ok')
-    return fallback('offline', 'The automatic worker is unavailable. The message will wait in the inbox.');
+    return offline('offline', 'The automatic worker is unavailable. The message will wait in the inbox.');
   if ((card.replies_only || ['codex', 'claude-code', 'native-antigravity'].includes(card.harness)) && !card.reply_confined)
     return mailbox('unsupported', 'This CLI does not support isolated automatic replies. Update the CLI and restart its worker.');
   if (!card.confined && !card.reply_confined && maxTier(db, from) === 0)
