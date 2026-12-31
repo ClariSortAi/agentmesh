@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { answer, routeFor, sendAsk } from '../src/core/ask.mjs';
 import { openDb } from '../src/core/db.mjs';
 import { inbox, nextMail, post, register } from '../src/core/forum.mjs';
-import { claimLive, closeLive, expireLive, failLive, keepLive, openLive, readLive, replyLive } from '../src/core/live.mjs';
+import { activeReceivers, claimLive, closeLive, expireLive, failLive, keepLive, openLive, readLive, replyLive } from '../src/core/live.mjs';
 import { claimMail } from '../src/core/routing.mjs';
 import { defineCommunity } from '../src/core/scopes.mjs';
 import { digest } from '../src/core/work-routes.mjs';
@@ -20,6 +20,19 @@ function hub(t) {
   for (const name of [sender.me, receiver.me, 'third']) register(db, name);
   return db;
 }
+
+test('the board sees offered transports without private ids, peer names or consumed tickets', t => {
+  const db = hub(t);
+  openLive(db, receiver, { ...allow, once: true });
+  openLive(db, receiver, { from: '*', community: 'ops' });
+  assert.deepEqual([...activeReceivers(db)], [[receiver.me, ['claude-code']]]);
+  assert.equal(routeFor(db, { me: 'owner' }, question).status, 'check-in');
+  sendAsk(db, sender, question);
+  assert.equal(activeReceivers(db).size, 0);
+  assert.equal(activeReceivers(db, 'ops').size, 1);
+  db.prepare('UPDATE live_sessions SET expires=0').run();
+  assert.equal(activeReceivers(db, 'ops').size, 0);
+});
 
 test('live requests stay with one listener and one caller, including receipt and retry', async t => {
   const db = hub(t), route = openLive(db, receiver, allow);

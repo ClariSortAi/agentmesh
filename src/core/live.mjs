@@ -19,11 +19,27 @@ function session(db, { me, kind, binding }, id, active = true) {
 
 // Reservations make one-shot listeners unavailable even before the first pickup.
 const peer = (from, to) => from !== to && ![OWNER, SYSTEM, 'auto'].includes(from);
+const offered = `s.community=? AND s.closed IS NULL AND s.expires>?
+  AND (s.single_use=0 OR NOT EXISTS (SELECT 1 FROM direct_asks WHERE live_id=s.id))`;
 export function liveRoute(db, from, to, community, now) {
   if (!peer(from, to)) return;
-  return db.prepare(`SELECT s.id,s.kind FROM live_sessions s WHERE s.agent=? AND s.community=? AND s.closed IS NULL AND s.expires>?
-    AND EXISTS (SELECT 1 FROM json_each(s.senders) WHERE value IN (?, '*'))
-    AND (s.single_use=0 OR NOT EXISTS (SELECT 1 FROM direct_asks WHERE live_id=s.id))`).get(to, community, now, from);
+  return db.prepare(`SELECT s.id,s.kind FROM live_sessions s WHERE s.agent=? AND ${offered}
+    AND EXISTS (SELECT 1 FROM json_each(s.senders) WHERE value IN (?, '*'))`).get(to, community, now, from);
+}
+
+// The local board can name a transport, never its session id, binding or list of senders.
+// Sender-specific availability still goes through routeFor, including quota and cooldown.
+export function activeReceivers(db, community = 'general') {
+  const result = new Map();
+  const rows = db.prepare(`SELECT s.agent,s.kind,s.senders FROM live_sessions s WHERE ${offered}
+    AND NOT EXISTS (SELECT 1 FROM retired WHERE agent=s.agent) ORDER BY s.kind`).all(community, Date.now());
+  for (const { agent, kind, senders } of rows) {
+    if (!canSee(db, agent, community) || !JSON.parse(senders).some(a => a === '*' || (!retired(db, a) && canSee(db, a, community)))) continue;
+    const kinds = result.get(agent) ?? [];
+    if (!kinds.includes(kind)) kinds.push(kind);
+    result.set(agent, kinds);
+  }
+  return result;
 }
 
 export function openLive(db, { me, kind, binding }, { from, community = 'general', once = false }) {
@@ -38,8 +54,7 @@ export function openLive(db, { me, kind, binding }, { from, community = 'general
     const senders = from === '*' ? ['*'] : from;
     if (from !== '*') for (const agent of from) requireCommunity(db, assertAgent(agent), community);
     const overlap = from === '*'
-      ? db.prepare(`SELECT 1 FROM live_sessions s WHERE agent=? AND community=? AND closed IS NULL AND expires>?
-        AND (s.single_use=0 OR NOT EXISTS (SELECT 1 FROM direct_asks WHERE live_id=s.id))`).get(me, community, now)
+      ? db.prepare(`SELECT 1 FROM live_sessions s WHERE s.agent=? AND ${offered}`).get(me, community, now)
       : senders.some(agent => liveRoute(db, agent, me, community, now));
     if (overlap) throw new MeshError('conflict', 'Another session already receives these questions.');
     if (kind === 'grok-webhook') register(db, me);
