@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { codexStorage, ownedThread, ownedTip } from '../src/drivers/codex-session.mjs';
+import { cliOutput } from '../src/drivers/interface.mjs';
 import { nativeConversations, outgoing, sessionOptions, sessionStore } from '../src/drivers/live-session.mjs';
 
 const codex = args => sessionOptions(args, 'codex');
@@ -102,6 +103,8 @@ test('a busy fifth workspace preserves the four open conversations, and exit rel
     const first = await sessions.acquire('pi');
     for (const sender of senders.slice(1, 4)) await sessions.acquire(sender);
     assert.equal(slots.size, 4);
+    await assert.rejects(sessions.acquire('muse', AbortSignal.abort()), { name: 'AbortError' });
+    assert.deepEqual(notices, []);
     const locked = sessionStore(home, codex(['muse']), 'codex');
     try { await assert.rejects(sessions.acquire('muse'), /already running/); }
     finally { locked.close(); }
@@ -115,6 +118,71 @@ test('a busy fifth workspace preserves the four open conversations, and exit rel
   } finally { await sessions.close(); }
   assert.equal(slots.size, 0);
   for (const sender of senders) sessionStore(home, codex([sender]), 'codex').close();
+});
+
+test('the listener cancels preflight and provider startup, discarding only the interrupted workspace', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'mesh-native-open-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const options = codex(['--all-peers']);
+  const sessions = nativeConversations('codex', home, options, ({ cwd, signal }) =>
+    cliOutput([process.execPath, '-e', 'setTimeout(() => {}, 30000)'], [], { cwd, signal }), () => {});
+  for (const target of ['*', 'pi']) {
+    const stop = new AbortController();
+    const pending = sessions.acquire(target, stop.signal);
+    stop.abort();
+    await assert.rejects(pending, { name: 'AbortError' });
+    if (target === '*') assert.deepEqual(readdirSync(home), []);
+    else sessionStore(home, codex([target]), 'codex').close();
+  }
+  await sessions.close();
+});
+
+test('a failed close cannot recycle a slot or interrupt another peer', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'mesh-native-close-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  let failed = false;
+  const notices = [];
+  const sessions = nativeConversations('codex', home, codex(['--all-peers']), ({ peer }) => ({
+    id: peer, alive: () => true, close() {
+      if (peer === 'pi' && !failed) { failed = true; throw new Error('private diagnostic'); }
+    }
+  }), entry => notices.push(entry));
+  try {
+    const interrupted = await sessions.acquire('pi'), other = await sessions.acquire('hermes');
+    assert.equal(await sessions.release('pi', 'unconfirmed'), false);
+    assert.deepEqual(notices, [{ state: 'close_failed', peer: 'pi', conversation: interrupted.tag }]);
+    assert.throws(() => sessionStore(home, codex(['pi']), 'codex'), /already running/);
+    assert.equal(await sessions.acquire('hermes'), other);
+    assert.notEqual(await sessions.acquire('pi'), interrupted);
+  } finally { await sessions.close(); }
+});
+
+test('one persistent listener switches between retained peer stores with a single active provider', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'mesh-native-switch-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  let resident;
+  const sessions = nativeConversations('codex', home, codex(['--all-peers', '--persistent']), ({ peer, saved, preflight }) => {
+    assert.equal(resident, undefined);
+    if (preflight) return;
+    resident = saved?.id ?? peer;
+    return { id: resident, alive: () => !!resident, close() { resident = undefined; } };
+  }, () => {});
+  try {
+    await sessions.acquire('*');
+    assert.deepEqual(readdirSync(home), []);
+    for (const peer of ['pi', 'hermes']) {
+      const opened = await sessions.acquire(peer);
+      assert.equal(opened.context, 'new');
+      opened.store.save({ id: peer, provider: 'openai', model: 'retained' }, peer + '-tip');
+    }
+    for (const peer of ['pi', 'hermes']) {
+      const resumed = await sessions.acquire(peer);
+      assert.equal(resumed.context, 'resumed');
+      assert.equal(resident, peer);
+      assert.equal(resumed.store.saved.lastTurn, peer + '-tip');
+    }
+  } finally { await sessions.close(); }
+  assert.equal(resident, undefined);
 });
 
 test('temporary Codex sessions require explicit in-memory status, no file and no stored id', () => {

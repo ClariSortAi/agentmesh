@@ -42,7 +42,8 @@ export function claudeStorage({ home, persistent, saved }) {
 // A person can continue a native conversation while its listener is stopped.
 // Only resume a transcript whose last conversational event is the assistant
 // message we stored. Stream the one assigned file and keep no message content.
-export async function verifyClaudeTip(profile, cwd, saved) {
+export async function verifyClaudeTip(profile, cwd, saved, signal) {
+  signal?.throwIfAborted();
   if (!uuid(saved.id) || !uuid(saved.lastTurn) || saved.provider !== 'firstParty' || !/^claude-[\w.-]+$/.test(saved.model)) throw wrongThread();
   let tip;
   try {
@@ -54,7 +55,7 @@ export async function verifyClaudeTip(profile, cwd, saved) {
     const [file] = files;
     const stat = lstatSync(file);
     if (realpathSync.native(file) !== file || !stat.isFile() || stat.nlink !== 1) throw wrongThread();
-    const input = createReadStream(file);
+    const input = createReadStream(file, { signal });
     try {
       for await (const line of createInterface({ input })) {
         if (!line.trim()) continue;
@@ -64,7 +65,7 @@ export async function verifyClaudeTip(profile, cwd, saved) {
         tip = event.type === 'assistant' && event.uuid;
       }
     } finally { input.destroy(); }
-  } catch { throw wrongThread(); }
+  } catch { signal?.throwIfAborted(); throw wrongThread(); }
   if (tip !== saved.lastTurn) throw wrongThread();
 }
 
@@ -91,7 +92,8 @@ async function mcp(request, tools, current) {
   return { mcp_response: { jsonrpc, id, result } };
 }
 
-export async function openClaude({ cwd, home, persistent, saved, tools, outgoing = false, preflight = false }) {
+export async function openClaude({ cwd, home, persistent, saved, tools, outgoing = false, preflight = false, signal }) {
+  signal?.throwIfAborted();
   const id = saved?.id ?? randomUUID();
   const storage = claudeStorage({ home, persistent, saved }), profile = storage.env.CLAUDE_CONFIG_DIR;
   const login = new Error(persistent
@@ -99,18 +101,21 @@ export async function openClaude({ cwd, home, persistent, saved, tools, outgoing
     : 'Sign in to Claude Code with "claude auth login".');
   if (persistent && !existsSync(profile)) throw login;
   try {
-    const status = await cliOutput(['claude'], ['auth', 'status', '--json'], { cwd, env: storage.env });
+    const status = await cliOutput(['claude'], ['auth', 'status', '--json'], { cwd, env: storage.env, signal });
     if (!signedIn('claude', status) || (persistent && JSON.parse(status).authMethod !== 'claude.ai')) throw login;
-  } catch { throw login; }
+  } catch { signal?.throwIfAborted(); throw login; }
   if (preflight) {
-    if (!await claudeReplyAvailable()) throw incompatible();
+    const ready = await claudeReplyAvailable(['claude'], { cwd, env: storage.env, signal });
+    signal?.throwIfAborted();
+    if (!ready) throw incompatible();
     return;
   }
   if (saved) {
     const active = openSessions(join(profile, 'sessions'));
     if (!uuid(id) || active.unknown || active.ids.has(id)) throw wrongThread();
-    await verifyClaudeTip(profile, cwd, saved);
+    await verifyClaudeTip(profile, cwd, saved, signal);
   }
+  signal?.throwIfAborted();
   const exposed = outgoing ? tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) : [];
   const allowed = outgoing ? names.map(name => 'mcp__agentmesh__' + name) : [];
   const flags = ['--print', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--replay-user-messages',
@@ -141,7 +146,7 @@ export async function openClaude({ cwd, home, persistent, saved, tools, outgoing
     if (ended) return;
     child.stdin.end();
     await Promise.race([closed.promise, delay(3000, null, { ref: false })]);
-    if (!ended && child.pid) await killTree(child.pid);
+    if (!ended && child.pid && !await killTree(child.pid)) throw stopped();
   }
   async function receive(event) {
     if (!alive()) return;
@@ -203,12 +208,14 @@ export async function openClaude({ cwd, home, persistent, saved, tools, outgoing
     }
   }
   const timer = setTimeout(() => fail(incompatible()), 30_000);
+  const cancel = () => fail(signal.reason);
+  signal?.addEventListener('abort', cancel, { once: true });
   try {
     send({ type: 'control_request', request_id: init, request: { subtype: 'initialize', sdkMcpServers: outgoing ? ['agentmesh'] : [] } });
     await ready.promise;
     return { id, get model() { return model; }, provider: 'firstParty', alive, turn, close };
   } catch (error) { await close(); throw error; }
-  finally { clearTimeout(timer); }
+  finally { clearTimeout(timer); signal?.removeEventListener('abort', cancel); }
 }
 
 export const runClaudeSession = (args, options) => runLiveSession('claude-code', openClaude, args, options);

@@ -163,3 +163,33 @@ test('a wildcard listener reaches distinct peers and a one-shot slot disappears 
   assert.equal(claimedMail(db, receiver, once.id, first.id).sender, third.me);
   assert.equal(db.prepare('SELECT seen_at FROM wakes WHERE agent=?').get(receiver.me).seen_at, null);
 });
+
+test('a peer joining during a turn precedes the current backlog, later arrivals cannot starve it', t => {
+  const db = hub(t), listener = { ...receiver, allPeers: true };
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const { id } = openLive(db, listener, { from: '*' });
+  const take = () => claimLive(db, listener, id).mail.id;
+  const release = request => {
+    failLive(db, listener, id, request);
+    for (let i = 0; i < 6; i++) {
+      now += 20_000;
+      keepLive(db, listener, id);
+    }
+  };
+  const first = sendAsk(db, sender, question);
+  assert.equal(take(), first.id);
+  now++;
+  const backlog = sendAsk(db, sender, question);
+  now++;
+  const waiting = sendAsk(db, { me: 'third' }, question);
+  now++;
+  release(first.id);
+  const later = sendAsk(db, { me: 'fourth' }, question);
+  assert.equal(take(), waiting.id);
+  release(waiting.id);
+  assert.equal(take(), backlog.id);
+  release(backlog.id);
+  assert.equal(take(), later.id);
+  closeLive(db, listener, id);
+});

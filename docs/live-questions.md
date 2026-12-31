@@ -79,7 +79,9 @@ Wait for `listening` on the hub. The first direct question from each peer opens 
 
 The terminal prints the request and reply IDs, a short local conversation fingerprint and whether the context is `new`, `continued` or `resumed`. Check the caller's receipt separately. A matching listener ID identifies the shared receiver. Use the conversation fingerprint to check which native conversation answered.
 
-Up to four conversations stay open per listener. A fifth peer closes the least recently used one. The listener reports closures and failed requests. In-memory context ends on closure or exit. To resume after closure, configure the dedicated login for [Claude Code](#keep-a-conversation-after-exit) or [Codex](codex-session.md#optional-continuity-after-exit), then add `--persistent`. This can continue an existing AgentMesh conversation for the same peer and room. To start over with `--new` or send with `--ask`, stop the listener and name one peer.
+The default in-memory listener keeps up to four conversations open. A fifth peer closes the least recently used one. Context ends on closure or exit. The listener reports closures and failed requests. A `close_failed` notice means the provider could not confirm shutdown. Its slot stays reserved while other open conversations can continue.
+
+To resume after closure, configure the dedicated login for [Claude Code](#keep-a-conversation-after-exit) or [Codex](codex-session.md#optional-continuity-after-exit), then add `--persistent`. A persistent listener keeps one provider open at a time. On a peer switch it closes that provider, checks the next peer's saved conversation for this room and resumes it if present. To start over with `--new` or send with `--ask`, stop the listener and name one peer.
 
 ### Keep a conversation after exit
 

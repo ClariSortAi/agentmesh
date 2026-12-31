@@ -14,6 +14,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { commandLines, findCommand, killTree, spawnTree, withoutSecrets } from '../core/process.mjs';
 import { speaker } from '../core/owner.mjs';
@@ -84,10 +85,17 @@ const childEnv = (extra, isolated = false) => ({ ...Object.fromEntries(Object.en
   .filter(([key]) => inheritEnv(key, isolated))), ...extra });
 
 /** CLI capability checks never need to run a model or reveal the user's configuration. */
-export async function cliOutput(command, args, { cwd, env } = {}) {
+export async function cliOutput(command, args, { cwd, env, signal } = {}) {
+  signal?.throwIfAborted();
   const [file, ...rest] = command.length > 1 ? command : findCommand(command[0]);
-  const { stdout } = await run(file, [...rest, ...args], { windowsHide: true, timeout: 20_000, cwd, env: childEnv(env, true) });
-  return stdout;
+  const output = run(file, [...rest, ...args], { windowsHide: true, timeout: 20_000, cwd, env: childEnv(env, true), signal });
+  try { return (await output).stdout; }
+  finally {
+    // Aborted execFile calls can reject before Windows releases the working directory.
+    const { child } = output;
+    if (signal?.aborted && child?.pid && child.exitCode == null && !child.signalCode)
+      await Promise.race([new Promise(done => child.once('close', done)), delay(1500, undefined, { ref: false })]);
+  }
 }
 
 /** Never publish account identifiers or the CLI's login output. Codex writes status to stderr. */

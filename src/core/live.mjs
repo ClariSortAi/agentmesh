@@ -102,11 +102,11 @@ function eligible(db, listener, mail) {
 
 /** Reserve before notifying. Transport writes never count as the session reading a question. */
 export function claimLive(db, who, id, request) {
-  // After a peer takes a turn, its backlog queues from that instant. Other
-  // waiting peers go first, but a stream of newcomers cannot starve it.
+  // A peer's backlog rejoins at completion, behind peers that arrived while
+  // it was running. If the process vanished, use its wake expiry instead.
   const next = (rotate = false) => db.prepare(`SELECT m.* FROM direct_asks d JOIN messages m ON m.id=d.request AND m.sender=d.sender
     ${rotate ? `LEFT JOIN (
-      SELECT q.sender,max(w.started) AS served FROM direct_asks q JOIN wakes w ON w.id=q.wake_id
+      SELECT q.sender,max(coalesce(w.ended,w.until)) AS served FROM direct_asks q JOIN wakes w ON w.id=q.wake_id
       WHERE q.live_id=:id GROUP BY q.sender
     ) recent ON recent.sender=d.sender` : ''}
     WHERE d.live_id=:id AND (:request IS NULL OR d.request=:request) AND d.failed_at IS NULL AND d.wake_id IS NULL

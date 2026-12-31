@@ -10,10 +10,10 @@ const READ = ['Read', 'Grep', 'Glob'];
 const replyLimits = ['--restricted', '--strict-mcp-config', '--tools', '', '--permission-mode', 'dontAsk', '--disable-slash-commands', '--no-session-persistence'];
 
 /** Restricted mode and an empty tools list must both be available. */
-export async function claudeReplyAvailable(command = ['claude']) {
+export async function claudeReplyAvailable(command = ['claude'], options) {
   if (command.slice(1).some(arg => arg.startsWith('-'))) return false;
   try {
-    const help = await cliOutput(command, ['--help']);
+    const help = await cliOutput(command, ['--help'], options);
     return replyLimits.filter(flag => flag.startsWith('--')).every(flag => help.includes(flag));
   } catch { return false; }
 }

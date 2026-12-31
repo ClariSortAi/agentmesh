@@ -1,6 +1,6 @@
 // One opt-in native session per agent, peer and community. Project workers and desktop threads stay separate.
 import { randomUUID } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from '../core/sqlite.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -43,6 +43,10 @@ export function sessionOptions(args, me) {
 
 // SQLite exclusive mode retains the writer lock across commits. A second listener cannot race the same thread.
 export function sessionStore(home, { peer, community, fresh, persistent }, me) {
+  if (peer === '*') {
+    const cwd = mkdtempSync(join(realpathSync.native(home), 'native-preflight-'));
+    return { cwd, close: () => rmdirSync(cwd) };
+  }
   const base = join(realpathSync.native(home), me + '-sessions');
   const root = join(base, digest([me, peer, community]));
   const cwd = join(root, 'workspace'), file = join(root, 'owner.db');
@@ -135,22 +139,36 @@ async function send(db, who, app, store, options, stop) {
 const MAX_CONVERSATIONS = 4;
 export function nativeConversations(me, home, options, openProvider, print) {
   const active = new Map();
+  // A durable profile has a single signed-in state directory. Resume the
+  // selected peer from its checked transcript instead of sharing writers.
+  const limit = options.persistent ? 1 : MAX_CONVERSATIONS;
   async function release(peer, reason) {
     const entry = active.get(peer);
     if (!entry) return;
+    entry.closing = true;
+    try {
+      await entry.app.close();
+      entry.store.close();
+    } catch {
+      // Keep this slot and its workspace lock until shutdown is confirmed.
+      // Other live conversations can still answer.
+      print({ state: 'close_failed', peer, conversation: entry.tag });
+      return false;
+    }
     active.delete(peer);
-    try { await entry.app.close(); }
-    finally { entry.store.close(); }
-    if (reason) print({ state: 'closed', peer, reason, conversation: entry.tag });
+    print({ state: 'closed', peer, reason, conversation: entry.tag });
+    return true;
   }
-  async function acquire(peer) {
+  async function acquire(peer, signal) {
+    signal?.throwIfAborted();
     const preflight = peer === '*', prior = active.get(peer);
-    if (prior?.app.alive()) {
+    if (prior && !prior.closing && prior.app.alive()) {
       active.delete(peer);
       active.set(peer, prior);
       return prior;
     }
-    if (prior) await release(peer, 'disconnected');
+    if (prior && !await release(peer, 'disconnected')) throw new Error('The previous conversation is still closing.');
+    signal?.throwIfAborted();
     // The wildcard only checks the binary, login and settings. It can never
     // open a shared conversation or use a retained binding.
     const store = sessionStore(home, { ...options, peer, persistent: !preflight && options.persistent }, me);
@@ -158,10 +176,14 @@ export function nativeConversations(me, home, options, openProvider, print) {
     try {
       // An occupied or unsafe workspace must never cost a different peer its
       // conversation. Acquire the lock before retiring a process.
-      if (!preflight && active.size >= MAX_CONVERSATIONS) await release(active.keys().next().value, 'capacity');
-      app = await openProvider({ home, persistent: options.persistent, cwd: store.cwd, saved: store.saved, tools, peer,
-        community: options.community, outgoing: !!options.body, allowGlobalRules: options.allowGlobalRules, preflight });
+      if (!preflight && active.size >= limit && !await release(active.keys().next().value, 'capacity'))
+        throw new Error('No conversation slot is available.');
+      signal?.throwIfAborted();
+      const opened = await openProvider({ home, persistent: options.persistent, cwd: store.cwd, saved: store.saved, tools, peer,
+        community: options.community, outgoing: !!options.body, allowGlobalRules: options.allowGlobalRules, preflight, signal });
       if (preflight) return;
+      app = opened;
+      signal?.throwIfAborted();
       if (!app?.id || !app.alive() || [...active.values()].some(other => other.app.id === app.id))
         throw new Error('The native conversation is unavailable or already in use.');
       // A local freshness check, separate from the listener's private binding.
@@ -177,7 +199,11 @@ export function nativeConversations(me, home, options, openProvider, print) {
     }
   }
   async function close() {
-    const outcomes = await Promise.allSettled([...active.keys()].map(peer => release(peer)));
+    const outcomes = await Promise.allSettled([...active.values()].map(async ({ app, store }) => {
+      try { await app.close(); }
+      finally { store.close(); }
+    }));
+    active.clear();
     const failed = outcomes.find(r => r.status === 'rejected');
     if (failed) throw failed.reason;
   }
@@ -202,7 +228,7 @@ async function receive(db, who, sessions, single, options, controller, print) {
       const { id: request, sender } = next.mail;
       try {
         const turn = AbortSignal.any([signal, AbortSignal.timeout(240_000)]);
-        const entry = single ?? await sessions.acquire(assertAgent(sender));
+        const entry = single ?? await sessions.acquire(assertAgent(sender), turn);
         turn.throwIfAborted();
         const mail = claimedMail(db, who, id, request);
         if (sender !== mail.sender) throw new Error('The sender changed.');
@@ -249,7 +275,7 @@ export async function runLiveSession(me, openProvider, args, { home = meshHome()
     requireCommunity(db, me, options.community);
     const allPeers = options.peer === '*';
     if (!allPeers) requireCommunity(db, options.peer, options.community);
-    const single = await sessions.acquire(options.peer);
+    const single = await sessions.acquire(options.peer, controller.signal);
     const who = { me, kind: me, allPeers, binding: allPeers ? connection().binding : nativeKey(me, single.app.id),
       sentVia: me === 'codex' ? 'codex-app' : 'claude-sdk' };
     if (controller.signal.aborted) return;

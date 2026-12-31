@@ -94,18 +94,21 @@ function stdio(cwd, servers, storage) {
       }
     } catch { finish(); }
   });
-  async function request(method, params) {
+  async function request(method, params, signal) {
+    signal?.throwIfAborted();
     const id = ++sequence, p = Promise.withResolvers();
     pending.set(id, { ...p, method });
     const timer = setTimeout(() => p.reject(new Error('Codex timed out during ' + method + '.')), 30_000);
+    const cancel = () => p.reject(signal.reason);
+    signal?.addEventListener('abort', cancel, { once: true });
     try { emit({ id, method, params }); return await p.promise; }
-    finally { clearTimeout(timer); pending.delete(id); }
+    finally { clearTimeout(timer); pending.delete(id); signal?.removeEventListener('abort', cancel); }
   }
-  async function config() {
-    const init = await request('initialize', { clientInfo: { name: originator, version: '1.0.0' }, capabilities: { experimentalApi: true } });
+  async function config(signal) {
+    const init = await request('initialize', { clientInfo: { name: originator, version: '1.0.0' }, capabilities: { experimentalApi: true } }, signal);
     if (!init.codexHome || resolve(init.codexHome) !== storage.root) throw incompatible();
     emit({ method: 'initialized', params: {} });
-    return (await request('config/read', { cwd })).config;
+    return (await request('config/read', { cwd }, signal)).config;
   }
 
   async function turn(threadId, text, { tool, accepted, signal } = {}) {
@@ -169,7 +172,7 @@ function stdio(cwd, servers, storage) {
   async function close() {
     child.stdin.end();
     await Promise.race([closed.promise, delay(1500, undefined, { ref: false })]);
-    if (child.exitCode === null && !child.signalCode && child.pid) await killTree(child.pid).catch(() => {});
+    if (child.exitCode === null && !child.signalCode && child.pid && !await killTree(child.pid)) throw stopped();
   }
   return { config, request, turn, close, alive: () => !ended };
 }
@@ -202,9 +205,10 @@ export function ownedTip(saved, tip) {
   if (!saved.lastTurn || tip?.id !== saved.lastTurn || !['completed', 'interrupted', 'failed'].includes(tip.status)) throw refusal();
 }
 
-export async function openCodex({ cwd, home, persistent, saved, tools, outgoing, allowGlobalRules, preflight = false }) {
+export async function openCodex({ cwd, home, persistent, saved, tools, outgoing, allowGlobalRules, preflight = false, signal }) {
+  signal?.throwIfAborted();
   const storage = codexStorage({ home, persistent, saved });
-  if ((await cliOutput(['codex'], ['--version'], { cwd, env: storage.env })).trim() !== 'codex-cli 0.169.0')
+  if ((await cliOutput(['codex'], ['--version'], { cwd, env: storage.env, signal })).trim() !== 'codex-cli 0.169.0')
     throw new Error('Native Codex sessions require the verified Codex CLI 0.169.0. Other clients can use normal AgentMesh mail.');
   const globalRules = ['AGENTS.md', 'AGENTS.override.md'].map(name => resolve(storage.root, name));
   const consent = () => new Error('Codex loads your global instructions. Only add --allow-global-rules if this peer can share that context.');
@@ -212,28 +216,31 @@ export async function openCodex({ cwd, home, persistent, saved, tools, outgoing,
   // This first connection inspects effective settings only. No thread or MCP connection is started.
   const inventory = stdio(cwd, [], storage);
   let names;
-  try { names = Object.keys((await inventory.config()).mcp_servers ?? {}); }
+  try { names = Object.keys((await inventory.config(signal)).mcp_servers ?? {}); }
   finally { await inventory.close(); }
+  signal?.throwIfAborted();
   const app = stdio(cwd, names, storage);
+  const request = (method, params) => app.request(method, params, signal);
+  let ready = false;
   try {
-    verifyConfig(await app.config(), storage);
-    const { account } = await app.request('account/read', {});
+    verifyConfig(await app.config(signal), storage);
+    const { account } = await request('account/read', {});
     if (persistent && account?.type !== 'chatgpt') throw new Error('Sign in separately to the AgentMesh Codex profile with ChatGPT.');
     if (!account) throw new Error('Sign in using codex login first.');
-    const mcp = await app.request('mcpServerStatus/list', { detail: 'toolsAndAuthOnly', limit: 100 });
+    const mcp = await request('mcpServerStatus/list', { detail: 'toolsAndAuthOnly', limit: 100 });
     if (mcp.nextCursor || mcp.data.some(server => Object.keys(server.tools).length)) throw incompatible();
-    if (preflight) return await app.close();
+    if (preflight) return;
     if (saved) {
       if (!validId(saved.id)) throw refusal();
-      const { thread } = await app.request('thread/read', { threadId: saved.id });
+      const { thread } = await request('thread/read', { threadId: saved.id });
       ownedThread(thread, cwd, saved, storage);
-      const { data } = await app.request('thread/turns/list', { threadId: saved.id, itemsView: 'notLoaded', limit: 1 });
+      const { data } = await request('thread/turns/list', { threadId: saved.id, itemsView: 'notLoaded', limit: 1 });
       ownedTip(saved, data[0]);
     }
     const policy = { cwd, runtimeWorkspaceRoots: [cwd], approvalPolicy: 'never', permissions: profile, developerInstructions: instructions };
     const settings = saved
-      ? await app.request('thread/resume', { ...policy, threadId: saved.id, excludeTurns: true })
-      : await app.request('thread/start', { ...policy, environments: [], selectedCapabilityRoots: [],
+      ? await request('thread/resume', { ...policy, threadId: saved.id, excludeTurns: true })
+      : await request('thread/start', { ...policy, environments: [], selectedCapabilityRoots: [],
         ephemeral: storage.ephemeral, dynamicTools: (outgoing || persistent) ? tools : [] });
     const { thread } = settings;
     ownedThread(thread, cwd, saved, storage);
@@ -242,7 +249,8 @@ export async function openCodex({ cwd, home, persistent, saved, tools, outgoing,
         || settings.modelProvider !== 'openai' || (saved && settings.model !== saved.model)) throw incompatible();
     if (settings.instructionSources.some(path => !globalRules.includes(resolve(path)))) throw incompatible();
     if (settings.instructionSources.length && !allowGlobalRules) throw consent();
+    ready = true;
     return { id: thread.id, model: settings.model, provider: settings.modelProvider, alive: app.alive, close: app.close,
       turn: (text, options) => app.turn(thread.id, text, options) };
-  } catch (error) { await app.close(); throw error; }
+  } finally { if (!ready) await app.close(); }
 }
