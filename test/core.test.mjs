@@ -5,11 +5,9 @@ import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { openDb, tx } from '../src/core/db.mjs';
 import { MAX_HOPS, claimWake, endWake, history, inbox, peek, post, register, status, wakeable } from '../src/core/forum.mjs';
 import { contains, evaluate, workspaceKey } from '../src/core/policy.mjs';
-import { isAlive, killTree, processStamp, spawnTree } from '../src/core/process.mjs';
 import { reconcile } from '../src/core/reconciler.mjs';
 import { OWNER, defineCommunity, grantTier } from '../src/core/scopes.mjs';
 import { attachWorker, cancel, claim, delegate, finish, getTask, listTasks, pause, processEnded, renewLease, respond } from '../src/core/tasks.mjs';
@@ -392,20 +390,4 @@ test('tasks nobody picks up expire, but waiting for a person does not count', as
   softKey().enroll(db).approve(db, approval);
   assert.equal((await reconcile(db, { host: HOST })).expired, 0);
   assert.equal(claim(db, 'beta', { host: HOST }).id, approval.task_id);
-});
-
-test('killTree stops a real process and its children', async t => {
-  const script = "const c = require('child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' }); console.log(c.pid); setInterval(() => {}, 1000);";
-  const parent = spawnTree(process.execPath, ['-e', script], { stdio: ['ignore', 'pipe', 'inherit'] });
-  t.after(() => parent.kill('SIGKILL'));
-  const child = Number(String((await once(parent.stdout, 'data'))[0]).trim());
-  assert.ok(isAlive(parent.pid) && isAlive(child));
-  const stamp = await processStamp(parent.pid);
-  assert.ok(stamp);
-  assert.equal(await processStamp(parent.pid), stamp, 'the stamp is stable');
-  assert.equal(await killTree(parent.pid), true);
-  for (let i = 0; i < 40 && isAlive(child); i++) await sleep(50);
-  assert.ok(!isAlive(child), 'the grandchild is gone too');
-  assert.equal(await processStamp(parent.pid), null);
-  for (const pid of [0, 1, -1, process.pid, 1.5]) await assert.rejects(killTree(pid), /Refusing/);
 });

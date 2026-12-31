@@ -7,6 +7,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { inspect, promisify } from 'node:util';
 import { blindSpots } from '../src/core/blindspots.mjs';
 import { routeFor } from '../src/core/ask.mjs';
@@ -16,7 +17,7 @@ import { openDb } from '../src/core/db.mjs';
 import { inbox, post, readThread, status, touch } from '../src/core/forum.mjs';
 import { openLive } from '../src/core/live.mjs';
 import { agentNow } from '../src/core/now.mjs';
-import { commandLines, listProcesses, parsePs, withoutSecrets } from '../src/core/process.mjs';
+import { commandLines, isAlive, killTree, listProcesses, parsePs, processStamp, spawnTree, withoutSecrets } from '../src/core/process.mjs';
 import { ignoreFound, programs, retireStopped, rosterView, syncRoster } from '../src/core/roster.mjs';
 import { OWNER, canSee, defineCommunity, grantTier, maxTier } from '../src/core/scopes.mjs';
 import { listSessions, saveSessions } from '../src/core/sessions.mjs';
@@ -49,7 +50,27 @@ const proc = (pid, command, { ppid = 1, path = /^"([^"]+)"/.exec(command)?.[1] ?
 const agent = (pid, over = {}) => ({ pid, started: T0, harness: 'claude-code', label: 'Claude Code', sure: true, silent: false, spot: 'spot-shop', place: 'shop', hidden: false, session: null, state: 'running', at: T0, wanted: [], base: ['claude', 'shop'], ...over });
 const names = db => listAgents(db).map(a => a.name).sort();
 
-describe('discovery', { concurrency: 6 }, () => {
+// Keep real process tests in one file, outside the concurrent fixtures. On Windows
+// a process stamp and two simultaneous PowerShell scans can time each other out.
+test('killTree stops a real process and its children', async t => {
+  const script = "const c = require('child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' }); console.log(c.pid); setInterval(() => {}, 1000);";
+  const parent = spawnTree(process.execPath, ['-e', script], { stdio: ['ignore', 'pipe', 'inherit'] });
+  t.after(() => { if (parent.pid && parent.exitCode === null && parent.signalCode === null) return killTree(parent.pid); });
+  const child = Number(String((await once(parent.stdout, 'data'))[0]).trim());
+  assert.ok(isAlive(parent.pid) && isAlive(child));
+  const stamp = await processStamp(parent.pid);
+  assert.ok(stamp);
+  assert.equal(await processStamp(parent.pid), stamp, 'the stamp is stable');
+  assert.equal(await killTree(parent.pid), true);
+  for (let i = 0; i < 40 && isAlive(child); i++) await sleep(50);
+  assert.ok(!isAlive(child), 'the grandchild is gone too');
+  assert.equal(await processStamp(parent.pid), null);
+  for (const pid of [0, 1, -1, process.pid, 1.5]) await assert.rejects(killTree(pid), /Refusing/);
+});
+
+describe('discovery', () => {
+
+const config = (more = {}) => parseConfig(JSON.stringify(more));
 
 test('ps output becomes a list of processes, also when a path has spaces', () => {
   const rows = '    1     0 Mon Dec 28 08:00:00 2026 /sbin/launchd\n  420     1 Mon Dec 28 09:05:07 2026 /Applications/Grok Bot.app/Contents/MacOS/Grok Bot --hidden\n  421   420 Tue Dec  1 09:05:07 2026 node /x/cli.js mcp\nnonsense\n';
@@ -109,6 +130,8 @@ test('a secret on the command line of a real program is not stored, shown or log
   for (const text of [...await Promise.all(texts), JSON.stringify(stored), JSON.stringify(finder.details()), JSON.stringify(await finder.preview()), JSON.stringify(await fetch(`${base}/api/agents`).then(r => r.json())), JSON.stringify(logged)]) assert.ok(!text.includes('hunter2') && !text.includes('serve'), text.slice(0, 300));
   log.mock.restore();
 });
+
+describe('fixtures', { concurrency: 6 }, () => {
 
 test('known programs are found on every system, and their helpers are not', () => {
   const kinds = list => findAgents(list).map(a => a.harness);
@@ -449,7 +472,6 @@ test('a session is shown once, under its own agent, and only to those who may se
   assert.deepEqual(['alpha', 'claude-private', OWNER].map(me => listSessions(db, me, {})[0]?.step), [undefined, undefined, 'Plan'], 'the step is for the owner, and for the agent itself where it may read the room');
 });
 
-const config = (more = {}) => parseConfig(JSON.stringify(more));
 test('sessions of one program see what the others do, in the rooms they may read', t => {
   const { db } = mesh(t), row = (id, community) => ({ id, project: 'shop', state: 'open', at: new Date().toISOString(), community, private_step: { text: 'Plan', at: new Date().toISOString() } });
   defineCommunity(db, { name: 'work-private', restricted: true, members: ['claude-code'] });
@@ -730,6 +752,8 @@ test('the board connects a program that was found, and only when the copy of Age
   await assert.rejects(finder.connect(id('my-bot')), /cannot set up My bot by itself\. "agentmesh connect my-bot"/);
   await assert.rejects(make('/x/_npx/1/agentmesh.mjs').connect(id('claude-shop')), /This copy of AgentMesh is temporary/);
   await assert.rejects(finder.connect('nope'), /no longer running/);
+});
+
 });
 
 test('the command line looks at the real computer, and says which version it is', async t => {
