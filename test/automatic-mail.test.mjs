@@ -7,6 +7,7 @@ import { claimMail, expireMail, finishMail, messageRoute } from '../src/core/rou
 import { defineCommunity, grantTier } from '../src/core/scopes.mjs';
 import { claim, delegate } from '../src/core/tasks.mjs';
 import { workerAvailable } from '../src/core/work-routes.mjs';
+import { cliDriver } from '../src/drivers/interface.mjs';
 import { workerBeat } from '../src/drivers/work.mjs';
 import { startWorker } from '../src/drivers/worker.mjs';
 
@@ -192,6 +193,33 @@ test('an artifact cannot become an answer or a trigger and a native answer super
   assert.equal(thread().at(-1).to, 'caller');
   assert.equal(nextMail(db, 'caller'), undefined);
   assert.equal(db.prepare('SELECT failed_at FROM direct_asks').get().failed_at, null);
+});
+
+test('an answer during CLI startup prevents a redundant model launch', async t => {
+  const { db, ask } = fixture(t);
+  const starting = Promise.withResolvers(), proceed = Promise.withResolvers(), ended = Promise.withResolvers();
+  let planned = false;
+  const cli = cliDriver({ harness: 'codex', confined: false, command: [process.execPath],
+    plan() { planned = true; throw new Error('unexpected launch'); } });
+  const driver = { ...cli, health: async () => ({ ok: true }), replyAvailable: async () => true,
+    async start(task) {
+      starting.resolve(task);
+      await proceed.promise;
+      try { return await cli.start(task); } finally { ended.resolve(); }
+    } };
+  const worker = startWorker(db, { receiver: { driver, settings: { wake: true, repliesOnly: true, skills: [] } } }, { pollMs: 5 });
+  try {
+    await new Promise(resolve => setImmediate(resolve));
+    const request = ask(), task = await starting.promise;
+    assert.equal(task.stillHeld(), true);
+    post(db, 'receiver', { re: request.id, body: 'Already answered.' });
+    assert.equal(task.stillHeld(), false);
+    proceed.resolve();
+    await ended.promise;
+  } finally { proceed.resolve(); await worker.stop(); }
+  assert.equal(planned, false);
+  assert.equal(db.prepare('SELECT failed_at FROM direct_asks').get().failed_at, null);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM messages').get().n, 2);
 });
 
 test('failed and interrupted direct wakes leave no acknowledgement or automatic retry', t => {

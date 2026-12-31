@@ -179,21 +179,23 @@ export function startWorker(db, agents, { host = hostname(), pollMs = 1000, leas
 
   /** Answers one message. The agent sees that thread only, so nothing from another community can end up in its reply. */
   async function answerMail(name, { driver, settings }, { mail, wakeId }, minutes, replyOnly) {
+    const wanted = () => !stopping && db.prepare('SELECT 1 FROM wakes WHERE id=? AND ended IS NULL AND until>?').get(wakeId, Date.now())
+      && canSee(db, name, mail.community) && canSee(db, mail.sender, mail.community)
+      && (replyOnly || driver.confined || maxTier(db, mail.sender) > 0) && !hasMailAnswer(db, name, mail.id);
     try {
-      const wanted = () => !stopping && db.prepare('SELECT 1 FROM wakes WHERE id=? AND ended IS NULL AND until>?').get(wakeId, Date.now())
-        && canSee(db, name, mail.community) && canSee(db, mail.sender, mail.community)
-        && (replyOnly || driver.confined || maxTier(db, mail.sender) > 0) && !hasMailAnswer(db, name, mail.id);
       const { messages } = readThread(db, name, mail.thread);
       const thread = mailContext(messages, mail.id);
+      // A native response or withdrawal can arrive during CLI version and account checks. Recheck before spawning.
       const task = { id: `mail-${wakeId}`, target: name, requester: mail.sender, action_tier: 0, target_mode: 'fresh', workspace: null,
-        community: mail.community, replyOnly, input_prompt: '', prompt: mailPrompt(name, mail, thread) };
+        community: mail.community, replyOnly, stillHeld: wanted, input_prompt: '', prompt: mailPrompt(name, mail, thread) };
       const run = await driver.start(task), result = await supervise({ driver, settings }, task, run.done, { minutes, wanted });
       if (!wanted()) return;
       const body = (result.question ?? result.summary ?? '').trim();
       if (!result.ok && !result.question) console.error(`agentmesh: ${name} could not answer message #${mail.id}`);
       else if (body && body !== 'NO_REPLY') returnMail(db, name, mail, body.slice(0, MAX_BODY));
-    } catch (error) { console.error(`agentmesh: ${name} could not answer message #${mail.id}:`, error); }
-    finally { finishMail(db, name, mail.id, wakeId); }
+    } catch (error) {
+      if (!(error instanceof Refused) || wanted()) console.error(`agentmesh: ${name} could not answer message #${mail.id}:`, error);
+    } finally { finishMail(db, name, mail.id, wakeId); }
   }
 
   const track = promise => { const run = promise.catch(error => console.error('agentmesh: a run ended badly:', error)).finally(() => runs.delete(run)); runs.add(run); return run; };
