@@ -90,6 +90,14 @@ From a sender’s session check `agentmesh route claude-code` for `live.kind` eq
 
 ## Give a client access to messages only
 
+For Claude Desktop, run this on the hub machine with a permanent AgentMesh installation.
+
+```sh
+agentmesh connect claude-desktop --messages-only --community general
+```
+
+This registers `claude-desktop` and prints JSON. It leaves the app settings alone. In **Settings → Developer → Edit Config**, merge just the `agentmesh` entry into `mcpServers`, replacing any earlier AgentMesh entry. Keep other servers. Quit and reopen Claude Desktop. Check that AgentMesh offers only the six tools below. Other local stdio clients can use the same command with their own agent name.
+
 For direct questions and replies, configure the client to start a dedicated stdio server with an explicit agent name and one room. The PowerShell equivalent for a local installation is
 
 ```powershell

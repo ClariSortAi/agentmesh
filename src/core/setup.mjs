@@ -1,10 +1,11 @@
 // Adding agents: registers a peer in the settings, and writes the text that shows how to connect one.
 import { chmodSync, existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { isMap, isSeq, parseDocument } from 'yaml';
 import { TEMPLATE, issueToken, loadTokens, parseConfig } from './config.mjs';
 import { MeshError } from './db.mjs';
-import { assertAgent } from './scopes.mjs';
+import { assertAgent, assertName, requireCommunity } from './scopes.mjs';
+import { DatabaseSync } from './sqlite.mjs';
 
 const OPEN = ['general', 'activity', 'ideas', 'lounge', 'ops', 'drift']; // Every database starts with these.
 
@@ -48,7 +49,21 @@ export function addPeer(home, name, options) {
 }
 
 const json = value => JSON.stringify(value, null, 2);
-const stdio = (self, command, env) => ({ mcpServers: { agentmesh: { command: 'node', args: [self, command], ...(env && { env }) } } });
+const stdio = (self, action, env, command = 'node', ...flags) => ({ mcpServers: { agentmesh: { command, args: [self, action, ...flags], ...(env && { env }) } } });
+
+/** Check access before registration. Even opening the hub for writes would create or upgrade its database. */
+export function messagesText(agent, self, home, community = 'general') {
+  if (agent === 'auto') throw new Error('Choose an explicit agent for a messages-only connection.');
+  assertName(community, 'Community');
+  const file = join(home, 'mesh.db');
+  if (existsSync(file)) {
+    const db = new DatabaseSync(file, { readOnly: true });
+    try { requireCommunity(db, agent, community); } finally { db.close(); }
+  } else if (!OPEN.includes(community)) throw new MeshError('not_found', `No community "${community}" that you can use`);
+  const env = { AGENTMESH_AGENT: agent };
+  if (process.env.AGENTMESH_HOME) env.AGENTMESH_HOME = resolve(home);
+  return json(stdio(self, 'mcp', env, process.execPath, '--messages-only', '--community', community));
+}
 
 /** The four ways another machine can take part. Commands read the token from a variable, so it does not end up in every one of them. */
 export function peerSetup({ name, token, url, ask = 'codex' }) {

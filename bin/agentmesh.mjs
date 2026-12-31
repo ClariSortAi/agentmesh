@@ -25,7 +25,7 @@ import { taskCall, taskTools } from '../src/protocols/tasks.mjs';
 import { listPresets } from '../src/protocols/task-presets.mjs';
 import { checkJson, ownerClaims, refused } from '../src/core/refusals.mjs';
 import { assertAgent, callerOf } from '../src/core/scopes.mjs';
-import { HARNESS, addPeer, automation, bridgeText, checkInText, connectText, peerSetup, scheduleText, sensorFor } from '../src/core/setup.mjs';
+import { HARNESS, addPeer, automation, bridgeText, checkInText, connectText, messagesText, peerSetup, scheduleText, sensorFor } from '../src/core/setup.mjs';
 import { signatures } from '../src/discovery/signatures.mjs';
 import { installForGood, installedPrograms, isTemporary, packageOf } from '../src/discovery/connect.mjs';
 import { offerReplies, replySelection } from '../src/discovery/replies.mjs';
@@ -63,6 +63,8 @@ On the hub machine
   connect <agent> [--write] show how to connect an agent on this machine, and a sensor that watches it
                             (claude-code, codex, antigravity, hermes and grok-bot have their own; --write saves it.
                             claude-desktop has its own steps too, but no sensor)
+  connect <agent> --messages-only [--community name]
+                            register a local agent and print MCP settings for six messaging tools in one room (default general)
   checkin <agent> [--commands] [--write [--at HH:MM]]
                             print the prompt for a daily check-in, to put in the agent's own scheduler
                             (--commands is for an agent that has a terminal but not the AgentMesh tools;
@@ -120,6 +122,7 @@ Started by agents, not by you
   remote                    MCP over stdio, forwarded to the hub from "join"`;
 
 const flag = { type: 'boolean' }, word = { type: 'string' };
+const messageFlags = { 'messages-only': flag, community: word };
 const replyFlags = { 'auto-reply': flag, 'reply-with': { ...word, multiple: true } };
 /** The options of every command, and how many words it takes. Anything else is refused before the command reads or writes. */
 const TAKES = {
@@ -129,8 +132,8 @@ const TAKES = {
   ask: [Infinity, { to: word, community: word, title: word, expected: word, key: word, 'wait-ms': word }],
   route: [1, { community: word }], answer: [1, { received: word, 'wait-ms': word }],
   up: [0, { yes: { ...flag, short: 'y' }, ...replyFlags, 'no-open': flag }], start: [0, { open: flag }], discover: [0, { 'dry-run': flag, json: flag }], passkey: [0, { reset: flag }], init: [0, replyFlags], worker: [0], doctor: [0], ui: [0], viewer: [0, { port: word }], coverage: [0, { json: flag, expect: word, hours: word, 'round-trips': flag }],
-  connect: [1, { write: flag }], checkin: [1, { commands: flag, write: flag, at: word }], peer: [2, { tier: word, communities: { ...word, multiple: true }, url: word }], token: [1], join: [1],
-  work: [2], task: [2], run: [2, { key: word }], record: [1], send: [Infinity, { to: word, community: word, title: word, re: word }], brief: [Infinity, { hours: word }], inbox: [0], read: [1, { community: word, limit: word }], ack: [1, { note: word }], mcp: [0, { 'messages-only': flag, community: word }], remote: [0], version: [0], help: [Infinity],
+  connect: [1, { write: flag, ...messageFlags }], checkin: [1, { commands: flag, write: flag, at: word }], peer: [2, { tier: word, communities: { ...word, multiple: true }, url: word }], token: [1], join: [1],
+  work: [2], task: [2], run: [2, { key: word }], record: [1], send: [Infinity, { to: word, community: word, title: word, re: word }], brief: [Infinity, { hours: word }], inbox: [0], read: [1, { community: word, limit: word }], ack: [1, { note: word }], mcp: [0, messageFlags], remote: [0], version: [0], help: [Infinity],
 };
 /** What was typed after a command: { values, positionals }. The error for something that does not belong there carries the owner claims in it. */
 function typed(command, args) {
@@ -353,9 +356,18 @@ async function offerPasskey(config, port) {
   } finally { db.close(); }
 }
 
-function connect({ values, positionals: [agent] }) {
+function connect({ values, positionals: [agent], tokens }) {
   assertAgent(agent);
   if (isTemporary(self)) throw new Error(`npx keeps AgentMesh in a temporary folder, so an agent would lose its connection when npm cleans up. Install it first, then run this again:\n  ${INSTALL}`);
+  if (values.community !== undefined && !values['messages-only']) throw new Error('--community requires --messages-only for connect.');
+  if (values['messages-only']) {
+    if (values.write) throw new Error('--write cannot be combined with --messages-only. Merge the printed settings into your MCP client.');
+    if (tokens.filter(t => t.name === 'community').length > 1) throw new Error('Choose only one --community.');
+    if (existsSync(remoteFile)) throw new Error('Run connect --messages-only on the hub machine. It only supports local stdio.');
+    const settings = messagesText(agent, self, home, values.community);
+    withDb(db => register(db, agent));
+    return print(settings);
+  }
   const db = openDb();
   let found;
   try { register(db, agent); found = db.prepare('SELECT harness, label FROM discovered WHERE name = ?').get(agent); } finally { db.close(); }
@@ -720,7 +732,7 @@ try {
     const input = typed(command, args); // Before anything else, also before "auto" looks for the name of this agent and puts it on the board.
     if (command === 'mcp-events' && (input.values.port !== undefined || input.values['callback-host'] !== undefined)
         && process.env.AGENTMESH_AGENT === 'auto') throw new Error('Choose an explicit agent for webhook delivery.');
-    if (input.values['messages-only'] && process.env.AGENTMESH_AGENT === 'auto') throw new Error('Choose an explicit agent for a messages-only connection.');
+    if (command === 'mcp' && input.values['messages-only'] && process.env.AGENTMESH_AGENT === 'auto') throw new Error('Choose an explicit agent for a messages-only connection.');
     if (process.env.AGENTMESH_AGENT === 'auto' && ['mcp', 'mcp-events', 'send', 'route', 'ask', 'answer', 'receive', 'request', 'reply', 'brief', 'inbox', 'read', 'ack', 'work', 'task', 'record'].includes(command)) process.env.AGENTMESH_AGENT = await ownName();
     await commands[command](input);
   } else { print(USAGE); process.exitCode = 1; }
