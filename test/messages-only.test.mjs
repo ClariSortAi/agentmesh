@@ -78,6 +78,9 @@ test('messages-only stdio exposes six direct tools in one room, with no side cha
   const call = (name, args) => client.callTool({ name, arguments: args });
   const route = await call('agent_route', { to: 'peer' });
   assert.ok(!route.isError);
+  assert.ok(tools.every(t => t.description.startsWith('You are listener in review.')));
+  const {from,to,community} = JSON.parse(route.content[0].text);
+  assert.deepEqual([from,to,community],['listener','peer','review']);
   assert.doesNotMatch(JSON.stringify(route), /unread|work_pending|project|forum_/);
   const receipt = randomUUID() + '.' + randomBytes(32).toString('base64url');
   for (const [name, args] of [

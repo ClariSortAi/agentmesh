@@ -67,7 +67,8 @@ function showEvidence(g) {
       title=d.standalone?.title||d.pairs[0]?.request.title;
       if(d.route&&Object.hasOwn(delivery,d.route.status)){
         const via=({'grok-webhook':'Grok Bot webhook','mcp-events':'MCP Events','mcp-webhook':'MCP Events webhook',terminal:'Terminal',receive:'Connected client',codex:'Codex session','claude-code':'Claude Code session'})[d.route.listener];
-        heading.replaceChildren(d.route.transport||via||'Original delivery',deliveryLabel(d.route.status));
+        heading.replaceChildren(d.route.transport||via||'Original delivery');
+        if(d.route.listener!=='receive'||d.route.status!=='automatic')heading.append(deliveryLabel(d.route.status));
       }
       if(d.standalone){
         put('Reply from '+nameOf(d.standalone.from),d.standalone.body,d.standalone.post);
