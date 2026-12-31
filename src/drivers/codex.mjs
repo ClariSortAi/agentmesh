@@ -3,7 +3,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { findCommand } from '../core/process.mjs';
-import { assertSession, cliDriver, cliOutput, loginReady, replyPrompt, taskPrompt } from './interface.mjs';
+import { Refused, assertSession, cliDriver, cliOutput, loginReady, replyPrompt, taskPrompt, temporaryTurn } from './interface.mjs';
 
 const run = promisify(execFile);
 
@@ -19,18 +19,20 @@ export const codexMailFlags = profile => [
   '--config', `permissions.${profile}.filesystem={":workspace_roots"="read"}`, ...config(`permissions.${profile}.network.enabled`, false),
   ...config('approval_policy', 'never'), ...config('web_search', 'disabled'), ...config('project_doc_max_bytes', 0),
   ...config('skills.include_instructions', false), ...config('include_environment_context', false), ...windows];
-const replyLimits = ['--strict-config', '--ignore-user-config', '--ignore-rules', '--ephemeral', ...codexMailFlags('agentmesh')];
+const temporary = ['--ephemeral', ...config('history.persistence', 'none')];
+const replyLimits = ['--strict-config', '--ignore-user-config', '--ignore-rules', ...codexMailFlags('agentmesh')];
+const hasSwitches = command => command?.slice(1).some(arg => arg.startsWith('-'));
 
 /** Reject older or unrecognized clients without trying a less restrictive flag set. */
 export async function codexReplyAvailable(command = ['codex'], version) {
-  if (command.slice(1).some(arg => arg.startsWith('-'))) return false; // No operator-supplied switches in the reply profile.
+  if (hasSwitches(command)) return false; // No operator-supplied switches in the reply profile.
   try {
     const found = /^codex-cli 0\.(\d+)\.\d+$/.exec((version ?? await cliOutput(command, ['--version'])).trim());
     return !!found && Number(found[1]) >= 165;
   } catch { return false; }
 }
 
-function reader(progress, isolated) {
+function reader(progress, isolated, ephemeral) {
   let text = '', failure = '', sessionId, unsafe = false;
   return {
     line(line) {
@@ -40,7 +42,7 @@ function reader(progress, isolated) {
       if (isolated && event.item && !['agent_message', 'reasoning', 'error'].includes(event.item.type)) unsafe = true;
       if (event?.type === 'item.completed' && event.item?.type === 'file_change' &&
           event.item.status === 'completed' && Array.isArray(event.item.changes) && event.item.changes.length) progress?.('file_edited');
-      if (event.type === 'thread.started') sessionId = event.thread_id;
+      if (event.type === 'thread.started' && !ephemeral) sessionId = event.thread_id;
       if (event.type === 'item.completed' && event.item?.type === 'agent_message' && typeof event.item.text === 'string' && event.item.text.trim()) text = event.item.text;
       if (event.type === 'turn.completed') failure = ''; // An earlier error was one that Codex recovered from.
       if (event.type === 'turn.failed' || event.type === 'error') failure = event.error?.message ?? event.message ?? 'Codex reported an error';
@@ -50,18 +52,25 @@ function reader(progress, isolated) {
   };
 }
 
+export function codexPlan(settings, task, session, reply) {
+  const mail = task.replyOnly === true, ephemeral = temporaryTurn(task, session, reply);
+  if ((Object.hasOwn(task, 'replyOnly') && !mail) || (ephemeral && hasSwitches(settings.command)))
+    throw new Refused('Temporary Codex turns require the built-in execution settings');
+  const limits = mail ? replyLimits : task.action_tier === 2 ? [] : ['--ignore-user-config', ...(ephemeral ? ['--disable', 'memories'] : []),
+    ...config('sandbox_mode', task.action_tier === 1 ? 'workspace-write' : 'read-only'), ...config('approval_policy', 'never'), ...windows];
+  return { reader: reader(task.progress, mail, ephemeral), input: reply ? replyPrompt(task, reply) : taskPrompt(task),
+    args: ['exec', ...(session ? ['resume'] : []), '--json', '--skip-git-repo-check', ...(settings.model ? ['--model', settings.model] : []),
+      ...(ephemeral ? temporary : []), ...limits, ...(session ? [session] : []), '-'] };
+}
+
 export function codex({ settings, home }) {
   const command = settings.command ?? ['codex'];
-  const limits = tier => tier === 2 ? [] : ['--ignore-user-config', ...config('sandbox_mode', tier === 1 ? 'workspace-write' : 'read-only'), ...config('approval_policy', 'never'),
-    ...windows];
   return {
     replyAvailable: version => codexReplyAvailable(command, version),
     signedIn: () => loginReady(command, 'codex', ['login', 'status']),
     ...cliDriver({
       harness: 'codex', confined: false, home, command,
-      plan: (task, session, reply) => ({ reader: reader(task.progress, task.replyOnly), input: reply ? replyPrompt(task, reply) : taskPrompt(task),
-        args: ['exec', ...(session ? ['resume'] : []), '--json', '--skip-git-repo-check', ...(settings.model ? ['--model', settings.model] : []),
-          ...(task.replyOnly ? replyLimits : limits(task.action_tier)), ...(session ? [session] : []), '-'] }),
+      plan: (task, session, reply) => codexPlan(settings, task, session, reply),
     }),
     /** Tells an open session that a message waits for it. Codex exits normally even when it cannot reach the session. */
     async nudge(task, text) {

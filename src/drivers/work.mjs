@@ -47,11 +47,17 @@ export function claimCheck(db, name, driver) {
   });
 }
 
-export async function runCheck(db, agent, { work:w, wake }, supervise) {
-  const who = actor(w);
+// A standalone consultation has no project or continuation. Keep it distinct from resumable tasks and direct mail.
+export function consultationTask(harness, w, wake) {
   const task = { id:'check-'+wake, target:w.target, requester:w.requester, action_tier:0, target_mode:'fresh', workspace:null,
     community:w.community, trust_level:w.trust, input_prompt:JSON.stringify({ question:w.question, version:w.version, criterion:w.criterion, latest_instructions:w.instructions }) };
+  if (harness === 'codex') task.ephemeral = true;
   task.prompt = taskPrompt(task) + '\nThis is a consultation. Never perform an external action. Include a final line beginning EVIDENCE: with a source or observation only if you have one. Identify missing evidence honestly.';
+  return task;
+}
+
+export async function runCheck(db, agent, { work:w, wake }, supervise) {
+  const who = actor(w), task = consultationTask(agent.driver.harness, w, wake);
   const wanted = () => active(db,w) && canSee(db,w.target,w.community) && canSee(db,w.requester,w.community)
     && (agent.driver.confined || !w.parent && maxTier(db,w.requester)>0);
   try {

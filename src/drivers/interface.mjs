@@ -77,10 +77,11 @@ export async function assertClosed(id, lines = commandLines) {
 
 // Left out so a run does not mistake itself for part of the session that started the worker, and never sees this hub's own token.
 const PRIVATE_ENV = /^(CLAUDECODE|CLAUDE_PID|CLAUDE_EFFORT|CLAUDE_CODE_(SESSION|CHILD|ENTRYPOINT|EXECPATH|MESSAGING|BRIDGE|STARTER)\w*|AGENTMESH_\w+)$/i;
-// Keep the CLI's own login location. Do not inherit a parent agent's session, tool pipes or MCP bindings.
-const SESSION_ENV = /^(CODEX_(?!HOME$)|MCP_)/i;
+// Keep the CLI's login and SQLite locations. Do not inherit a parent agent's session, tool pipes or MCP bindings.
+const SESSION_ENV = /^(CODEX_(?!(?:HOME|SQLITE_HOME)$)|MCP_)/i;
+export const inheritEnv = (key, isolated) => !PRIVATE_ENV.test(key) && !(isolated && SESSION_ENV.test(key));
 const childEnv = (extra, isolated = false) => ({ ...Object.fromEntries(Object.entries(process.env)
-  .filter(([key]) => !PRIVATE_ENV.test(key) && !(isolated && SESSION_ENV.test(key)))), ...extra });
+  .filter(([key]) => inheritEnv(key, isolated))), ...extra });
 
 /** CLI capability checks never need to run a model or reveal the user's configuration. */
 export async function cliOutput(command, args, { cwd, env } = {}) {
@@ -225,6 +226,14 @@ export async function closeFolder(home, task) {
   return {};
 }
 
+/** Never resume, use a project as the working directory or grant higher permissions for a temporary turn. */
+export function temporaryTurn(task, session, reply) {
+  if (task.replyOnly !== true && task.ephemeral !== true) return false;
+  if (task.action_tier !== 0 || task.target_mode !== 'fresh' || task.workspace || task.session_id || task.reply || session || reply)
+    throw new Refused('Automatic replies and standalone checks require a fresh, isolated turn');
+  return true;
+}
+
 /**
  * A driver for a command-line agent. `plan(task, session)` returns { args, input, env?, sessionId?, reader }, where session is the one to
  * continue, if any. `reader` has line(text) for each line of output and end(code) returning { ok, text, sessionId? }.
@@ -236,11 +245,9 @@ export function cliDriver({ harness, confined, command, home, plan, guard = asyn
     try { return findCommand(command[0]); } catch (error) { console.error('agentmesh:', error.message); throw new Refused(`${harness} is not installed where the worker can find it`); }
   };
   const begin = async (task, session, reply) => {
+    const isolated = temporaryTurn(task, session, reply);
     if (session) { assertSession(session); await assertClosed(session); await guard(session); }
     requireLease(task);
-    const isolated = task.replyOnly === true;
-    if (isolated && (task.action_tier !== 0 || task.target_mode !== 'fresh' || task.workspace || session || reply))
-      throw new Refused('Automatic replies require a fresh, isolated turn');
     const cwd = isolated ? mkdtempSync(join(tmpdir(), 'agentmesh-reply-')) : await openFolder(home, task);
     const cleanup = () => {
       if (!isolated) return;
