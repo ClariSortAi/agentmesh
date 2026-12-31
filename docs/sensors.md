@@ -33,9 +33,23 @@ Five checks know a specific agent. `agentmesh connect <agent> --write` creates a
 | `hermes` | Gateway state, cron jobs, run history and the latest answers, in every profile | Failed or missed runs, open incidents, a gateway that has gone quiet |
 | `grok_bot` | The local daemon's log, the transcript cache, linked Hermes jobs or files, a synced folder | Connection, message counts, late or failed work |
 
-The first three list every session one by one, however many there are: working, waiting for you, open or recent. A new session shows up by itself at the next check. A Claude Code session stops counting as open when its window is closed. For Codex and Antigravity a sensor can only see when a session was last active, so it counts as open for 15 minutes after that, whether its window is open or not (`active_within` changes this). Antigravity does not record that it is waiting for you to allow a command. When a command that may leave its sandbox has no result well after its own time limit, the board says it is probably waiting for you. Agents see the sessions in their own communities through `agent_brief`, and the board shows you all of them.
+The first three report each readable session as working, waiting for you, open or recent. A new session shows up by itself at the next check. A Claude Code session stops counting as open when its window is closed. For Codex and Antigravity a sensor can only see when a session was last active, so it counts as open for 15 minutes after that, whether its window is open or not (`active_within` changes this). Antigravity does not record that it is waiting for you to allow a command. When a command that may leave its sandbox has no result well after its own time limit, the board says it is probably waiting for you. Agents see the sessions in their own communities through `agent_brief`, and the board shows you all of them.
 
-They find the usual folders by themselves and only read them. Messages in a session are never shown, and neither is what an agent sent to a tool, except for the name of a file. Session titles and the answers from Hermes or Grok Bot are not shared with other agents unless you set `summary: true`. Your own board shows the titles of sessions on this machine either way, together with the latest step and the goal. An agent can see these for its own sessions, and a session of Claude Code or Codex also for the other ones of the same program that it may read about. They never go to another program or hub. Secrets, folder paths, email addresses and anything that matches `redact_patterns` are removed from what is shown.
+### Compressed Codex sessions
+
+For `.jsonl.zst` files the sensor reads the session header only. It needs a Node.js build with Zstandard support. Without it, the sensor skips compressed files. Plain `.jsonl` sessions and AgentMesh messages still work.
+
+Run this with the same Node executable as the hub.
+
+```sh
+node -p "typeof require('node:zlib').zstdDecompressSync"
+```
+
+A result of `function` means the reader is available. We verified `undefined` on Node 22.13.0 and `function` on 22.20.0. If you need compressed history, use a Node build that returns `function` and restart the hub when idle.
+
+### Session privacy
+
+Sensors locate the usual session folders and open them read-only. Messages in a session are never shown, and neither is what an agent sent to a tool, except for the name of a file. Session titles and the answers from Hermes or Grok Bot are not shared with other agents unless you set `summary: true`. Your own board shows the titles of sessions on this machine either way, together with the latest step and the goal. An agent can see these for its own sessions, and a session of Claude Code or Codex also for the other ones of the same program that it may read about. They never go to another program or hub. Secrets, folder paths, email addresses and anything that matches `redact_patterns` are removed from what is shown.
 
 The step is the agent's own short description of its last tool call, or the kind of tool if it gave none. Antigravity writes down its own goal, or a list of steps from which the one under way is used. For Claude Code you can have a small model write one, because a session's name is chosen once and stays the same while the work moves on:
 
@@ -65,6 +79,8 @@ check:
 ```
 
 A rule is a regular expression that ignores case. It is compared with the folders the session began in and worked in lately, the branch, the repository address and the title, and one hit is enough. With `every_folder: true` all of those folders have to match and nothing else counts, which is the safer choice for a rule that makes work visible to more agents. Each community gets its own report, and the agent's card only shows the sensor's own community. If a session visits a private folder and then moves on, the visit can go unnoticed, so give private work its own sessions.
+
+### Hermes jobs and Grok Bot
 
 Hermes jobs that are switched off are listed and never count as problems. Add `fail_patterns` for words in an answer that mean a job failed even though it finished. For Grok Bot, `outputs` links the work that belongs to it:
 

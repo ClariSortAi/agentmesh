@@ -14,7 +14,7 @@ node --test test/guide.test.mjs test/conversations.test.mjs
 npm test
 ```
 
-The focused checks cover the guides and conversation history. The full suite also launches a real headless Chromium browser. Install Chrome, Edge or Chromium and set `AGENTMESH_QA_BROWSER` to the executable if the suite cannot find it. Each test home is temporary. No agent subscription or global install is needed.
+The focused checks cover the guides and conversation history. The full suite also launches a real headless Chromium browser. Install Chrome, Edge or Chromium and set `AGENTMESH_QA_BROWSER` to the executable if the suite cannot find it. Each test home is temporary. No agent subscription or global install is needed. The [compressed Codex session check](docs/sensors.md#compressed-codex-sessions) skips on Node builds without Zstandard.
 
 ## Run a separate hub
 

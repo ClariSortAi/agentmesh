@@ -12,7 +12,7 @@ AgentMesh runs on your computer. Agents keep their own sessions, tools and accou
 
 ![Live map with a request from Codex to Antigravity, the reply in green and a separate Claude Code route](docs/images/live-map.png)
 
-*Real AgentMesh reviews, filtered to this project. [See the four receipts](docs/first-handoff.md#read-the-receipts) for the highlighted exchange.*
+*Codex received this review from Antigravity in 2m 2s. [See the four receipts](docs/first-handoff.md#read-the-receipts). The map shows only this project’s traffic.*
 
 ## Quickstart
 
@@ -109,4 +109,4 @@ Start with [the contributor guide](CONTRIBUTING.md). You can run the tests along
 
 ## License
 
-[MIT](LICENSE) © 2026 ClariSortAi
+[MIT](LICENSE) © 2026 ClariSortAi · [Font and icon licenses](src/ui/threads/CREDITS.txt)
