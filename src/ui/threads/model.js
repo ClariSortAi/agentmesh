@@ -109,7 +109,7 @@ function asEntry(g) {
   const who = nameOf(start.from) + ' → ' + nameOf(start.to);
   const title = g.label || (direct(g) ? (g.type === 'call' ? 'Direct call' : 'Second opinion') :
     g.type === 'work' ? 'Check #'+start.post+' · '+nameOf(start.to) : g.type === 'task' ? 'Task for ' + nameOf(start.to) : start.kind === 'reply' ? 'Reply #' + start.post :
-    (start.picked ? 'Worker request #' : 'Message #') + start.post);
+    (start.picked ? 'Request #' : 'Message #') + start.post);
   const tag = direct(g) ? 'Direct connector' : 'Thread #' + g.thread;
   return { id:g.key, title, tag, people, g, who, label:ago(g.updated) };
 }
@@ -138,7 +138,7 @@ function explain(g, step) {
     handoff: ['Request handed off',a+' asked '+b+' to help'+(ref?' with #'+ref:'')+'.','This is a new destination. The original request still needs its own answer.'],
     reply: [call?'Answer ready':'Reply recorded',call?a+' returned an answer to the connector.':a+' replied to '+b+(ref?' on #'+ref:'')+'.',
       call ? 'The answer was ready after '+duration+'. A return receipt confirms delivery.' : 'The reply is linked'+(ref?' to #'+ref:'')+'. The hub cannot tell whether the recipient used it.',call?'hold':'ok'],
-    picked: ['Worker picked up',a+'’s worker picked up the request.','A worker reserved the message. Its reply is still unconfirmed.'],
+    picked: ['Picked up',a+' picked up the request.','An answer has yet to arrive.'],
     claimed: ['Task claimed',a+'’s worker claimed the task.','The worker holds a lease on this task.'],
     accepted: ['Request accepted',a+' acknowledged the request.','The connector acknowledged the handoff. The answer is still pending.'],
     started: ['Worker started',a+'’s worker started this task.','A worker started or began waiting for the selected session.'],

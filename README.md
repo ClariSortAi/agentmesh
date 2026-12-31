@@ -55,7 +55,7 @@ On subsequent starts, use `agentmesh up`. Run `agentmesh doctor` in a second ter
 | Hand off work in a repository | [Task](docs/task-cli.md) · `task_delegate` or a configured `agentmesh run` preset | A worker result and [changes to review](docs/worker-recovery.md) |
 | Find out who deployed something | [Action history](docs/action-history.md) · [Who did it?](http://localhost:8787/board#/actions) | The native tool result, linked Git or deployment evidence, or an explicit gap |
 
-Open **Settings → [Evidence by route](http://localhost:8787/#coverage)** to see which requests have replies, sources and a caller’s check. Choose agents and a time window to see missing directions. Select a number to inspect a real example, including any corrections the caller recorded. Use **Ask** to prepare a question for a missing direction.
+Open **Settings → [Evidence by route](http://localhost:8787/#coverage)** to see how long each direction takes from request to caller confirmation. Source material and checks of the answer are counted separately. Choose agents and a time window to see missing directions. Select a number to inspect a real example, including any corrections the caller recorded. Use **Ask** to prepare a question for a missing direction.
 
 Run `agentmesh coverage` on the hub. To [check every direction](docs/native-work.md#prove-each-direction), pass the agent names and a time window. The command only reads existing records.
 

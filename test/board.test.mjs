@@ -12,7 +12,8 @@ import { Script, runInNewContext } from 'node:vm';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { openDb } from '../src/core/db.mjs';
-import { closeLive, openLive } from '../src/core/live.mjs';
+import { claimLive, closeLive, openLive, readLive, replyLive } from '../src/core/live.mjs';
+import { answer, sendAsk } from '../src/core/ask.mjs';
 import { connection } from '../src/core/work-routes.mjs';
 import { workCall } from '../src/protocols/work.mjs';
 import { timeline } from '../src/core/brief.mjs';
@@ -169,6 +170,40 @@ test('the local roster separates peer listeners from the owner route and withhol
   assert.equal(next.setup.connected,0);
 });
 
+test('direction timing opens the exact receipt, with no reverse call inferred from a reply',dashboardOptions,async t=>{
+  const {db,dir,base}=await board(t);
+  const caller={me:'beta'}, receiver={...connection(),me:'alpha',kind:'mcp-events'};
+  const slot=openLive(db,receiver,{from:'*'}).id;
+  const {id}=sendAsk(db,caller,{to:'alpha',body:'Confirm pickup',expected:'automatic'});
+  claimLive(db,receiver,slot);
+  readLive(db,receiver,slot,id);
+  const reply=replyLive(db,receiver,slot,id,'I read the question.');
+  await answer(db,caller,{id,received:reply.id});
+  closeLive(db,receiver,slot);
+  const view=await inspectDashboard(dir,base+'/#coverage?expect=alpha,beta',async()=>{
+    const wait=async selector=>{
+      for(let i=0;i<180;i++){
+        const node=document.querySelector(selector);
+        if(node)return node;
+        await new Promise(r=>setTimeout(r,40));
+      }
+      throw Error('Missing '+selector+' at '+location.hash);
+    };
+    const trip=await wait('.directionTable .timed');
+    const heading=document.querySelector('#sheetContent').textContent;
+    const rows=[...document.querySelectorAll('.directionTable tbody tr')].map(r=>r.querySelector('button').textContent);
+    const detail=trip.title;
+    trip.click();
+    const route=await wait('#localEvidence .evidenceHeading');
+    return {heading,rows,detail,route:route.textContent};
+  });
+  assert.match(view.heading,/1 of 2 directions confirmed/);
+  assert.equal(view.rows[0],'Ask');
+  assert.match(view.rows[1],/^[0-9.]+s$/);
+  assert.match(view.detail,new RegExp('Request #'+id+'.*Reply #'+reply.id));
+  assert.match(view.route,/MCP Events/);
+});
+
 test('Now and Connections explain peer listening and Ask checks delivery for the chosen sender',dashboardOptions,async t=>{
   const {db,dir,base}=await board(t);
   const receiver={...connection(),me:'grok-bot',kind:'grok-webhook'};
@@ -208,6 +243,7 @@ test('opening empty Conversations leaves the primary action reachable on a compa
     const q=s=>document.querySelector(s);
     for(let n=0;!q('#welcomeAgents')&&n<180;n++)await new Promise(resolve=>setTimeout(resolve,40));
     q('#threadsView').click();
+    for(let n=0;!q('#startTitle')&&n<180;n++)await new Promise(resolve=>setTimeout(resolve,40));
     const action=q('#new'),r=action.getBoundingClientRect();
     return {reachable:action.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)),
       title:q('#startTitle').textContent,blocked:q('#workspace').inert};

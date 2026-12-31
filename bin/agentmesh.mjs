@@ -76,6 +76,7 @@ On the hub machine
   coverage [--json]         show matched replies, sources and checks per agent route
                             --hours N restricts when requests started
                             --expect a,b,c requires a verified check in every direction
+                            add --round-trips to require pickup, reply and caller confirmation instead
 
 On another machine
   join <hub-url>            save the hub address and token (reads the token from AGENTMESH_TOKEN)
@@ -125,7 +126,7 @@ const TAKES = {
   receive: [0, { from: word, community: word, 'wait-ms': word }], request: [2], reply: [2],
   ask: [Infinity, { to: word, community: word, title: word, expected: word, key: word, 'wait-ms': word }],
   route: [1, { community: word }], answer: [1, { received: word, 'wait-ms': word }],
-  up: [0, { yes: { ...flag, short: 'y' }, ...replyFlags, 'no-open': flag }], start: [0, { open: flag }], discover: [0, { 'dry-run': flag, json: flag }], passkey: [0, { reset: flag }], init: [0, replyFlags], worker: [0], doctor: [0], ui: [0], viewer: [0, { port: word }], coverage: [0, { json: flag, expect: word, hours: word }],
+  up: [0, { yes: { ...flag, short: 'y' }, ...replyFlags, 'no-open': flag }], start: [0, { open: flag }], discover: [0, { 'dry-run': flag, json: flag }], passkey: [0, { reset: flag }], init: [0, replyFlags], worker: [0], doctor: [0], ui: [0], viewer: [0, { port: word }], coverage: [0, { json: flag, expect: word, hours: word, 'round-trips': flag }],
   connect: [1, { write: flag }], checkin: [1, { commands: flag, write: flag, at: word }], peer: [2, { tier: word, communities: { ...word, multiple: true }, url: word }], token: [1], join: [1],
   work: [2], task: [2], run: [2, { key: word }], record: [1], send: [Infinity, { to: word, community: word, title: word, re: word }], brief: [Infinity, { hours: word }], inbox: [0], read: [1, { community: word, limit: word }], ack: [1, { note: word }], mcp: [0, { 'messages-only': flag, community: word }], remote: [0], version: [0], help: [Infinity],
 };
@@ -576,8 +577,10 @@ const commands = {
     try {
       db.exec('PRAGMA query_only=ON; PRAGMA busy_timeout=1250; BEGIN');
       const report = coverage(conversations(db, { home, includeRegistered:true }),values);
-      if (report.expect?.missing.length) process.exitCode = 2;
-      print(values.json ? JSON.stringify(report, null, 2) : printCoverage(report));
+      const roundTrips = values['round-trips'];
+      if (roundTrips && !report.expect) throw new Error('Use --round-trips with --expect and a list of agents.');
+      if ((roundTrips ? report.delivery : report.expect)?.missing.length) process.exitCode = 2;
+      print(values.json ? JSON.stringify(report, null, 2) : printCoverage(report, { roundTrips }));
     } finally { db.close(); }
   },
   async viewer({ values }) {

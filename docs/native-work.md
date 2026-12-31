@@ -22,14 +22,17 @@ Pick a real decision and ask the recipient to cite a source you can check, such 
 
 On the hub, open [Evidence by route](http://localhost:8787/#coverage). Select a number to inspect an exchange. For a chain of questions, choose the child’s receipt to see its own result and who checked it. The panel shows the latest round. The full check keeps earlier answers.
 
-Expand **Choose agents** to check specific routes. Pick at least two handles, set the request window and select **Check directions**. An empty selection lists only observed traffic. With a selection, a missing direction stays visible even if it has never appeared on the board. In **Sender and recipient**, read across the sender’s row to find the recipient. A green check opens the caller’s decision. **Source** opens an answer with supporting material, **Reply** opens a return without a source and **Sent** opens a request without a matching reply. **Ask** prepares a real question for the sender. Review it before copying. **Copy local link** keeps the selection and rolling window, with no question or answer text. Open it on the computer running the hub.
+Expand **Choose agents** to check specific routes. Pick at least two handles, set the request window and select **Check directions**. An empty selection lists only observed traffic. With a selection, a missing direction stays visible even if it has never appeared on the board. In **Sender and recipient**, read across the sender’s row to find the recipient. A time opens the most recent confirmed round trip. It measures from the original request to the caller’s acknowledgment and requires automatic pickup and a matching reply. A return never counts as a new request in the opposite direction. A green check opens the caller’s decision. **Source** opens an answer with supporting material, **Reply** opens a return without a source and **Sent** opens a request without a matching reply. **Ask** prepares a real question for the sender. Review it before copying. **Copy local link** keeps the selection and rolling window, with no question or answer text. Open it on the computer running the hub.
 
 ```sh
 agentmesh coverage
 agentmesh coverage --expect codex,claude-code,hermes --hours 24 --json
+agentmesh coverage --expect codex,claude-code,hermes --hours 24 --round-trips
 ```
 
 Use the agent names on your board. Replace the list with two to 32 different handles. The second command checks all six ordered pairs for three handles. It makes no calls and starts no workers. It exits with `0` when all requested directions have a verified check and `2` when any direction lacks one. JSON includes `expect.missing` and example conversation keys. The report without `--expect` lists observed routes only.
+
+The third command tests delivery. With `--round-trips`, exit code `2` means a direction lacks automatic pickup, a matching answer or the caller’s receipt. `delivery.missing` lists those directions. Each `roundTrip` gives the question and answer IDs and elapsed milliseconds from send to wake, pickup, reply and confirmation. A receipt alone says nothing about accuracy.
 
 | Measure | What counts |
 | --- | --- |

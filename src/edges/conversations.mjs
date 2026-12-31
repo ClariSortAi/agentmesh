@@ -142,7 +142,7 @@ export function conversations(db, { home, now = Date.now(), includeOwner = false
   // never question contents, retry keys, session bindings or internal route data.
   const receipts = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='direct_asks'").get();
   const rows = db.prepare(`SELECT m.id,m.at,m.sender,m.recipient,m.re,m.thread,m.community,m.trust_level,k.at AS picked
-    ${receipts ? ",d.received_at AS received,q.failed_at,w.ended,w.until,json_extract(q.route,'$.status') IN ('automatic','queued') AS automatic" : ''}
+    ${receipts ? ",d.received_at AS received,q.failed_at,w.started,w.agent AS responder,w.ended,w.until,json_extract(q.route,'$.status') IN ('automatic','queued') AS automatic" : ''}
     FROM messages m JOIN communities c ON c.name=m.community AND c.restricted=0
     LEFT JOIN ingested_keys k ON k.key='wake:'||m.recipient||':'||m.id
     ${receipts ? 'LEFT JOIN direct_asks d ON d.request=m.re AND d.answer=m.id AND d.sender=m.recipient LEFT JOIN direct_asks q ON q.request=m.id LEFT JOIN wakes w ON w.id=q.wake_id' : ''}
@@ -168,6 +168,10 @@ export function conversations(db, { home, now = Date.now(), includeOwner = false
     const forward = related && !reply && previous.step.to === from && to !== previous.step.from;
     const step = index('m' + m.id, from, to, m.at, reply ? 'reply' : forward ? 'handoff' : 'request', { post: m.id });
     if (number(m.picked) && m.picked >= m.at && m.picked <= now) step.picked = m.picked;
+    // Coverage needs an actual reservation by this recipient. A route prediction or
+    // an inbox read is insufficient. Keep dispatcher data out of viewer feeds.
+    if (includeRegistered && m.automatic && m.responder === to && number(m.started)
+        && m.started >= m.at && m.started <= step.picked && !m.failed_at) step.dispatched = m.started;
     if (related) step.parent = previous.step.k;
     else if (parent && reply) step.inReplyTo = parent.id;
     const group = related ? previous.group : { key: step.k, type: 'post', thread: m.thread, events: [], updated: m.at };

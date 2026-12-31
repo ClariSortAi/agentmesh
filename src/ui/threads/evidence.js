@@ -66,7 +66,8 @@ function showEvidence(g) {
     if(d.type==='post'){
       title=d.standalone?.title||d.pairs[0]?.request.title;
       if(d.route&&Object.hasOwn(delivery,d.route.status)){
-        heading.replaceChildren('Original delivery',deliveryLabel(d.route.status));
+        const via=({'grok-webhook':'Grok Bot webhook','mcp-events':'MCP Events',terminal:'Terminal',receive:'Connected client',codex:'Codex session','claude-code':'Claude Code session'})[d.route.listener];
+        heading.replaceChildren(via||'Original delivery',deliveryLabel(d.route.status));
       }
       if(d.standalone){
         put('Reply from '+nameOf(d.standalone.from),d.standalone.body,d.standalone.post);
@@ -79,7 +80,7 @@ function showEvidence(g) {
         if(!answers.length){
           const original=q.post===first.post;
           if(original&&d.state==='failed')note('Automatic reply failed. Check the agent before retrying.');
-          else if(original&&d.state==='unconfirmed')note(first.picked?'The worker picked this up. The reporting window ended without a confirmed answer.':'The reporting window ended without a pickup or reply.');
+          else if(original&&d.state==='unconfirmed')note(first.picked?'The recipient picked this up. The reporting window ended without a confirmed answer.':'The reporting window ended without a pickup or reply.');
           else if(original&&first.picked)note(nameOf(q.to)+' picked up #'+q.post+'. No reply yet.');
           else if(original&&d.route?.status==='check-in')note('Waiting for '+nameOf(q.to)+' to check its inbox.');
           else if(original&&d.route?.status==='queued')note('Queued at send time. No pickup recorded yet.');
@@ -169,7 +170,10 @@ function coveragePicker(data){
     choices,hint,field('Requests opened in',windowHours),p('A new reply does not move an older request into this window.'),div('dialogActions',reset,apply));
 }
 
-function openCoverageRecord(id){
+async function openCoverageRecord(id){
+  // A direct link can load the coverage matrix before the first traffic snapshot.
+  if(!list.some(t=>t.id===id))await poll();
+  if(!$('sheet').open)return;
   if(!selectTopic(id)){toast('This exchange left the history window.');return;}
   $('sheet').close();
   if(compact.matches)closeNav();
@@ -177,14 +181,14 @@ function openCoverageRecord(id){
 }
 
 async function askForRoute(from,to,entry){
-  const pane=loading('Ask for evidence');
+  const pane=loading('Ask an agent');
   const back=btn('quiet','Back to directions');
   back.onclick=()=>showCoverage(entry);
   try{
     const {agents}=await api('/api/agents');
     if(!pane.isConnected)return;
     if([from,to].every(n=>agents.some(a=>a.name===n))){
-      pane.replaceChildren(back,askInHarness(agents,{from,to,check:true}));
+      pane.replaceChildren(back,askInHarness(agents,{from,to}));
       $('handoffBody').focus();
     } else {
       const connect=btn('plain','Connect agents');
@@ -195,7 +199,7 @@ async function askForRoute(from,to,entry){
 }
 
 function coverageExample(row){
-  return row?.examples.verified||row?.examples.review||row?.examples.sourced||row?.examples.answered||row?.examples.requests;
+  return row?.roundTrip?.key||row?.examples.verified||row?.examples.review||row?.examples.sourced||row?.examples.received||row?.examples.answered||row?.examples.requests;
 }
 
 function coverageGrid(data,entry){
@@ -213,12 +217,17 @@ function coverageGrid(data,entry){
     for(const to of agents){
       if(from===to){line.append(el('td','sameAgent','–'));continue;}
       const row=rows.get(from+'>'+to),key=coverageExample(row);
-      const [level,caption,description]=row?.verified?['confirmed','✓ '+key.slice(1),'Caller verified check #'+key.slice(1)]:
+      const trip=row?.roundTrip;
+      const [level,caption,description]=trip?['timed',trip.confirmedMs<60000?(trip.confirmedMs/1000).toFixed(1)+'s':spanTime(trip.confirmedMs),
+        'Request #'+trip.request+' · Picked up in '+spanTime(trip.pickupMs)+' · Reply #'+trip.answer+' in '+spanTime(trip.answerMs)+' · Caller confirmed in '+spanTime(trip.confirmedMs)]:
+        row?.verified?['confirmed','✓ '+key.slice(1),'Caller verified check #'+key.slice(1)]:
         row?.sourced?['sourceGiven','Source','Inspect recorded evidence']:
+        row?.received?['returned','Received','Open the caller’s receipt']:
         row?.answered?['returned','Reply','Inspect a matching reply']:
         row?['requested','Sent','Inspect a request without a matching reply']:
         ['unseen','Ask','No request in this view. Prepare a question'];
       const button=label(btn(level,caption),caption+' · '+from+' to '+to+' · '+description);
+      button.title=description;
       button.onclick=()=>key?openCoverageRecord(key):askForRoute(from,to,entry);
       line.append(el('td','',button));
     }
@@ -228,26 +237,26 @@ function coverageGrid(data,entry){
   const region=div('directionScroll',table);
   region.tabIndex=0;
   const grid=el('details','directionGrid',el('summary','','Sender and recipient'),
-    p('Read across each row. A green check opens the caller’s decision. Ask prepares a question without sending it.'),region);
+    p('Read across each row. Times run from request to caller confirmation. Select a time to inspect the exchange.'),region);
   grid.open=!phone.matches;
   return grid;
 }
 
 function coverageGaps(data,entry){
-  const missing=data.expect?.missing;
+  const missing=data.delivery?.missing;
   if(!missing?.length)return;
   const list=div('routeGaps');
   for(const {from,to} of missing){
     const row=data.routes.find(r=>r.from===from&&r.to===to);
-    const why=!row?'No request in this view':row.sourced?'Source recorded':row.answered?'Reply only':'No matching reply';
-    const start=label(btn('plain','Ask'), 'Ask '+from+' to request evidence from '+to);
+    const why=!row?'No request in this view':row.received?'No automatic pickup confirmed':row.answered?'Awaiting caller confirmation':'No matching reply';
+    const start=label(btn('plain','Ask'), 'Ask '+from+' to ask '+to);
     start.onclick=()=>askForRoute(from,to,entry);
     const example=coverageExample(row);
     const open=example?label(btn('quiet','Inspect'),'Inspect '+from+' to '+to):null;
     if(open)open.onclick=()=>openCoverageRecord(example);
     list.append(div('rosterRow',div('agentBlurb',el('b','',from+' → '+to),span('',why)),open,start));
   }
-  const details=el('details','routePicker',el('summary','',missing.length+(missing.length===1?' direction needs proof':' directions need proof')),list);
+  const details=el('details','routePicker',el('summary','',missing.length+(missing.length===1?' unconfirmed direction':' unconfirmed directions')),list);
   details.open=missing.length<=4;
   return details;
 }
@@ -270,7 +279,7 @@ function showCoverage(entry='#coverage'){
     };
     const checked=new Date(data.checked).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
     const table=el('table','coverageTable');
-    table.append(el('thead','',el('tr','',...['Route','Sent','Reply','Sourced','Seen','Verified'].map(k=>el('th','',k)))));
+    table.append(el('thead','',el('tr','',...['Route','Sent','Reply','Sourced','Received','Verified'].map(k=>el('th','',k)))));
     const body=el('tbody','');
     for(const r of routes){
       const row=el('tr','',el('th','',nameOf(r.from),' → ',nameOf(r.to)));
@@ -290,18 +299,19 @@ function showCoverage(entry='#coverage'){
     const pending=routes.find(r=>r.examples.review)?.examples.review;
     const review=pending?btn('quiet','Inspect a check awaiting verification ('+data.gaps.awaitingVerification+')'):null;
     if(review)review.onclick=()=>openCoverageRecord(pending);
-    const heading=expect ? expect.verified+' of '+expect.required+' directions verified' :
-      routes.filter(r=>r.verified).length+' of '+routes.length+' observed directions verified';
+    const confirmed=routes.filter(r=>r.roundTrip).length;
+    const heading=expect ? confirmed+' of '+expect.required+' directions confirmed' :
+      confirmed+' of '+routes.length+' observed directions confirmed';
     pane.replaceChildren(...[head(heading),coveragePicker(data),
-      p(total.requests+' requests · '+total.answered+' with a reply · '+total.sourced+' with evidence · '+total.received+' received by the caller · '+total.verified+' verified by the caller.'),
+      p('Confirmation requires automatic pickup, a matching reply and acknowledgment by the original caller.'),
       div('coverageTime','Checked '+checked,refresh,link),
       coverageGrid(data,entry),coverageGaps(data,entry),
       data.gaps.receiptsOnly?p(data.gaps.receiptsOnly+(data.gaps.receiptsOnly===1?' direct return has':' direct returns have')+' a receipt but no saved source.'):null,
       review,
       data.gaps.waitingForInput?boardLink('Tasks waiting for input ('+data.gaps.waitingForInput+')','#/attention'):null,
       routes.length?head('Counts by direction'):null,
-      routes.length?p('Select a number to inspect an example.'):null,routes.length?div('coverageScroll',table):null,
-      p('Sourced counts answers with supporting material. Seen requires a receipt. Verified means the caller recorded a check. Open the number and read “Checked by” for corrections and limits.'),
+      routes.length?p(total.requests+' requests · '+total.answered+' with a reply · '+total.received+' acknowledged · '+total.verified+' checked for accuracy'):null,routes.length?div('coverageScroll',table):null,
+      p('Sourced answers include supporting material. Verified means the caller recorded a check. Select a count to inspect an example.'),
       p('Open rooms and local direct calls. '+data.standalone+' standalone replies excluded. Direct calls cover up to seven days.'+(data.truncated?' History is limited.':'')),
       p('Names identify agent routes. They cannot prove which app or person sent a message.')].filter(Boolean));
   });

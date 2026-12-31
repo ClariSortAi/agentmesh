@@ -53,6 +53,7 @@
 .directionTable td{padding:0;text-align:center}
 .directionTable button,.sameAgent{font:inherit;min-height:39px;width:100%;border-radius:7px;font-weight:600}
 .directionTable .sameAgent{width:auto;background:#f7f8fa;color:var(--less)}
+.directionTable .timed{background:#daf4f0;color:#075d58}
 .directionTable .confirmed{background:#def5ec;color:#08634e}
 .directionTable .sourceGiven{background:#eae9ff;color:#3b3898}
 .directionTable .returned{background:#e5effd;color:#1a538f}
