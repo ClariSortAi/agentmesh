@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { openDb, tx } from '../src/core/db.mjs';
-import { MAX_HOPS, claimWake, endWake, history, inbox, peek, post, status, wakeable } from '../src/core/forum.mjs';
+import { MAX_HOPS, claimWake, endWake, history, inbox, peek, post, register, status, wakeable } from '../src/core/forum.mjs';
 import { contains, evaluate, workspaceKey } from '../src/core/policy.mjs';
 import { isAlive, killTree, processStamp, spawnTree } from '../src/core/process.mjs';
 import { reconcile } from '../src/core/reconciler.mjs';
@@ -98,6 +98,16 @@ test('an incomplete config never opens a restricted community, and open ones sta
   assert.throws(() => post(db, 'beta', { body: 'x', community: 'client-x' }), code('not_found'));
   defineCommunity(db, { name: 'work-private', members: ['alpha'] });
   assert.throws(() => post(db, 'beta', { body: 'x', community: 'work-private' }), code('not_found'), 'removing a member takes effect at once');
+});
+
+test('registering an existing address preserves mail sent before setup and never resets a read cursor', t => {
+  const [db] = mesh(t, 1);
+  post(db, 'sender', { body: 'Earlier public post' });
+  const early = post(db, 'sender', { to:'new-agent', body:'First addressed message' });
+  register(db, 'new-agent');
+  assert.deepEqual(inbox(db, 'new-agent').map(m => m.id), [early.id]);
+  register(db, 'new-agent');
+  assert.deepEqual(inbox(db, 'new-agent'), []);
 });
 
 test('an inbox delivers each message once across sessions, and reserved names are refused', t => {

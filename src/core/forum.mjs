@@ -27,7 +27,7 @@ export const touch = (db, me) => {
   db.prepare('DELETE FROM retired WHERE agent = ?').run(me); // Whoever left the board is back with its first contact.
 };
 /** Makes an agent known when a person sets it up. That is not a contact, so it leaves the time alone. */
-export const register = (db, name) => db.prepare(`INSERT OR IGNORE INTO agents (name, at, seen) VALUES (:name, 0, ${start})`).run({ name });
+export const register = (db, name) => db.prepare(`INSERT OR IGNORE INTO agents (name, at, seen) VALUES (:me, 0, ${start})`).run({ me: name });
 const assertCaller = me => me === OWNER ? me : assertAgent(me);
 
 /** Preserve consultation limits even when a relay omits parent. A transport
@@ -138,7 +138,8 @@ export function status(db, me, workingOn) {
 
 const answered = `EXISTS (SELECT 1 FROM messages a WHERE a.thread=messages.thread AND a.re=messages.id AND a.sender=:me
   AND a.id>messages.id AND a.community=messages.community
-  AND a.recipient=messages.sender AND a.trust_level!='untrusted_artifact'
+  AND (a.recipient=messages.sender OR (a.recipient IS NULL AND NOT EXISTS (SELECT 1 FROM direct_asks WHERE request=messages.id)))
+  AND a.trust_level!='untrusted_artifact'
   AND NOT EXISTS (SELECT 1 FROM work_events WHERE post=a.id))`;
 export const hasMailAnswer = (db, me, id) => !!db.prepare(`SELECT 1 FROM messages WHERE id=:id AND recipient=:me AND ${answered}`).get({ me, id });
 const pending = `${readable} AND recipient = :me AND hops < :max AND trust_level!='untrusted_artifact' AND NOT ${answered}

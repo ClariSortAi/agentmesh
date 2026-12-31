@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { routeFor } from '../src/core/ask.mjs';
+import { answer, routeFor, sendAsk } from '../src/core/ask.mjs';
 import { openDb } from '../src/core/db.mjs';
 
 const cli = fileURLToPath(new URL('../bin/agentmesh.mjs', import.meta.url));
@@ -51,7 +51,39 @@ test('the terminal advertises a single peer only while waiting, then retires wit
   }
 });
 
-test('terminal commands reject broad listeners, unbound replies and leaked arguments', t => {
+test('a terminal reservation hides the question until the recipient reads it with the ticket', async t => {
+  const { db, env, run } = terminal(t);
+  const child = spawn(process.execPath, [cli, 'receive', '--from', '*', '--wait-ms', '15000'], { env, windowsHide:true });
+  let output = '';
+  child.stdout.setEncoding('utf8').on('data', chunk => output += chunk);
+  const exit = once(child, 'close');
+  const caller = { me:'peer' }, to = 'terminal', body = 'Which receipt is missing?';
+  try {
+    const end = Date.now() + 15000;
+    while (child.exitCode === null && !routeFor(db, caller, { to }).live && Date.now() < end) await delay(25);
+    const { id } = sendAsk(db, caller, { to, body, expected:'automatic' });
+    assert.equal((await exit)[0], 0);
+    const ticket = JSON.parse(output);
+    assert.deepEqual(Object.keys(ticket).sort(), ['id', 'receipt', 'state']);
+    assert.equal(ticket.state, 'reserved');
+    assert.equal(ticket.id, id);
+    assert.equal((await answer(db, caller, { id })).state, 'sent');
+    const privateInput = JSON.stringify({ receipt: ticket.receipt });
+    const reply = JSON.stringify({ receipt: ticket.receipt, body:'The pickup.' });
+    assert.equal(run(['reply',String(id),'-'], reply).status, 1);
+    const read = run(['request',String(id),'-'], privateInput);
+    assert.equal(read.status, 0);
+    assert.equal(JSON.parse(read.stdout).body, body);
+    assert.equal((await answer(db, caller, { id })).state, 'picked');
+    assert.equal(run(['reply',String(id),'-'], reply).status, 0);
+    assert.equal((await answer(db, caller, { id })).reply.body, 'The pickup.');
+  } finally {
+    if (child.exitCode === null) child.kill();
+    await exit;
+  }
+});
+
+test('terminal commands reject invalid listeners, unbound replies and leaked arguments', t => {
   const { db, run } = terminal(t);
   const receipt = randomUUID() + '.' + randomBytes(32).toString('base64url');
   for (const [args, input] of [

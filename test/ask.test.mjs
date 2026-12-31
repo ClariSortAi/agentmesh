@@ -41,6 +41,7 @@ test('a missing or malformed native session cannot silently become a shared mail
 
 test('one directed ask, stable retries, scoped answers, and an explicit receipt without losing other mail', async t => {
   const db = mesh(t), input = { ...question, key:'release-1', wait_ms:0 };
+  assert.throws(() => sendAsk(db, alpha, { ...input, key:'' }), /nonempty request key/);
   assert.throws(() => sendAsk(db, alpha, { ...input, to:'missing' }), /registered/);
   assert.throws(() => sendAsk(db, alpha, { ...input, to:'alpha' }), /yourself/);
   assert.throws(() => sendAsk(db, alpha, { ...input, expected:'automatic' }), /changed/);

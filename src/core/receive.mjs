@@ -42,22 +42,15 @@ export async function waitForQuestion(db, caller, { peer, community, wait_ms = 2
         if (!last) closeLive(db, who, slot);
         return last;
       });
-      if (found) {
-        const { id, sender, community: room, title, body, trust_level: trust } = found.mail;
-        const ticket = { id, receipt: slot + '.' + secret };
-        if (write) {
-          await write({ state: 'picked', ...ticket, from: sender, community: room, title, body, trust });
-          readLive(db, who, slot, id);
-        }
-        // Network clients fetch the question in a second authenticated call. A lost
-        // response to this wait must not leave a record that they read anything.
+      if (found || now >= deadline) {
+        // All clients fetch the body with the receipt. A lost wait response or broken
+        // terminal pipe cannot mark a question read or expose it to another session.
+        const result = found
+          ? { state: 'reserved', id: found.mail.id, receipt: slot + '.' + secret }
+          : { state: 'timeout' };
+        if (write) await write(result);
         released = true;
-        return { state: 'reserved', ...ticket };
-      }
-      if (now >= deadline) {
-        released = true;
-        const result = { state: 'timeout' };
-        return write ? await write(result) : result;
+        return result;
       }
       await delay(Math.min(300, deadline - now), undefined, { signal }).catch(error => {
         if (!signal?.aborted) throw error;

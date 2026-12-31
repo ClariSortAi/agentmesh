@@ -31,6 +31,8 @@ export function sendAsk(db, who, { to, body, title, community = 'general', key, 
   assertOwner(db, me, proven);
   if (me !== OWNER) assertAgent(me);
   assertAgent(to);
+  if (key != null && (typeof key !== 'string' || !key.trim() || key.length > 128))
+    throw new MeshError('invalid', 'Use a nonempty request key of up to 128 characters.');
   if (to === me) throw new MeshError('invalid', 'Choose an agent other than yourself.');
   return tx(db, () => {
     requireCommunity(db, me, community);

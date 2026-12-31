@@ -12,8 +12,11 @@ const missing = () => new MeshError('not_found', 'No live question for this sess
 const retired = (db, agent) => db.prepare('SELECT 1 FROM retired WHERE agent=?').get(agent);
 
 function session(db, { me, kind, binding }, id, active = true) {
-  const row = db.prepare('SELECT * FROM live_sessions WHERE id=? AND agent=? AND kind=? AND binding=?').get(id, me, kind, binding);
-  if (!row || (active && (row.closed != null || row.expires <= Date.now() || retired(db, me) || !canSee(db, me, row.community)))) throw missing();
+  const row = db.prepare('SELECT * FROM live_sessions WHERE id=?').get(id);
+  // Cleanup can race a sweep of an unused lease. Existing leases always require the original binding.
+  if (!active && !row) return;
+  if (!row || row.agent !== me || row.kind !== kind || row.binding !== binding) throw missing();
+  if (active && (row.closed != null || row.expires <= Date.now() || retired(db, me) || !canSee(db, me, row.community))) throw missing();
   return row;
 }
 
@@ -57,8 +60,10 @@ export function openLive(db, { me, kind, binding }, { from, community = 'general
       ? db.prepare(`SELECT 1 FROM live_sessions s WHERE s.agent=? AND ${offered}`).get(me, community, now)
       : senders.some(agent => liveRoute(db, agent, me, community, now));
     if (overlap) throw new MeshError('conflict', 'Another session already receives these questions.');
-    if (kind === 'grok-webhook') register(db, me);
-    else touch(db, me);
+    if (kind === 'grok-webhook') {
+      if (me !== 'grok-bot' || retired(db, me)) throw new MeshError('forbidden', 'Connect Grok Bot before enabling this listener.');
+      register(db, me);
+    } else touch(db, me);
     db.prepare('INSERT INTO live_sessions(id,agent,kind,binding,community,senders,expires,single_use) VALUES(?,?,?,?,?,?,?,?)')
       .run(id, me, kind, binding, community, JSON.stringify(senders), now + lease(kind), Number(oneShot(kind) || once));
     return { id };
@@ -140,7 +145,10 @@ function fail(db, row, request, now) {
 }
 
 export function failLive(db, who, id, request) {
-  return tx(db, () => fail(db, session(db, who, id, false), request, Date.now()));
+  return tx(db, () => {
+    const row = session(db, who, id, false);
+    if (row) fail(db, row, request, Date.now());
+  });
 }
 
 function retire(db, row, now) {
@@ -152,7 +160,7 @@ function retire(db, row, now) {
 export function closeLive(db, who, id) {
   return tx(db, () => {
     const row = session(db, who, id, false);
-    if (row.closed == null) retire(db, row, Date.now());
+    if (row && row.closed == null) retire(db, row, Date.now());
   });
 }
 

@@ -21,6 +21,17 @@ function hub(t) {
   return db;
 }
 
+test('a listener can close after its unused lease was collected, without touching another session', t => {
+  const db = hub(t), first = openLive(db, receiver, allow);
+  assert.throws(() => closeLive(db, other, first.id), /No live/);
+  db.prepare('UPDATE live_sessions SET expires=0 WHERE id=?').run(first.id);
+  expireLive(db);
+  const second = openLive(db, other, allow);
+  closeLive(db, receiver, first.id);
+  failLive(db, receiver, first.id, 1);
+  assert.equal(routeFor(db, sender, question).live.id, second.id);
+});
+
 test('the board sees offered transports without private ids, peer names or consumed tickets', t => {
   const db = hub(t);
   openLive(db, receiver, { ...allow, once: true });

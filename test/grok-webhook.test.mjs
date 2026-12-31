@@ -44,6 +44,7 @@ test('Grok routing requires an exact live reservation, explicit CLI read, matchi
   assert.equal((await answer(db, client, { id })).state, 'picked');
   assert.throws(() => grokRequest(db, bot.me, id, { ...reply, to:'third' }), /original sender/);
   assert.throws(() => grokRequest(db, bot.me, id, { ...reply, community:'ops' }), /original sender/);
+  assert.throws(() => grokRequest(db, bot.me, id, { ...reply, artifact:true }), /original sender/);
   const sent = grokRequest(db, bot.me, id, reply);
   assert.equal(grokRequest(db, bot.me, id, reply), undefined);
   assert.equal(nextMail(db, client.me), undefined);
@@ -54,6 +55,16 @@ test('Grok routing requires an exact live reservation, explicit CLI read, matchi
   assert.equal((await answer(db, client, { id, received: sent.id })).state, 'received');
   closeLive(db, bot, slot);
   assert.equal(routeFor(db, client, input).status, 'check-in');
+});
+
+test('a retired bot stays retired, even after an idle listener tries to renew', t => {
+  const db = openDb(':memory:');
+  t.after(() => db.close());
+  const slot = openLive(db, bot, { from:'*' });
+  db.prepare('INSERT INTO retired(agent,at,why) VALUES(?,?,?)').run(bot.me, Date.now(), 'Disconnected');
+  closeLive(db, bot, slot.id);
+  assert.throws(() => openLive(db, bot, { from:'*' }), /Connect Grok Bot/);
+  assert.equal(routeFor(db, client, input).code, 'retired');
 });
 
 test('private webhook validation refuses missing keys, unexpected endpoints and unsafe file modes before advertising', t => {

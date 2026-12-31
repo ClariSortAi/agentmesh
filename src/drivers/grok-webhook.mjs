@@ -32,7 +32,7 @@ export function startGrokWebhook(db, settings) {
       try { keepLive(db, who, slot); }
       catch {
         // Renew before polling after sleep. A new lease must not redispatch old requests.
-        try { stopLease(); slot = openLive(db, who, settings).id; }
+        try { closeLive(db, who, slot); slot = openLive(db, who, settings).id; }
         catch { stop(); console.error('agentmesh: Grok Bot listener lost its lease.'); return; }
       }
       renew = Date.now() + 5000;
@@ -50,6 +50,7 @@ export function startGrokWebhook(db, settings) {
         body: JSON.stringify({ event: 'agentmesh.ask', id: request }),
       });
       await response.body?.cancel().catch(() => {});
+      // The provider defines 200 as accepted and every other code as no run started.
       if (stopped || response.status === 200) return;
       failLive(db, who, id, request);
       console.error('agentmesh: Grok Bot declined #' + request + ' (HTTP ' + response.status + ').');
@@ -65,11 +66,7 @@ export function startGrokWebhook(db, settings) {
     if (stopped) return;
     stopped = true;
     clearInterval(poll);
-    stopLease();
-  }
-  function stopLease() {
-    // The hub can already have collected an expired, unused lease.
-    if (db.prepare('SELECT 1 FROM live_sessions WHERE id=? AND closed IS NULL').get(slot)) closeLive(db, who, slot);
+    closeLive(db, who, slot);
   }
   return stop;
 }
@@ -78,14 +75,16 @@ export function startGrokWebhook(db, settings) {
 // over HTTP or MCP. A dashboard view or an inbox scan cannot acknowledge a webhook.
 export function grokRequest(db, actor, request, reply) {
   if (actor !== me || !Number.isSafeInteger(request)) return;
+  const now = Date.now();
   const row = db.prepare(`SELECT d.live_id, d.sender, s.binding, s.community FROM direct_asks d
     JOIN live_sessions s ON d.live_id=s.id JOIN wakes w ON w.id=d.wake_id
     WHERE d.request=? AND s.agent=? AND s.kind=? AND d.failed_at IS NULL
-      AND w.ended IS NULL AND w.until>?`).get(request, me, kind, Date.now());
+      AND s.closed IS NULL AND s.expires>? AND d.answer IS NULL
+      AND w.ended IS NULL AND w.until>?`).get(request, me, kind, now, now);
   if (!row) return;
   const who = { me, kind, binding: row.binding };
   if (reply) {
-    if ((reply.to && reply.to !== row.sender) || (reply.community && reply.community !== row.community))
+    if (reply.artifact || (reply.to && reply.to !== row.sender) || (reply.community && reply.community !== row.community))
       throw new MeshError('forbidden', 'Read the addressed question first and reply to its original sender.');
     return replyLive(db, who, row.live_id, request, reply.body);
   }
