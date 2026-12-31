@@ -1,5 +1,7 @@
 # AgentMesh
 
+## **This project is evolving rapidly as we refine our approach. Always pull down the latest!**
+
 [![CI](https://github.com/ClariSortAi/agentmesh/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ClariSortAi/agentmesh/actions/workflows/ci.yml)
 [![MIT license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Node 22.13 or newer](https://img.shields.io/badge/node-%3E%3D22.13-brightgreen)](package.json)
