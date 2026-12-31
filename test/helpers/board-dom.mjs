@@ -3,6 +3,9 @@
 // on the pipes of this disposable browser process, without a listening port.
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 async function* replies(stream) {
@@ -14,36 +17,70 @@ async function* replies(stream) {
   }
 }
 
+class LaunchTimeout extends Error {}
+
 export async function boardDom(browser, flags, url, inspect) {
+  const profileArg = '--user-data-dir=';
+  const prefix = flags.find(flag => flag.startsWith(profileArg))?.slice(profileArg.length) || join(tmpdir(), 'mesh-browser');
+  const options = new Set(flags.filter(flag => !flag.startsWith(profileArg)));
+  options.add('--disable-background-mode');
+  if (process.platform === 'linux') options.add('--password-store=basic');
+  if (process.platform === 'darwin') options.add('--use-mock-keychain');
+  // A stalled cold start may consume part of the launch budget. Only restart
+  // before navigation, so neither the board nor the inspection runs twice.
+  const deadline = performance.now() + 35_000;
+  for (let attempt = 0; ; attempt++) {
+    const profile = await mkdtemp(prefix + '-');
+    try {
+      const launchMs = attempt ? Math.max(1, deadline - performance.now()) : 15_000;
+      return await visit(browser, [...options, profileArg + profile], url, inspect, launchMs);
+    } catch (error) {
+      if (attempt || !(error instanceof LaunchTimeout)) throw error;
+    } finally {
+      // Async rm rescans the profile on ENOTEMPTY if a browser helper flushed
+      // a late file. Remove only the fresh directory owned by this attempt.
+      await rm(profile, { recursive: true, force: true, maxRetries: 6, retryDelay: 100 });
+    }
+  }
+}
+
+async function visit(browser, flags, url, inspect, launchMs) {
   const child = spawn(browser, [...flags, '--remote-debugging-pipe', 'about:blank'], {
     windowsHide: true, stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe']
   });
   let errors = '', sequence = 0, stage = 'launch';
   child.stderr.setEncoding('utf8').on('data', chunk => { errors = (errors + chunk).slice(-1200); });
   await once(child, 'spawn');
-  const exit = once(child, 'exit');
+  const closed = once(child, 'close');
   const [, , , input, output] = child.stdio;
+  // Interrupt only the outstanding command, leaving both pipes available for
+  // an orderly Browser.close if startup or a page inspection times out.
+  const interruption = Promise.withResolvers();
+  input.on('error', interruption.reject);
   const messages = replies(output);
   // Events can arrive before the reply to Page.navigate. Retain document readiness
   // by loader so the initial about:blank can never satisfy the board wait.
   const ready = new Set();
+  let targetId;
   async function receive() {
-    const { value, done } = await messages.next();
+    const { value, done } = await Promise.race([messages.next(), interruption.promise]);
     if (done) throw new Error('Chromium exited during ' + stage + '\n' + errors);
     if (value.method === 'Page.lifecycleEvent' && value.params.name === 'DOMContentLoaded') {
       ready.add(value.params.loaderId);
+    }
+    if (value.method === 'Target.targetCreated' && value.params.targetInfo.type === 'page') {
+      targetId ??= value.params.targetInfo.targetId;
     }
     return value;
   }
   // A cold browser on a shared runner can take longer to launch than to render.
   // Keep launch time separate from the board's own readiness deadline.
-  const timeout = () => output.destroy(new Error('Chromium timeout during ' + stage + '\n' + errors));
-  let timer = setTimeout(timeout, 35_000);
+  const timeout = Type => interruption.reject(new Type('Chromium timeout during ' + stage + '\n' + errors));
+  let timer = setTimeout(timeout, launchMs, LaunchTimeout);
   async function send(method, params = {}, sessionId) {
     stage = method;
     const id = ++sequence;
-    await new Promise((resolve, reject) => input.write(JSON.stringify({ id, method, params, sessionId }) + '\0',
-      error => error ? reject(error) : resolve()));
+    input.write(JSON.stringify({ id, method, params, sessionId }) + '\0');
     while (true) {
       const value = await receive();
       if (value.id !== id) continue;
@@ -52,20 +89,17 @@ export async function boardDom(browser, flags, url, inspect) {
     }
   }
   try {
-    // Use the blank tab we launched. Creating a second renderer during startup
-    // can stall before Chromium even contacts the test server.
-    let targetId;
-    while (!targetId) {
-      const { targetInfos } = await send('Target.getTargets');
-      targetId = targetInfos.find(info => info.type === 'page' && info.url === 'about:blank')?.targetId;
-      if (!targetId) await sleep(50);
-    }
+    // Discovery reports existing pages and those created after the response.
+    // Only this test owns the profile. Its first page may not yet have a URL.
+    await send('Target.setDiscoverTargets', { discover: true });
+    stage = 'initial page';
+    while (!targetId) await receive();
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
     const page = (method, params) => send(method, params, sessionId);
     await page('Page.enable');
     await page('Page.setLifecycleEventsEnabled', { enabled: true });
     clearTimeout(timer);
-    timer = setTimeout(timeout, 22_000);
+    timer = setTimeout(timeout, 22_000, Error);
     const { errorText, loaderId } = await page('Page.navigate', { url });
     if (errorText || !loaderId) throw new Error('Board navigation failed: ' + (errorText ?? 'missing loader'));
     stage = 'board document';
@@ -85,8 +119,16 @@ export async function boardDom(browser, flags, url, inspect) {
     }
   } finally {
     clearTimeout(timer);
-    if (input.writable) input.end(JSON.stringify({ id: ++sequence, method: 'Browser.close' }) + '\0');
-    const shutdown = setTimeout(() => child.kill('SIGKILL'), 2000);
-    try { await exit; } finally { clearTimeout(shutdown); }
+    // Keep the command pipe open so EOF cannot interrupt Browser.close. Wait
+    // for the browser and inherited stdio to close before cleaning the profile.
+    if (input.writable) input.write(JSON.stringify({ id: ++sequence, method: 'Browser.close' }) + '\0');
+    const shutdown = setTimeout(() => child.kill('SIGKILL'), 4500);
+    try {
+      // The async iterator owns the output pipe. Drain the final response and
+      // lifecycle notifications so Node observes EOF, including on Windows.
+      for await (const _ of messages) { /* shutdown */ }
+    } finally {
+      try { await closed; } finally { clearTimeout(shutdown); }
+    }
   }
 }
