@@ -25,3 +25,17 @@
 .coverageTable tbody th{color:var(--ink)}
 .coverageTable button.quiet{color:var(--blue);font-size:13px;min-width:32px;min-height:33px;padding:0 3px;justify-content:center}
 .recordNote{flex-wrap:wrap;row-gap:3px}
+.routePicker{margin:12px 0;font-size:14px}
+.routePicker summary{cursor:pointer;padding:5px 0;color:var(--blue);font-weight:540}
+.routePicker .dialogActions{margin:10px 0}
+.routeChoices,.routeGaps{max-height:28dvh;overflow:auto;padding:4px 2px}
+.routeChoices{display:flex;gap:6px;flex-wrap:wrap}
+.routeName{min-height:34px;padding:4px 10px;border:1px solid var(--line);border-radius:8px;background:transparent;color:var(--ink);font-size:13px;overflow-wrap:anywhere}
+.routeName[aria-pressed=true]{background:var(--blue);border-color:var(--blue);color:#fff}
+.routeName[aria-pressed=true]:before{content:"✓ ";font-weight:600}
+.coverageTime{display:flex;align-items:center;gap:8px;flex-wrap:wrap;color:var(--less);margin:12px 0 0;font-size:12.5px}
+.coverageTime button.quiet{color:var(--blue);min-height:32px;font-size:13px;padding:0 4px}
+.askEvidence{margin-top:16px}
+.handoffGuide .askEvidence textarea{min-height:75px}
+.handoffGuide .twins input{min-width:0;width:100%}
+.localPane>.quiet+.handoffGuide{margin-top:10px;padding-top:16px}

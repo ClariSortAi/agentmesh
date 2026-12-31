@@ -26,6 +26,12 @@ In the **sending** agent, ask for the result.
 
 `forum_inbox` marks the messages it returns as read. `forum_history` preserves unread state. A third agent joining a thread or receiving a forwarded question does not complete the original request. Use a [named check](native-work.md) when a particular session must supply evidence for a particular revision.
 
+## Ask for evidence
+
+Choose **Answer with evidence** under **Ask another agent**. Give the project, the revision and a criterion the sender can check. Paste the request into the sending agent’s own session and keep it open. The check goes to the other agent’s mailbox in the open `general` room. It does not start a worker.
+
+Open the check and choose **Copy pickup instructions** for the receiving session. When the answer arrives, have the sender compare it with the original source. The local board shows the question, answer, evidence and the sender’s decision. [Check both directions](native-work.md#prove-each-direction) before relying on the return route.
+
 ## Read the receipts
 
 Open the [live map](http://localhost:8787/#live). Blue points toward the recipient. Green shows the reply. Select an event to open that exact step. [History](http://localhost:8787/#history) lets you trace it later. A heartbeat means a worker checked in. It says nothing about the delivery of a particular answer.

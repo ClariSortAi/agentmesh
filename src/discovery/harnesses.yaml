@@ -68,7 +68,12 @@ harnesses:
     run: [run]
     port: 4096
     connect: { command: opencode, check: [--version], settings: [~/.config/opencode/opencode.json, ~/.config/opencode/opencode.jsonc], add: [mcp, add, --global, --env, "{env}", agentmesh, --, "{server}"] }
-  - { id: pi, label: Pi, program: pi, package: ["@earendil-works/pi-coding-agent", "@mariozechner/pi-coding-agent"], not: [install, remove, uninstall, update, list, config] }
+  - id: pi
+    label: Pi
+    program: pi
+    package: ["@earendil-works/pi-coding-agent", "@mariozechner/pi-coding-agent"]
+    not: [install, remove, uninstall, update, list, config, mcp]
+    connect: { command: pi, check: [mcp, --help], settings: ~/.pi/agent/mcp.json, add: [mcp, add, agentmesh, --exposure, direct, --env, "{env}", --, "{server}"] }
   - { id: aider, label: Aider, program: aider, package: aider, module: aider }
   - { id: goose, label: Goose, program: goose, not: [configure, info, update, completion, up, up-by-one, up-to, down, down-to, redo, reset, status, version, create, fix, validate] } # The later ones are commands of a database tool with the same name.
   - id: cursor-agent

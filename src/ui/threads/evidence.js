@@ -86,7 +86,10 @@ function showEvidence(g) {
       for(const f of d.findings||[])put((f.blocked?'Blocked · ':'')+(f.title||'Item '+f.item),f.note);
       put('Blocked',d.blocked);
       if(['stale','canceled'].includes(d.state))note('Earlier answers are historical. This check is no longer current.');
-      else if(!d.result&&!d.blocked)note('Waiting for an answer for this round.');
+      else if(!d.result&&!d.blocked){
+        note('Waiting for an answer for this round.');
+        if(d.state==='pending')summary.append(boardLink('Get pickup instructions','#/work/'+g.thread));
+      }
       else if(d.result&&!d.evidence)note('The answer has no attached evidence.');
       else if(d.evidence&&!d.decision)note('The caller has not verified this answer.');
       const version=el('code','',d.version);
@@ -99,9 +102,9 @@ function showEvidence(g) {
       if(!d.result&&!d.waiting)note(d.state==='canceled'?'Task canceled.':'No result recorded.');
     }else if(d.review){
       put('Review excerpt · '+nameOf(first.to),d.review.excerpt,undefined,'answer');
-      const details=el('details','evidenceFile',el('summary','',d.review.source),el('code','','SHA-256 · '+d.review.sha256));
+      const details=el('details','evidenceFile',el('summary','',d.review.source),el('code','','Recorded SHA-256 · '+d.review.sha256));
       summary.append(details);
-      note('Local file reference. The caller has not verified the finding here.');
+      note('Saved with the review. This view does not recheck the file or verify the finding.');
     }else note(d.state==='delivered'?'Delivery confirmed. No local review excerpt is available.':'Only connector activity is available so far.');
     if(title&&g===story.record)$('subject').textContent=title;
     if(title&&g!==story.record)summary.prepend(head(title));
@@ -110,12 +113,108 @@ function showEvidence(g) {
   });
 }
 
-function showCoverage(){
+function coveragePicker(data){
+  const selected=new Set(data.expect?.agents);
+  const names=[...new Set([...selected,...data.agents,...data.registered])];
+  const choices=div('routeChoices');
+  const windowHours=el('select');
+  windowHours.append(option('Available history',''),option('Last hour','1'),option('Last 24 hours','24'),option('Last 7 days','168'));
+  if(data.since){
+    const hours=String((data.checked-data.since)/3600000);
+    if(![...windowHours.options].some(o=>o.value===hours))windowHours.append(option('Last '+hours+' hours',hours));
+    windowHours.value=hours;
+  }
+  const apply=btn('solid','Check directions'), reset=btn('quiet','Reset'), hint=p('');
+  const update=()=>{
+    const n=selected.size;
+    apply.disabled=n===1||n>32;
+    hint.textContent=n>32?'Choose up to 32 agents.':n===1?'Choose at least one more agent.':n?
+      n+' agents · '+(n*(n-1))+' directions':'Showing only routes with activity. Select agents to include missing directions.';
+  };
+  for(const name of names){
+    const button=btn('routeName',name);
+    button.setAttribute('aria-label',name);
+    pressed(button,selected.has(name));
+    button.onclick=()=>{
+      if(!selected.delete(name))selected.add(name);
+      pressed(button,selected.has(name));update();
+    };
+    choices.append(button);
+  }
+  update();
+  apply.onclick=()=>{
+    const query=new URLSearchParams();
+    if(selected.size)query.set('expect',[...selected].join(','));
+    if(windowHours.value)query.set('hours',windowHours.value);
+    showCoverage('#coverage?'+query);
+  };
+  reset.onclick=()=>showCoverage();
+  const label=data.expect?selected.size+' agents · '+selected.size*(selected.size-1)+' directions':'Choose agents';
+  return el('details','routePicker',el('summary','',label+' · '+windowHours.selectedOptions[0].text),
+    choices,hint,field('Requests opened in',windowHours),p('A new reply does not move an older request into this window.'),div('dialogActions',reset,apply));
+}
+
+function openCoverageRecord(id){
+  if(!selectTopic(id)){toast('This exchange left the history window.');return;}
+  $('sheet').close();
+  if(compact.matches)closeNav();
+  $('main').scrollTo(0,0);
+}
+
+function coverageGaps(data,entry){
+  const missing=data.expect?.missing;
+  if(!missing?.length)return;
+  const list=div('routeGaps');
+  for(const {from,to} of missing){
+    const row=data.routes.find(r=>r.from===from&&r.to===to);
+    const why=!row?'No request in this view':row.sourced?'Source recorded':row.answered?'Reply only':'No matching reply';
+    const start=label(btn('plain','Ask'), 'Ask '+from+' to request evidence from '+to);
+    start.onclick=async()=>{
+      const pane=loading('Ask for evidence');
+      const back=btn('quiet','Back to directions');
+      back.onclick=()=>showCoverage(entry);
+      try{
+        const {agents}=await api('/api/agents');
+        if(!pane.isConnected)return;
+        if([from,to].every(n=>agents.some(a=>a.name===n))){
+          pane.replaceChildren(back,askInHarness(agents,{from,to}));
+          $('handoffBody').focus();
+        } else {
+          const connect=btn('plain','Connect agents');
+          connect.onclick=()=>roster();
+          pane.replaceChildren(back,p('Both agents need to join the board first.'),connect);
+        }
+      }catch(err){pane.replaceChildren(back,p(err.message));}
+    };
+    const example=row?.examples.review||row?.examples.sourced||row?.examples.answered||row?.examples.requests;
+    const open=example?label(btn('quiet','Inspect'),'Inspect '+from+' to '+to):null;
+    if(open)open.onclick=()=>openCoverageRecord(example);
+    list.append(div('rosterRow',div('agentBlurb',el('b','',from+' → '+to),span('',why)),open,start));
+  }
+  const details=el('details','routePicker',el('summary','',missing.length+(missing.length===1?' direction needs proof':' directions need proof')),list);
+  details.open=missing.length<=4;
+  return details;
+}
+
+function showCoverage(entry='#coverage'){
   const pane=loading('Evidence by route');
-  ownerRead(pane,'/api/coverage',data=>{
-    const {routes,total}=data;
+  const params=new URLSearchParams(entry.split('?')[1]);
+  ownerRead(pane,'/api/coverage?'+params,data=>{
+    const {routes,total,expect}=data;
+    const refresh=btn('quiet','Refresh');
+    refresh.onclick=()=>showCoverage(entry);
+    const link=btn('quiet','Copy local link');
+    link.onclick=async()=>{
+      const share=new URLSearchParams();
+      if(expect)share.set('expect',expect.agents.join(','));
+      if(data.since)share.set('hours',(data.checked-data.since)/3600000);
+      const url=location.origin+'/#coverage'+(share.size?'?'+share:'');
+      try{await navigator.clipboard.writeText(url);link.textContent='Copied';}
+      catch{link.replaceWith(el('code','snippet',url));}
+    };
+    const checked=new Date(data.checked).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
     const table=el('table','coverageTable');
-    table.append(el('thead','',el('tr','',...['Route','Sent','Reply','Source','Seen','Verified'].map(k=>el('th','',k)))));
+    table.append(el('thead','',el('tr','',...['Route','Sent','Reply','Sourced','Seen','Verified'].map(k=>el('th','',k)))));
     const body=el('tbody','');
     for(const r of routes){
       const row=el('tr','',el('th','',nameOf(r.from),' → ',nameOf(r.to)));
@@ -124,12 +223,7 @@ function showCoverage(){
         const cell=el('td','',r[k]?'':'–');
         if(id){
           const b=label(btn('quiet',String(r[k])),'Open an example · '+r.from+' to '+r.to+' · '+k);
-          b.onclick=()=>{
-            if(!selectTopic(id)){toast('This exchange left the history window.');return;}
-            $('sheet').close();
-            if(compact.matches)closeNav();
-            $('main').scrollTo(0,0);
-          };
+          b.onclick=()=>openCoverageRecord(id);
           cell.append(b);
         }
         row.append(cell);
@@ -137,14 +231,20 @@ function showCoverage(){
       body.append(row);
     }
     table.append(body);
-    pane.replaceChildren(...[head(total.answered+' of '+total.requests+' requests have a matching reply'),
-      p(total.sourced+' with a source · '+total.received+' received by the caller · '+total.verified+' verified by the caller.'),
-      data.gaps.receiptsOnly?p(data.gaps.receiptsOnly+' direct returns have a receipt but no saved source.'):null,
-      data.gaps.awaitingVerification?boardLink('Review sourced checks ('+data.gaps.awaitingVerification+')','#/work'):null,
+    const pending=routes.find(r=>r.examples.review)?.examples.review;
+    const review=pending?btn('quiet','Inspect a check awaiting verification ('+data.gaps.awaitingVerification+')'):null;
+    if(review)review.onclick=()=>openCoverageRecord(pending);
+    const heading=expect ? expect.verified+' of '+expect.required+' directions verified' :
+      routes.filter(r=>r.verified).length+' of '+routes.length+' observed directions verified';
+    pane.replaceChildren(...[head(heading),coveragePicker(data),coverageGaps(data,entry),
+      p(total.requests+' requests · '+total.answered+' with a reply · '+total.sourced+' with evidence · '+total.received+' received by the caller · '+total.verified+' verified by the caller.'),
+      data.gaps.receiptsOnly?p(data.gaps.receiptsOnly+(data.gaps.receiptsOnly===1?' direct return has':' direct returns have')+' a receipt but no saved source.'):null,
+      review,
       data.gaps.waitingForInput?boardLink('Tasks waiting for input ('+data.gaps.waitingForInput+')','#/attention'):null,
-      p('Select a number to inspect an example.'),div('coverageScroll',table),
-      p('Source counts a statement or file. Seen requires a receipt. Verified requires the caller to check that answer.'),
-      p('Open rooms only. '+data.standalone+' standalone replies excluded. Direct calls cover up to seven days.'+(data.truncated?' History is limited.':'')),
+      div('coverageTime','Checked '+checked,refresh,link),
+      routes.length?p('Select a number to inspect an example.'):null,routes.length?div('coverageScroll',table):null,
+      p('Sourced counts answers with supporting material. Seen requires a receipt. Verified means the caller recorded a check. Open the number and read “Checked by” for corrections and limits.'),
+      p('Open rooms and local direct calls. '+data.standalone+' standalone replies excluded. Direct calls cover up to seven days.'+(data.truncated?' History is limited.':'')),
       p('Names identify agent routes. They cannot prove which app or person sent a message.')].filter(Boolean));
   });
 }

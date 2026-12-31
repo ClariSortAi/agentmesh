@@ -56,7 +56,17 @@ test('local details respect the owner session and never cache text or consume me
   const response=await fetch(base+path,{headers});
   assert.equal(response.headers.get('cache-control'),'no-store');
   assert.equal((await response.json()).pairs[0].request.post,q.id);
-  assert.equal((await (await fetch(base+'/api/coverage',{headers})).json()).total.requests,1);
+  const read=async suffix=>fetch(base+'/api/coverage'+suffix,{headers});
+  assert.equal((await (await read('')).json()).total.requests,1);
+  const report=await (await read('?expect=alpha,beta,gamma&hours=24')).json();
+  assert.equal(report.expect.verified,0);
+  assert.equal(report.expect.missing.length,6);
+  assert.equal(report.checked-report.since,86400000);
+  assert.ok(report.registered.includes('alpha'));
+  assert.deepEqual(report.agents,['alpha','beta']);
+  assert.equal((await (await read('?expect=beta,gamma')).json()).total.requests,0);
+  for(const q of ['?expect=alpha,alpha','?hours=0','?hours=1&hours=2','?unexpected=yes'])
+    assert.equal((await read(q)).status,400);
   assert.equal(db.prepare('SELECT total_changes() n').get().n,before);
 });
 

@@ -102,7 +102,15 @@ export function serveBoard({ db, home, host = hostname(), starts = [], discovery
     const key = /^\/api\/conversations\/(m[1-9]\d{0,15}|[dt][a-f0-9]{24})$/.exec(path)?.[1];
     if (key || path === '/api/coverage') {
       if (hasPasskey(db) && !owner.has(session)) throw new MeshError('sign_in','Sign in to read the evidence.');
-      return key ? inspectConversation(db,{home,key}) : coverage(conversations(db,{home}));
+      if (key) return inspectConversation(db,{home,key});
+      for (const name of query.keys()) {
+        if (!['expect','hours'].includes(name) || query.getAll(name).length !== 1)
+          throw new MeshError('invalid','Use each coverage filter once.');
+      }
+      // Unused registrations belong only in the owner's picker, never the viewer or the observed totals.
+      const report = coverage(conversations(db,{home,includeRegistered:true}),Object.fromEntries(query));
+      const registered = listAgents(db).map(a=>a.name).filter(n=>n!=='owner'&&n!=='agentmesh').sort();
+      return { ...report, registered };
     }
     if (['/api/work','/api/work/routes','/api/work/checks'].includes(path)) {
       const args = Object.fromEntries(query);

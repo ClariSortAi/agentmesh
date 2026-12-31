@@ -1,3 +1,5 @@
+import { MeshError } from '../core/db.mjs';
+
 // A route means one directed question, including a handoff. No inference from
 // registration, a shared room, timestamps, or the presence of a running model.
 export function exchanges(g) {
@@ -28,9 +30,9 @@ export function coverage(view, {expect,hours} = {}) {
   const names = expect?.split(',').map(s=>s.trim());
   if (names && (names.length<2 || names.length>32 || new Set(names).size!==names.length ||
       names.some(n=>!/^[a-z0-9][a-z0-9-]{0,31}$/.test(n) || n==='owner' || n==='agentmesh')))
-    throw new Error('Use --expect with 2 to 32 different agent names separated by commas.');
+    throw new MeshError('invalid','Use --expect with 2 to 32 different agent names separated by commas.');
   if (hours!==undefined && (!/^[1-9]\d*$/.test(hours) || Number(hours)>8760))
-    throw new Error('Use --hours with a whole number from 1 to 8760.');
+    throw new MeshError('invalid','Use --hours with a whole number from 1 to 8760.');
   const since = hours ? view.checked-Number(hours)*3600000 : 0;
   const includes = ({from,to,at}) => at>=since && at<=view.checked && to && from!==to &&
     from!=='owner' && to!=='owner' && (!names || names.includes(from) && names.includes(to));
@@ -50,6 +52,7 @@ export function coverage(view, {expect,hours} = {}) {
       const id = from+'>'+to;
       if (!routes.has(id)) routes.set(id, { from, to, ...empty(), examples:{} });
       const row = routes.get(id);
+      if (g.type==='work' && received && !verified && sources) row.examples.review ??= g.key;
       // The caller can follow each number to an actual conversation. A returned
       // answer is a different observation from the caller receiving or checking it.
       for (const [name, found] of Object.entries({requests:true, answered:answers.length, sourced:sources, received, verified})) {
@@ -78,7 +81,7 @@ export function printCoverage(report) {
     r.examples.verified || r.examples.sourced || r.examples.answered || r.examples.requests]);
   const table = [['Route','Requests','Replies','Sourced','Received','Verified','Example'], ...rows];
   const widths = table[0].map((_,i) => Math.max(...table.map(r => String(r[i]).length)));
-  return [report.truncated ? 'Partial open-room history' : 'Available open-room history',
+  return [report.truncated ? 'Partial history of open rooms and direct calls' : 'Available history of open rooms and direct calls',
     ...(report.since ? ['Requests since '+new Date(report.since).toISOString()] : []),
     ...table.map(r => r.map((v,i) => String(v).padEnd(widths[i])).join('  ').trimEnd()),
     ...(report.expect ? [report.expect.verified+' of '+report.expect.required+' directions verified.',

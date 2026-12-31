@@ -89,6 +89,10 @@ test('a direct answer needs its own receipt even if an unrelated agent replied o
   const call = (at, includeOwner = false) => conversations(db, { home, now: at, includeOwner }).items.find(g => g.type === 'call');
   assert.equal(call(now), undefined, 'an unused private name cannot appear on a display');
   assert.equal(call(now, true).state, 'ready', 'on this computer a first call needs no prior post');
+  const local = conversations(db,{home,now,includeRegistered:true});
+  assert.equal(local.items.find(g=>g.type==='call').state,'ready');
+  assert.ok(!local.actors.includes('owner'));
+  assert.equal(call(now),undefined,'the local report does not change display visibility');
   const other = post(db, 'first', { to: 'next', body: 'different request' });
   post(db, 'next', { re: other.id, body: 'different answer' });
   assert.equal(call(now).state, 'ready');

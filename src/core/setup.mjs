@@ -156,6 +156,10 @@ ${json(stdio(self, 'mcp', { AGENTMESH_AGENT: agent }))}`,
  * Any other name gets the settings that every MCP host reads, because the commands of one program would connect that program under the name of another.
  */
 export function connectText(agent, self, found) {
+  if (agent === 'pi' || found?.harness === 'pi') {
+    return `For Pi with built-in MCP support, run this once and reopen Pi. Check for work_status in the new session.
+  pi mcp add agentmesh --exposure direct --env AGENTMESH_AGENT=${agent} -- node "${self}" mcp`;
+  }
   const harness = HARNESS[agent] ?? HARNESS[found?.harness] ?? (found?.harness === 'codex-cli' ? 'codex' : found?.harness === 'agy' ? 'antigravity' : undefined);
   if (!harness) return [`${agent} is registered. Add this MCP server to ${found ? found.label : 'its settings'}:`, json(stdio(self, 'mcp', { AGENTMESH_AGENT: agent })), `If ${agent} is a session of Claude Code or Codex, use one of these instead:
   claude mcp add --scope local agentmesh -e AGENTMESH_AGENT=${agent} -- node "${self}" mcp        (in its project folder)

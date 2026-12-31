@@ -577,6 +577,15 @@ test('connect gives a program its own steps, and never the commands of another o
   assert.match(connectText('opencode', '/x/agentmesh.mjs', { harness: 'opencode', label: 'OpenCode' }), /Add this MCP server to OpenCode:/);
 });
 
+test('Pi adds one local MCP server and its setup command is excluded from sessions', () => {
+  const pi=BUILT_IN.find(h=>h.id==='pi');
+  assert.ok(pi.not.includes('mcp'));
+  const manual=connectText('pi-review','/x/agentmesh.mjs',{harness:'pi',label:'Pi'});
+  assert.match(manual,/pi mcp add agentmesh --exposure direct --env AGENTMESH_AGENT=pi-review -- node/);
+  assert.deepEqual(pi.connect.settings,['~/.pi/agent/mcp.json']);
+  assert.deepEqual(pi.connect.add,['mcp','add','agentmesh','--exposure','direct','--env','{env}','--','{server}']);
+});
+
 test('a session that has only just begun waits for its real name', async t => {
   const { db } = mesh(t), list = async () => [proc(1, '/usr/local/bin/claude', { started: Date.now() - 1000 })], look = () => scan({ list, claudeHomes: [join(tmpdir(), 'no-such-home')] });
   const finder = discovery(db, { config: config(), look });

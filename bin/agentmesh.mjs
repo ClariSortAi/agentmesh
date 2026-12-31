@@ -516,7 +516,7 @@ const commands = {
     const db = new DatabaseSync(join(home, 'mesh.db'), { readOnly: true });
     try {
       db.exec('PRAGMA query_only=ON; PRAGMA busy_timeout=1250; BEGIN');
-      const report = coverage(conversations(db, { home }),values);
+      const report = coverage(conversations(db, { home, includeRegistered:true }),values);
       if (report.expect?.missing.length) process.exitCode = 2;
       print(values.json ? JSON.stringify(report, null, 2) : printCoverage(report));
     } finally { db.close(); }

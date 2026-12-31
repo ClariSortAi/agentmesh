@@ -104,9 +104,11 @@ test('current version, ordered receipts and caller verification stay together ac
   assert.equal(read().answer,w.answer);
   next(a,'receive',{answer:w.answer});
   assert.equal(coverage(conversations(db)).total.verified,0);
+  assert.equal(coverage(conversations(db)).routes[0].examples.review,'m'+w.id);
   next(a,'verify',{answer:w.answer,note:'checked locally'});
   const view=conversations(db),g=view.items[0], report=coverage(view);
   assert.equal(read().decision,'checked locally');
+  assert.equal(report.routes[0].examples.review,undefined);
   assert.doesNotMatch(JSON.stringify(read()),/outdated|old source/);
   assert.deepEqual(report.total,{requests:1,answered:1,sourced:1,received:1,verified:1});
   const both=coverage(view,{expect:'a,b'}).expect;

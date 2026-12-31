@@ -133,7 +133,7 @@ function checks(db, allowed, groups) {
 
 /** An explicit destination takes precedence. Never infer a response from elapsed time,
  * a shared thread, a worker heartbeat or an adjacent message by the same author. */
-export function conversations(db, { home, now = Date.now(), includeOwner = false, limit = THREADS } = {}) {
+export function conversations(db, { home, now = Date.now(), includeOwner = false, includeRegistered = includeOwner, limit = THREADS } = {}) {
   const allowed = a => valid(a) || (includeOwner && a === 'owner');
   const hasWork = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='work_events'").get();
   const regular = hasWork ? 'WHERE NOT EXISTS (SELECT 1 FROM work_events WHERE post=m.id)' : '';
@@ -181,7 +181,7 @@ export function conversations(db, { home, now = Date.now(), includeOwner = false
   }
   // A newly connected harness can call another before either has posted.
   // Only the owner can see registered names without any open-room activity.
-  if (includeOwner && home) {
+  if (includeRegistered && home) {
     for (const { name } of db.prepare('SELECT name FROM agents').iterate()) if (valid(name)) known.add(name);
   }
   const direct = directCalls(home, known, now - 7 * DAY, now);
