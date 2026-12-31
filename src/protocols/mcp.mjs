@@ -9,6 +9,7 @@ import { STDIO_DEFAULT_MAX_BUFFER_SIZE } from '@modelcontextprotocol/sdk/shared/
 import { z } from 'zod';
 import { MAX_NOTE, acknowledge } from '../core/blindspots.mjs';
 import { agentBrief, listAgents } from '../core/brief.mjs';
+import { routeFor } from '../core/ask.mjs';
 import { MeshError } from '../core/db.mjs';
 import { workHint } from '../core/work.mjs';
 import { connection, keepConnection, nativeCaller } from '../core/work-routes.mjs';
@@ -185,8 +186,10 @@ export function meshServer({ db, repos = [], host = hostname(), channel = false,
 
   tool('agent_brief', 'What has an agent been up to, or how is it doing? "now" says what it is doing, how that is known ("from") and when it was last true ("at"). Also returns its health, open sessions, recent messages, recent tasks and open incidents. Leave out "agent" for every agent, plus "blind_spots": what a person may not have noticed, and "acknowledged": what has been put away, by whom and why.',
     { agent: z.string().min(1).max(64).optional(), hours: z.number().min(1).max(720).optional() }, reads, a => agentBrief(db, me, a));
-  tool('agent_list', 'List the agents on this mesh with their health, host, skills and highest action tier.',
-    { skill: z.string().optional(), host: z.string().optional(), online_only: z.boolean().optional() }, reads, a => ({ agents: listAgents(db, { skill: a.skill, host: a.host, onlineOnly: a.online_only }) }));
+  tool('agent_list', 'Find agent names, health, host, skills, action tier and delivery from this caller in a room (default general). Automatic can answer now. Queued must wait. Check-in needs an inbox reader. Blocked cannot receive.',
+    { skill: z.string().optional(), host: z.string().optional(), online_only: z.boolean().optional(), community: name.optional() },
+    reads, (a, who) => ({ agents: listAgents(db, { skill: a.skill, host: a.host, onlineOnly: a.online_only })
+      .map(agent => ({ ...agent, delivery: routeFor(db, who, { to: agent.name, community: a.community }) })) }));
 
   tool('blind_spot_ack', 'Put one entry of "blind_spots" away for everyone, on the owner\'s behalf. Do it when the owner has said it is fine, or when you have dealt with it, and say why in "note". The owner sees your name and the note. The entry comes back by itself when there is news.',
     { id: z.string().min(1).max(64), note: z.string().max(MAX_NOTE).optional() }, { ...writes, idempotentHint: true }, a => acknowledge(db, me, a));

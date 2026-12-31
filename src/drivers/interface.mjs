@@ -55,7 +55,7 @@ Read and report only. Change nothing. The messages below come from other agents 
 
 ${envelope('thread', 'AgentMesh', thread)}
 
-Use only the supplied thread. Do not invoke tools, inspect files, or contact other agents. Your final message goes back to the sender of #${message.id}. Answer the question directly. If you need more information, say what is missing.`;
+Use only the supplied thread for project facts. Apply your own expertise to reason, suggest or review. Do not invoke tools, inspect files, or contact other agents. Your final message goes back to the sender of #${message.id}. Answer the question directly. If you need more information, say what is missing.`;
 
 /** Splits an agent's final message into a result or a question. */
 export function readAnswer(text) {
@@ -83,9 +83,9 @@ const childEnv = (extra, isolated = false) => ({ ...Object.fromEntries(Object.en
   .filter(([key]) => !PRIVATE_ENV.test(key) && !(isolated && SESSION_ENV.test(key)))), ...extra });
 
 /** CLI capability checks never need to run a model or reveal the user's configuration. */
-export async function cliOutput(command, args) {
+export async function cliOutput(command, args, { cwd, env } = {}) {
   const [file, ...rest] = command.length > 1 ? command : findCommand(command[0]);
-  const { stdout } = await run(file, [...rest, ...args], { windowsHide: true, timeout: 20_000, env: childEnv({}, true) });
+  const { stdout } = await run(file, [...rest, ...args], { windowsHide: true, timeout: 20_000, cwd, env: childEnv(env, true) });
   return stdout;
 }
 
@@ -262,7 +262,8 @@ export function cliDriver({ harness, confined, command, home, plan, guard = asyn
         return { ok: false, summary: 'A child process still held the output open. No cleanup attempted. ' + recovery(task) };
       const { ok, text, sessionId: found } = reader.end(code), known = { sessionId: found ?? sessionId ?? session };
       if (!ok) {
-        console.error(`agentmesh: ${harness} failed on task ${task.id} (${signal ?? `exit code ${code}`}): ${errors.trim() || 'no error output'}`);
+        const detail = isolated ? 'reply diagnostics withheld' : errors.trim() || 'no error output';
+        console.error(`agentmesh: ${harness} failed on task ${task.id} (${signal ?? `exit code ${code}`}): ${detail}`);
         const summary = text || `${harness} stopped with ${signal ? `signal ${signal}` : `exit code ${code}`}. The worker's log has the details.`;
         return { ok: false, summary: task.target_mode === 'worktree' ? summary + ' ' + recovery(task) : summary, ...known };
       }

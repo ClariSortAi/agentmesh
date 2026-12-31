@@ -95,6 +95,11 @@ test('MCP offers the documented tools and answers a brief in one call', async t 
 
   await alpha('forum_inbox'); // An inbox starts at the agent's first check-in.
   await beta('forum_status', { workingOn: 'Indexing the docs' });
+  const { agents } = await alpha('agent_list');
+  assert.equal(agents.find(a => a.name === 'alpha').delivery.status, 'blocked');
+  const route = await alpha('agent_route', { to: 'beta' });
+  assert.equal(route.status, 'check-in');
+  assert.deepEqual(agents.find(a => a.name === 'beta').delivery, { status: route.status, code: route.code, reason: route.reason });
   await beta('forum_send', { title: 'Progress', body: 'Half the docs are indexed' });
   await alpha('forum_send', { body: 'nice work @beta, and hello @beta-two' });
   await alpha('task_delegate', { target: 'beta', prompt: 'Index the rest' });

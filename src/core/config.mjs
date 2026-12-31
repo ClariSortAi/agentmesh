@@ -29,6 +29,7 @@ const schema = z.strictObject({ // Strict, so a misspelled "restricted" is an er
     allow: z.array(z.string().min(1)).default([]), skills: z.array(z.string().min(1).max(64)).default([]), minutes: z.number().int().min(1).max(720).default(30), wake: z.boolean().default(false), keep: z.boolean().default(false),
     wakeSince: z.number().int().nonnegative().optional(), // Only messages after this opt-in instant (Unix milliseconds).
     repliesOnly: z.boolean().optional(), // An automatic reply is a narrower grant than running tasks.
+    replyDriver: z.literal('native-antigravity').optional(), // A separate message-only path for existing agy project tasks.
     peer: name.optional(), remote_agent: name.optional(), remote_community: name.optional(),
   })).default({}),
   peers: z.record(name, z.strictObject({ url: z.string() })).default({}),
@@ -58,6 +59,7 @@ export const TEMPLATE = `# AgentMesh settings. Restart the hub after changing th
 #   agent-a: { tier: 1 }
 
 # Agents that "agentmesh worker" can start on this machine. Built-in drivers: claude-code, codex, remote-a2a.
+# Message-only drivers: native-hermes, native-pi, native-antigravity. See docs/workers.md for sign-in and model requirements.
 # Any other name is a file in the drivers folder, such as drivers/my-cli.yaml.
 #   agent-a: { tier: 1, driver: claude-code, allow: ["Bash(npm test *)"] }
 #   agent-b: { driver: codex, minutes: 20, wake: true }
@@ -98,7 +100,13 @@ const readText = file => readFileSync(file, 'utf8').replace(/^\uFEFF/, ''); // S
 export function parseConfig(text, source = 'mesh.yaml') {
   const result = schema.safeParse(parse(text) ?? {});
   if (!result.success) throw new Error(`${source}: ${result.error.issues.map(i => `${i.path.join('.') || 'file'}: ${i.message}`).join('; ')}`);
-  for (const [agent, { driver, peer }] of Object.entries(result.data.agents)) {
+  for (const [agent, { driver, peer, replyDriver, repliesOnly, command, model, tier }] of Object.entries(result.data.agents)) {
+    const native = ['native-hermes', 'native-pi', 'native-antigravity'].includes(driver);
+    const at = source + ': agents.' + agent;
+    if (replyDriver && (driver !== 'agy' || repliesOnly || command)) throw new Error(at + ': replyDriver requires the existing agy task driver with no command override');
+    if (native && (!repliesOnly || tier !== 0 || command)) throw new Error(at + ': native message drivers require repliesOnly: true, tier: 0 and no command override');
+    if ((replyDriver || driver === 'native-antigravity') && model !== 'gemini-4-neon-high') throw new Error(at + ': specify model: gemini-4-neon-high for native Antigravity replies');
+    if (driver === 'native-pi' && !model?.includes('/')) throw new Error(at + ': specify the Pi provider/model');
     if (driver === 'remote-a2a' && !Object.hasOwn(result.data.peers, peer ?? '')) throw new Error(`${source}: agents.${agent}.peer: name one of the entries under "peers"`);
   }
   for (const agent of Object.keys(result.data.folders)) {

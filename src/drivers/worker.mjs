@@ -9,6 +9,9 @@ import { LEASE_MS, announce, attachWorker, claim, finish, getTask, isHeld, pause
 import { claudeCode } from './claude-code.mjs';
 import { codex } from './codex.mjs';
 import { genericCli } from './generic-cli.mjs';
+import { antigravityReply } from './native-antigravity.mjs';
+import { hermesReply } from './native-hermes.mjs';
+import { piReply } from './native-pi.mjs';
 import { Blocked, Refused, mailPrompt, readAnswer } from './interface.mjs';
 import { remoteA2a } from './remote-a2a.mjs';
 import { pushWork } from '../core/work-notices.mjs';
@@ -41,10 +44,21 @@ export function mailContext(messages, requestId) {
 
 /** Builds the driver for every agent that has one: { name: { driver, settings } }. */
 export function loadDrivers(config, { home, tokens = {}, isRestricted, configDir } = {}) {
-  const make = { 'claude-code': claudeCode, codex, 'remote-a2a': o => remoteA2a({ ...o, url: config.peers[o.settings.peer].url, token: tokens[o.settings.peer], isRestricted }) };
+  const make = { 'claude-code': claudeCode, codex, 'native-pi': piReply, 'native-hermes': hermesReply,
+    'native-antigravity': antigravityReply,
+    'remote-a2a': o => remoteA2a({ ...o, url: config.peers[o.settings.peer].url, token: tokens[o.settings.peer], isRestricted }) };
   return Object.fromEntries(Object.entries(config.agents).filter(([, s]) => s.driver).map(([agent, settings]) => {
     const build = Object.hasOwn(make, settings.driver) ? make[settings.driver] : o => genericCli({ ...o, name: settings.driver });
-    return [agent, { settings, driver: build({ name: agent, settings, home, configDir }) }];
+    const driver = build({ name: agent, settings, home, configDir });
+    if (!settings.replyDriver) return [agent, { settings, driver }];
+    // Task starts/resumes still use the configured project driver. Mail can never fall back to it.
+    const reply = antigravityReply({ home, settings: { ...settings, tier: 0, repliesOnly: true } });
+    const select = task => Object.hasOwn(task, 'replyOnly') ? reply : driver;
+    return [agent, { settings, driver: {
+      ...driver, harness: settings.replyDriver,
+      replyAvailable: async () => await reply.replyAvailable() && await reply.signedIn(),
+      start: task => select(task).start(task), cancel: task => select(task).cancel(task),
+    } }];
   }));
 }
 
@@ -223,7 +237,8 @@ export function startWorker(db, agents, { host = hostname(), pollMs = 1000, leas
         const replyOnly = known[name]?.replyOnly;
         if (checking.has(name) || !known[name]?.ok || agent.driver.replyAvailable && !replyOnly) continue;
         const minutes = Math.min(MAIL_MINUTES, agent.settings.minutes ?? MAIL_MINUTES);
-        const picked = claimMail(db, name, { confined: replyOnly || agent.driver.confined, wakeSince: agent.settings.wakeSince, runMs: minutes * 60_000 });
+        const picked = claimMail(db, name, { confined: replyOnly || agent.driver.confined, wakeSince: agent.settings.wakeSince,
+          runMs: minutes * 60_000, advertisedAt: advertised.get(name) ?? null });
         if (!picked) continue;
         busy.add(name);
         track(answerMail(name, agent, picked, minutes, replyOnly)).finally(() => busy.delete(name));

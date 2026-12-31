@@ -25,6 +25,17 @@ function fixture(t) {
   return { db, route, enable, ask, pick };
 }
 
+test('a replaced worker cannot claim mail using its successor’s advertised permissions', t => {
+  const { db, enable, ask, pick } = fixture(t);
+  enable();
+  const sent = ask();
+  const { at } = db.prepare('SELECT at FROM work_workers WHERE agent=?').get('receiver');
+  db.prepare('UPDATE work_workers SET at=? WHERE agent=?').run(at - 1, 'receiver');
+  assert.equal(pick({ advertisedAt: at }), null);
+  assert.equal(pick({ advertisedAt: null }), null);
+  assert.equal(pick({ advertisedAt: at - 1 }).mail.id, sent.id);
+});
+
 test('each responder becomes available independently and late checks cannot republish a stopped worker', async t => {
   const { db, route } = fixture(t);
   db.exec(`CREATE TEMP TABLE changed(name TEXT);

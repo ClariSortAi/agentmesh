@@ -29,7 +29,7 @@ export function messageRoute(db, from, to, { community = 'general', hops, bindin
   if (!canSee(db, from, community) || !canSee(db, to, community)) return blocked('forbidden', 'Both agents need access to this room.');
   if (to === OWNER) return mailbox('owner', 'The owner reads messages on the board.');
   if (db.prepare('SELECT 1 FROM retired WHERE agent=?').get(to)) return blocked('retired', 'This agent has left the mesh.');
-  const card = db.prepare(`SELECT c.harness, c.health, c.last_heartbeat, w.at, w.confined, w.reply_confined
+  const card = db.prepare(`SELECT c.harness, c.health, c.last_heartbeat, w.at, w.confined, w.reply_confined, w.replies_only
     FROM agent_cards c LEFT JOIN work_workers w ON w.agent=c.name WHERE c.name=?`).get(to);
   const member = db.prepare('SELECT at FROM agents WHERE name=?').get(to);
   if (!card && !member) return blocked('unknown', 'Choose an agent registered on this mesh.');
@@ -40,7 +40,7 @@ export function messageRoute(db, from, to, { community = 'general', hops, bindin
   if (!card?.at || card.harness === 'remote-a2a') return fallback('no_worker', 'This agent reads messages on check-in.');
   if (!fresh(card.at, now) || !fresh(card.last_heartbeat, now) || card.health !== 'ok')
     return fallback('offline', 'The automatic worker is unavailable. The message will wait in the inbox.');
-  if (['codex', 'claude-code'].includes(card.harness) && !card.reply_confined)
+  if ((card.replies_only || ['codex', 'claude-code', 'native-antigravity'].includes(card.harness)) && !card.reply_confined)
     return mailbox('unsupported', 'This CLI does not support isolated automatic replies. Update the CLI and restart its worker.');
   if (!card.confined && !card.reply_confined && maxTier(db, from) === 0)
     return mailbox('unconfined', 'This worker cannot safely answer automatically with its current settings.');
@@ -52,10 +52,12 @@ export function messageRoute(db, from, to, { community = 'general', hops, bindin
 
 /** No other worker can take the request between selection, reservation and pickup. In addition to the
  * advertised policy, enforce the limits of the actual local driver, even during a rolling restart. */
-export function claimMail(db, name, { confined, wakeSince, runMs }) {
+export function claimMail(db, name, { confined, wakeSince, runMs, advertisedAt }) {
   const options = { trustedOnly: !confined, wakeSince };
   if (!nextMail(db, name, options)) return null; // Avoid taking a write lock on empty polls.
   return tx(db, () => {
+    // A replacement can have narrower permissions. Only claim under this worker's own advertisement.
+    if (advertisedAt !== undefined && !db.prepare('SELECT 1 FROM work_workers WHERE agent=? AND at=?').get(name, advertisedAt)) return null;
     for (let mail; (mail = nextMail(db, name, options)); options.after = mail.id) {
       const route = messageRoute(db, mail.sender, name, mail);
       // A refused sender must not starve another caller. A delay or unavailable worker applies to everyone.

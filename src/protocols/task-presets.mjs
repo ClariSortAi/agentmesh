@@ -52,7 +52,7 @@ function ready({ db, host }, { target, action_tier }, current) {
     .get(target, host, now - 60000, now, now - 60000, now);
   if (!row || row.harness === 'remote-a2a') return false;
   const settings = current.agents[target];
-  return !!settings?.wake && settings.driver === row.harness && !settings.command && (!action_tier || !settings.allow.length);
+  return !!settings?.wake && (settings.replyDriver ?? settings.driver) === row.harness && !settings.command && (!action_tier || !settings.allow.length);
 }
 
 async function checkFolder(folder) {
