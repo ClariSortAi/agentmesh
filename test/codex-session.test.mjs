@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { ownedThread } from '../src/drivers/codex-session.mjs';
+import { ownedThread, ownedTip } from '../src/drivers/codex-session.mjs';
 import { outgoing, sessionOptions, sessionStore } from '../src/drivers/live-session.mjs';
 
 const codex = args => sessionOptions(args, 'codex');
@@ -15,10 +15,34 @@ test('an explicit peer and a single mode are required, and no external thread id
   assert.equal(opts.community, 'review');
   assert.equal(opts.once, true);
   assert.equal(opts.allowGlobalRules, undefined);
-  for (const args of [[], ['codex'], ['owner'], ['*'], [peer, 'other'], [peer, '--ask', 'one', '--ask', 'two'],
+  for (const args of [[], ['codex'], ['owner'], ['auto'], ['*'], [peer, 'other'], [peer, '--ask', 'one', '--ask', 'two'],
     [peer, '--thread', 'existing'], [peer, '--key', 'x'], [peer, '--once', '--ask', 'one'], [peer, '--community', '../']])
     assert.throws(() => codex(args));
   assert.throws(() => sessionOptions(['codex', '--allow-global-rules'], peer));
+});
+
+test('--new forgets the previous conversation even if the listener exits before receiving anything', t => {
+  const home = mkdtempSync(join(tmpdir(), 'mesh-conversation-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const open = (...args) => sessionStore(home, codex([peer, ...args]), 'codex');
+  const initial = open();
+  try { initial.save({ id: 'prior', model: 'prior', provider: 'openai' }, 'prior-turn'); } finally { initial.close(); }
+  const resumed = open();
+  try { assert.equal(resumed.saved.lastTurn, 'prior-turn'); } finally { resumed.close(); }
+  for (const args of [['--new'], []]) {
+    const next = open(...args);
+    try { assert.equal(next.saved, undefined); } finally { next.close(); }
+  }
+});
+
+test('only the most recent owned, finished turn may be resumed after interruption', () => {
+  const saved = { lastTurn: 'mine' };
+  for (const status of ['completed', 'interrupted', 'failed']) {
+    ownedTip(saved, { id: 'mine', status });
+    assert.throws(() => ownedTip(saved, { id: 'foreign', status }), /idle conversation/);
+  }
+  for (const tip of [undefined, {}, { id: 'mine', status: 'inProgress' }, { id: 'mine', status: 'unknown' }])
+    assert.throws(() => ownedTip(saved, tip), /idle conversation/);
 });
 
 test('the same peer has one writer, different rooms and agents have different workspaces', t => {

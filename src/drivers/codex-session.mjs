@@ -1,4 +1,5 @@
 // A private stdio connection to our own Codex App Server. Never attach to a desktop or a daemon.
+import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -32,10 +33,11 @@ function stdio(cwd, servers) {
     !/^(CODEX_(?!HOME$)|AGENTMESH_|MCP_|CLAUDE_|CLAUDECODE$)/i.test(name)));
   const child = spawnTree(program, [...before, ...flags(servers)], { cwd, env, stdio: 'pipe' });
   const pending = new Map(), closed = Promise.withResolvers();
-  let sequence = 0, ended = false, onEvent;
+  let sequence = 0, ended = false, onEvent, onDisconnect;
   function finish() {
     ended = true;
     for (const p of pending.values()) p.reject(stopped());
+    onDisconnect?.();
     closed.resolve();
   }
   child.stderr.resume(); // Diagnostics can include private profile settings.
@@ -75,24 +77,28 @@ function stdio(cwd, servers) {
   async function turn(threadId, text, { tool, accepted, signal } = {}) {
     if (signal?.aborted || onEvent) throw stopped();
     const result = Promise.withResolvers(), waiting = [];
-    let turnId, final = '', inTool = false, finished = false;
+    let turnId, final = '', finished = false, events = Promise.resolve();
     const fail = error => { finished = true; result.reject(error); };
     const abort = () => fail(new Error('The Codex turn was interrupted.'));
     async function receive({ method, params, id }) {
       if (finished) return;
       if (id != null) {
         // Only the client-selected outgoing turn can invoke these local, narrowly scoped functions.
-        if (method !== 'item/tool/call' || !tool || inTool || params?.threadId !== threadId || params.turnId !== turnId
+        if (method !== 'item/tool/call' || !tool || params?.threadId !== threadId || params.turnId !== turnId
             || params.namespace || !['agent_ask', 'agent_answer'].includes(params.tool)) throw incompatible();
-        inTool = true;
+        let response;
         try {
           const data = await tool(params.tool, params.arguments);
-          if (!finished) emit({ id, result: { success: true, contentItems: [{ type: 'inputText', text: JSON.stringify(data) }] } });
-        } finally { inTool = false; }
+          response = { success: true, contentItems: [{ type: 'inputText', text: JSON.stringify(data) }] };
+        } catch {
+          response = { success: false, contentItems: [{ type: 'inputText', text: 'Only the prepared question and its exact reply are available. Check the arguments.' }] };
+        }
+        if (!finished) emit({ id, result: response });
+        return;
       }
       if (params?.threadId !== threadId) return;
       if (method === 'turn/completed' && params.turn?.id === turnId) {
-        if (inTool || params.turn.status !== 'completed' || !final) throw new Error('Codex did not finish a text reply.');
+        if (params.turn.status !== 'completed' || !final) throw new Error('Codex did not finish a text reply.');
         finished = true;
         result.resolve({ turnId, text: final });
       }
@@ -103,23 +109,26 @@ function stdio(cwd, servers) {
       if (method === 'item/completed' && item.type === 'agentMessage' && (!item.phase || item.phase === 'final_answer'))
         final = item.text?.trim();
     }
-    const dispatch = row => { void receive(row).catch(fail); };
+    // A completion event must not overtake a tool request that is still waiting for a receipt.
+    const dispatch = row => { events = events.then(() => receive(row)).catch(fail); };
     onEvent = row => turnId ? dispatch(row) : waiting.push(row);
     try {
       const started = await request('turn/start', { threadId, input: [{ type: 'text', text }], environments: [],
         approvalPolicy: 'never', permissions: profile, effort: 'low' });
       turnId = started.turn?.id;
-      if (!turnId || signal?.aborted) throw stopped();
-      accepted?.();
+      if (!turnId || ended || signal?.aborted) throw stopped();
+      accepted?.(turnId);
+      onDisconnect = () => fail(stopped());
       signal?.addEventListener('abort', abort, { once: true });
       for (const row of waiting) dispatch(row);
-      return await Promise.race([result.promise, closed.promise.then(() => { throw stopped(); })]);
+      return await result.promise;
     } catch (error) {
       if (turnId && !ended) await request('turn/interrupt', { threadId, turnId }).catch(() => {});
       throw error;
     } finally {
       finished = true;
       onEvent = undefined;
+      onDisconnect = undefined;
       signal?.removeEventListener('abort', abort);
     }
   }
@@ -149,9 +158,17 @@ export function ownedThread(thread, cwd, saved) {
   if (saved && (thread.id !== saved.id || thread.modelProvider !== saved.provider)) throw refusal();
 }
 
+export function ownedTip(saved, tip) {
+  if (!saved.lastTurn || tip?.id !== saved.lastTurn || !['completed', 'interrupted', 'failed'].includes(tip.status)) throw refusal();
+}
+
 export async function openCodex({ cwd, saved, tools, allowGlobalRules }) {
   if ((await cliOutput(['codex'], ['--version'])).trim() !== 'codex-cli 0.169.0')
     throw new Error('Native Codex sessions require the verified Codex CLI 0.169.0. Other clients can use normal AgentMesh mail.');
+  const home = process.env.CODEX_HOME || resolve(homedir(), '.codex');
+  const globalRules = ['AGENTS.md', 'AGENTS.override.md'].map(name => resolve(home, name));
+  const consent = () => new Error('Codex loads your global instructions. Only add --allow-global-rules if this peer can share that context.');
+  if (!allowGlobalRules && globalRules.some(existsSync)) throw consent();
   // This first connection inspects effective settings only. No thread or MCP connection is started.
   const inventory = stdio(cwd, []);
   let names;
@@ -161,12 +178,14 @@ export async function openCodex({ cwd, saved, tools, allowGlobalRules }) {
   try {
     verifyConfig(await app.config());
     if (!(await app.request('account/read', {})).account) throw new Error('Sign in using codex login first.');
+    const mcp = await app.request('mcpServerStatus/list', { detail: 'toolsAndAuthOnly', limit: 100 });
+    if (mcp.nextCursor || mcp.data.some(server => Object.keys(server.tools).length)) throw incompatible();
     if (saved) {
       if (!validId(saved.id)) throw refusal();
       const { thread } = await app.request('thread/read', { threadId: saved.id });
       ownedThread(thread, cwd, saved);
       const { data } = await app.request('thread/turns/list', { threadId: saved.id, itemsView: 'notLoaded', limit: 1 });
-      if (data[0]?.id !== saved.lastTurn || data[0].status !== 'completed') throw refusal();
+      ownedTip(saved, data[0]);
     }
     const policy = { cwd, runtimeWorkspaceRoots: [cwd], approvalPolicy: 'never', permissions: profile, developerInstructions: instructions };
     const settings = saved
@@ -177,13 +196,8 @@ export async function openCodex({ cwd, saved, tools, allowGlobalRules }) {
     if (settings.activePermissionProfile?.id !== profile || settings.sandbox?.type !== 'readOnly' || settings.sandbox.networkAccess
         || settings.approvalPolicy !== 'never' || settings.cwd !== cwd || settings.runtimeWorkspaceRoots.some(x => x !== cwd)
         || settings.modelProvider !== 'openai' || (saved && settings.model !== saved.model)) throw incompatible();
-    const home = process.env.CODEX_HOME || resolve(homedir(), '.codex');
-    const globalRules = ['AGENTS.md', 'AGENTS.override.md'].map(name => resolve(home, name));
     if (settings.instructionSources.some(path => !globalRules.includes(resolve(path)))) throw incompatible();
-    if (settings.instructionSources.length && !allowGlobalRules)
-      throw new Error('Codex loads your global instructions. Only add --allow-global-rules if this peer can share that context.');
-    const mcp = await app.request('mcpServerStatus/list', { detail: 'toolsAndAuthOnly', limit: 100 });
-    if (mcp.nextCursor || mcp.data.some(server => Object.keys(server.tools).length)) throw incompatible();
+    if (settings.instructionSources.length && !allowGlobalRules) throw consent();
     return { id: thread.id, model: settings.model, provider: settings.modelProvider, alive: app.alive, close: app.close,
       turn: (text, options) => app.turn(thread.id, text, options) };
   } catch (error) { await app.close(); throw error; }
