@@ -8,10 +8,10 @@ import { digest } from './work-routes.mjs';
 
 function listener({ me, kind: role, binding }, kind, secret) {
   const parts = [kind, me, secret];
-  if (role === 'messages-only' && !binding) throw new MeshError('forbidden', 'A private connection is required.');
-  // An MCP connection cannot resume another session’s poll under a shared name.
-  if (kind === 'receive-wait') parts.push(role, binding);
-  else if (role === 'messages-only') parts.push(binding);
+  // Stateless mailboxes use their identity plus the private ticket. When the
+  // transport has a session, require it for the cursor, pickup and reply alike.
+  if (role && role !== 'mailbox' && !binding) throw new MeshError('forbidden', 'A private connection is required.');
+  if (binding || kind === 'receive-wait') parts.push(role, binding);
   return { me, kind, binding: digest(parts) };
 }
 
@@ -59,7 +59,7 @@ export async function waitForQuestion(db, caller, input, signal, write) {
       if (found || now >= deadline) {
         // All clients fetch the body with the receipt. A lost wait response or broken
         // terminal pipe cannot mark a question read or expose it to another session.
-        const result = found
+        const result = found?.mail
           ? { state: 'reserved', id: found.mail.id, receipt: slot + '.' + secret }
           : waiting ?? { state: 'timeout' };
         if (write) await write(result);

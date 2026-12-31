@@ -119,6 +119,12 @@ export function claimLive(db, who, id, request) {
     if (!mail) return null;
     if (!eligible(db, row, mail) || mail.at < Date.now() - 86_400_000) {
       db.prepare('UPDATE direct_asks SET failed_at=? WHERE request=?').run(Date.now(), mail.id);
+      // An ineligible reservation still consumed this one-shot slot. End the
+      // poll now so the client cannot receive another cursor for it.
+      if (oneShot(who.kind)) {
+        retire(db, row, Date.now());
+        return { closed: true };
+      }
       return null;
     }
     const wakeId = claimWake(db, who.me, { hops: mail.hops + 1, runMs: TURN });

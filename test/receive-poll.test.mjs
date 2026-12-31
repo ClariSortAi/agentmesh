@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { answer, routeFor, sendAsk } from '../src/core/ask.mjs';
 import { openDb } from '../src/core/db.mjs';
 import { MAX_HOPS, claimWake, nextMail, register } from '../src/core/forum.mjs';
-import { activeReceivers, expireLive } from '../src/core/live.mjs';
+import { activeReceivers, expireLive, openLive } from '../src/core/live.mjs';
 import { messageRoute } from '../src/core/routing.mjs';
 import { defineCommunity } from '../src/core/scopes.mjs';
 import { digest } from '../src/core/work-routes.mjs';
@@ -73,6 +73,7 @@ test('only the original room, peer and connection can resume or rotate a cursor'
   assert.equal(routeFor(db, third, { ...question, community: 'ops' }).status, 'check-in');
   assert.equal(routeFor(db, caller, question).status, 'check-in');
   await assert.rejects(receive(third, { cursor }), /No live/);
+  await assert.rejects(receive({ ...me, kind: 'connection', binding: null }, { cursor }), /private connection/);
   await assert.rejects(receive({ ...me, binding: digest('next') }, { cursor }), /No live/);
   await assert.rejects(receive({ ...me, kind: 'connection' }, { cursor }), /No live/);
   await assert.rejects(receive(me, { cursor, peer: '*' }), /No live/);
@@ -134,4 +135,54 @@ test('holding a slot is bounded, optional on every call, and cancellation ends t
   controller.abort();
   await assert.rejects(waiting, /canceled/);
   assert.equal(routeFor(db, caller, question).status, 'check-in');
+});
+
+test('duplicate holds cannot accumulate and a reserved slot never shadows another listener', async t => {
+  const db = setup(t), receive = () => askCall(db, client, 'agent_receive', { ...poll, peer: caller.me });
+  const first = await receive();
+  await assert.rejects(receive(), /already receives/);
+  await assert.rejects(askCall(db, client, 'agent_receive', poll), /already receives/);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM live_sessions').get().n, 1);
+  const native = { ...client, kind: 'codex', binding: digest('active') };
+  assert.throws(() => openLive(db, native, { from: '*' }), /already receives/);
+  const other = openLive(db, native, { from: [third.me] });
+  assert.equal(routeFor(db, third, question).live.id, other.id);
+  const held = sendAsk(db, caller, question);
+  const active = openLive(db, native, { from: [caller.me] });
+  const now = sendAsk(db, caller, { ...question, expected: 'automatic' });
+  assert.equal(now.route.live.id, active.id);
+  const reserved = await askCall(db, client, 'agent_receive', { ...poll, cursor: first.cursor, peer: caller.me });
+  assert.equal(reserved.id, held.id);
+  assert.equal(routeFor(db, caller, question).live.id, active.id);
+});
+
+test('a revoked sender consumes the held slot without a pickup or another cursor', async t => {
+  const db = setup(t), room = members => defineCommunity(db, { name: 'review', restricted: true, members });
+  const receive = cursor => askCall(db, client, 'agent_receive', { ...poll, community: 'review', cursor });
+  room([caller.me, client.me]);
+  const { cursor } = await receive(), sent = sendAsk(db, caller, { ...question, community: 'review' });
+  room([client.me]);
+  assert.deepEqual(await receive(cursor), { state: 'timeout' });
+  const row = db.prepare('SELECT d.failed_at,d.wake_id,s.closed FROM direct_asks d JOIN live_sessions s ON s.id=d.live_id WHERE d.request=?').get(sent.id);
+  assert.ok(row.failed_at && row.closed);
+  assert.equal(row.wake_id, null);
+  room([caller.me, client.me]);
+  await assert.rejects(receive(cursor), /No live/);
+  assert.equal((await answer(db, caller, sent)).state, 'failed');
+  assert.equal((await receive()).state, 'waiting');
+});
+
+test('a paused poll cannot override an unsupported or unconfined worker policy', async t => {
+  const db = setup(t), now = Date.now();
+  const { cursor } = await askCall(db, client, 'agent_receive', poll);
+  db.prepare("INSERT INTO agent_cards(name,harness,health,last_heartbeat) VALUES(?,'codex','ok',?)").run(client.me, now);
+  db.prepare('INSERT INTO work_workers(agent,at,confined,reply_confined) VALUES(?,?,0,0)').run(client.me, now);
+  assert.equal(messageRoute(db, caller.me, client.me).reason, 'unsupported');
+  assert.equal(routeFor(db, caller, question).code, 'unsupported');
+  db.prepare("UPDATE agent_cards SET harness='custom' WHERE name=?").run(client.me);
+  assert.equal(messageRoute(db, caller.me, client.me).reason, 'unconfined');
+  assert.equal(routeFor(db, caller, question).code, 'unconfined');
+  sendAsk(db, caller, { ...question, expected: 'check-in' });
+  assert.equal(nextMail(db, client.me), undefined);
+  assert.equal((await askCall(db, client, 'agent_receive', { ...poll, cursor })).state, 'waiting');
 });

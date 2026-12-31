@@ -91,6 +91,23 @@ test('MCP and HTTP ask by name, retrieve only their own returns and never broadc
   assert.equal(bridge.get(viaHttp.id).via,'mcp-http');
 });
 
+test('another MCP client under the same name cannot resume a poll, mark pickup or reply', async t => {
+  const db = mesh(t), sender = await local(t, db, 'alpha'), receiver = await local(t, db, 'beta');
+  const others = [await local(t, db, 'beta'), await overHttp(t, await hub(t, db), TOKENS.beta)];
+  const options = { peer: '*', wait_ms: 1, hold_ms: 30000 };
+  const { cursor } = await receiver('agent_receive', options);
+  const sent = await sender('agent_ask', { to: 'beta', body: 'What changed?', expected: 'queued', wait_ms: 0 });
+  for (const client of others) assert.ok((await client('agent_receive', { ...options, cursor })).isError);
+  const { id, receipt } = await receiver('agent_receive', { ...options, cursor });
+  assert.equal(id, sent.id);
+  for (const client of others) assert.ok((await client('agent_request', { id, receipt })).isError);
+  assert.equal((await sender('agent_answer', { id })).state, 'sent');
+  assert.equal((await receiver('agent_request', { id, receipt })).from, 'alpha');
+  for (const client of others) assert.ok((await client('agent_reply', { id, receipt, body: 'Wrong session' })).isError);
+  const reply = await receiver('agent_reply', { id, receipt, body: 'The test suite.' });
+  assert.equal((await sender('agent_answer', { id, received: reply.id })).state, 'received');
+});
+
 test('MCP offers the documented tools and answers a brief in one call', async t => {
   const db = mesh(t);
   const alpha = await local(t, db, 'alpha'), beta = await local(t, db, 'beta');
