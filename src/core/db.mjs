@@ -131,6 +131,16 @@ const MIGRATIONS = [`
     wake_id INTEGER UNIQUE REFERENCES wakes(id), failed_at INTEGER,
     UNIQUE(sender, retry_key)
   );
+`, `
+  -- A live address can disappear. A question's chosen recipient never changes.
+  CREATE TABLE live_sessions (
+    id TEXT PRIMARY KEY, agent TEXT NOT NULL, kind TEXT NOT NULL, binding TEXT NOT NULL,
+    community TEXT NOT NULL REFERENCES communities(name), senders TEXT NOT NULL,
+    expires INTEGER NOT NULL, closed INTEGER
+  );
+  CREATE INDEX live_target ON live_sessions(agent,community,expires) WHERE closed IS NULL;
+  ALTER TABLE direct_asks ADD COLUMN live_id TEXT REFERENCES live_sessions(id);
+  CREATE INDEX live_asks ON direct_asks(live_id) WHERE live_id IS NOT NULL;
 `];
 
 const open = new WeakSet(); // Connections with a transaction in progress, so helpers can be called inside one.

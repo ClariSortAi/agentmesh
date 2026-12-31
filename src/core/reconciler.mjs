@@ -2,6 +2,7 @@
 import { hostname } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { MeshError, tx } from './db.mjs';
+import { expireLive } from './live.mjs';
 import { isAlive, killTree, processStamp } from './process.mjs';
 import { SYSTEM } from './scopes.mjs';
 import { KEY_TTL_MS, addEvent, announce, isHeld, reap, transition, unlock } from './tasks.mjs';
@@ -29,6 +30,7 @@ function settleOrphan(db, task, why) {
 
 /** One pass. Safe to run in several processes at once: every change is refused if the task moved on in the meantime. */
 export async function reconcile(db, { host = hostname(), graceMs = 2000, processes = { isAlive, killTree, processStamp } } = {}) {
+  expireLive(db);
   const done = { expired: 0, orphaned: 0, killed: 0 };
   const now = Date.now();
 

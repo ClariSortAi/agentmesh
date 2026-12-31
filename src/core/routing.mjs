@@ -2,6 +2,7 @@
 // A worker able to answer in isolation does not thereby gain access to a project.
 import { MeshError, tx } from './db.mjs';
 import { MAX_HOPS, claimWake, endWake, hasMailAnswer, markMail, nextMail, runDepth, wakeDelay } from './forum.mjs';
+import { liveRoute } from './live.mjs';
 import { HEARTBEAT_MS } from './reconciler.mjs';
 import { OWNER, SYSTEM, assertAgent, assertName, canSee, maxTier } from './scopes.mjs';
 
@@ -17,7 +18,7 @@ const queue = {
 const fresh = (at, now) => at > now - HEARTBEAT_MS && at <= now;
 
 /** A prediction, never permission to execute. The worker checks again when claiming this message. */
-export function messageRoute(db, from, to, { community = 'general', hops, binding, now = Date.now() } = {}) {
+export function messageRoute(db, from, to, { community = 'general', hops, binding, direct = false, now = Date.now() } = {}) {
   try {
     if (from !== OWNER && from !== SYSTEM) assertAgent(from);
     assertName(to);
@@ -37,6 +38,13 @@ export function messageRoute(db, from, to, { community = 'general', hops, bindin
   const fallback = (reason, message) => member && (member.at > 0 || !db.prepare('SELECT 1 FROM discovered WHERE name=?').get(to))
     ? mailbox(reason, message) : blocked('unavailable', 'No agent has connected to this inbox yet.');
   if ((hops ?? runDepth(db, from, now, binding)) >= MAX_HOPS) return fallback('hop_limit', 'This conversation has reached the automatic handoff limit.');
+  // A live session opts in to new direct questions only. It never takes the worker's backlog.
+  const live = direct && liveRoute(db, from, to, community, now);
+  if (live) {
+    const delay = wakeDelay(db, to, { now });
+    if (delay) return { state: 'queued', ...delay, message: queue[delay.reason], live };
+    return { state: 'automatic', reason: 'live_session', message: 'A running session is listening for your questions.', live };
+  }
   if (!card?.at || card.harness === 'remote-a2a') return fallback('no_worker', 'This agent reads messages on check-in.');
   if (!fresh(card.at, now) || !fresh(card.last_heartbeat, now) || card.health !== 'ok')
     return fallback('offline', 'The automatic worker is unavailable. The message will wait in the inbox.');

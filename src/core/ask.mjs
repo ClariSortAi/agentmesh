@@ -12,9 +12,9 @@ import { digest } from './work-routes.mjs';
 export function routeFor(db, { me, binding }, { to, community = 'general' }) {
   if (me !== OWNER) assertAgent(me);
   requireCommunity(db, me, community);
-  const { state, reason, message, retryAt } = messageRoute(db, me, to, { community, binding });
+  const { state, reason, message, retryAt, live } = messageRoute(db, me, to, { community, binding, direct: true });
   return { status: state === 'mailbox' ? 'check-in' : state, code: reason, reason: message,
-    ...(retryAt != null && { retryAt }) };
+    ...(live && { live }), ...(retryAt != null && { retryAt }) };
 }
 
 // Only a durable, transport-supplied identity can be recovered on a later call.
@@ -43,8 +43,8 @@ export function sendAsk(db, who, { to, body, title, community = 'general', key, 
     if (expected && route.status !== expected)
       throw new MeshError('conflict', 'Delivery changed to ' + route.status + '. ' + route.reason + ' Check the route before sending.');
     const sent = post(db, me, { to, body, title, community, proven }, binding);
-    db.prepare('INSERT INTO direct_asks(request,sender,retry_key,fingerprint,route) VALUES(?,?,?,?,?)')
-      .run(sent.id, me, key ?? null, fingerprint, JSON.stringify(route));
+    db.prepare('INSERT INTO direct_asks(request,sender,retry_key,fingerprint,route,live_id) VALUES(?,?,?,?,?,?)')
+      .run(sent.id, me, key ?? null, fingerprint, JSON.stringify(route), route.live?.id ?? null);
     if (session) db.prepare('INSERT INTO message_sessions(post,binding) VALUES(?,?)').run(sent.id, session);
     return { ...sent, route };
   });
@@ -64,14 +64,16 @@ export const hasExchange = db => !!db.prepare(`SELECT 1 FROM messages a JOIN mes
 
 function lookup(db, who, id) {
   const row = db.prepare(`SELECT d.request,d.route,d.received_at,b.binding,q.recipient,q.community,
-      d.failed_at,w.ended,w.until,q.at,q.sender,k.at AS picked,a.id,a.at AS replied,a.body,a.trust_level
+      coalesce(d.failed_at,l.closed,CASE WHEN l.expires<=:now THEN l.expires END) AS failed_at,
+      w.ended,w.until,q.at,q.sender,k.at AS picked,a.id,a.at AS replied,a.body,a.trust_level
     FROM direct_asks d JOIN messages q ON q.id=d.request
+    LEFT JOIN live_sessions l ON l.id=d.live_id
     LEFT JOIN message_sessions b ON b.post=q.id
     LEFT JOIN wakes w ON w.id=d.wake_id
     LEFT JOIN ingested_keys k ON k.key='wake:'||q.recipient||':'||q.id
     LEFT JOIN messages a ON ${matching}
     WHERE d.request=:id AND d.sender=:me AND q.sender=:me AND ${visible('q')}
-    ORDER BY a.id LIMIT 1`).get({ me: who.me, id });
+    ORDER BY a.id LIMIT 1`).get({ me: who.me, id, now: Date.now() });
   if (!row || (row.binding && row.binding !== stableBinding(who)))
     throw new MeshError('not_found', 'No question with that id for this caller.');
   const route = JSON.parse(row.route);

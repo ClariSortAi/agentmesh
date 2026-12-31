@@ -56,7 +56,7 @@ export function insertMessage(db, { sender, recipient = null, re = null, communi
 }
 
 /** proven: the owner used a passkey. Only the board passes it. */
-export function post(db, me, { body, to, re, title, community, artifact = false, proven = false }, binding) {
+export function post(db, me, { body, to, re, title, community, artifact = false, proven = false }, binding, liveId) {
   assertCaller(me);
   assertOwner(db, me, proven);
   if (to != null) assertName(to);
@@ -74,7 +74,9 @@ export function post(db, me, { body, to, re, title, community, artifact = false,
     const room = requireCommunity(db, me, parent?.community ?? community ?? 'general');
     // A direct answer belongs in the caller's inbox even when the answering client only passed "re".
     const answer = !artifact && parent?.recipient === me && (to == null || to === parent.sender)
-      && db.prepare('SELECT 1 FROM direct_asks WHERE request=? AND sender=?').get(parent.id, parent.sender);
+      && db.prepare('SELECT d.live_id,l.binding FROM direct_asks d LEFT JOIN live_sessions l ON l.id=d.live_id WHERE d.request=? AND d.sender=?').get(parent.id, parent.sender);
+    if (answer?.live_id && (answer.live_id !== liveId || !binding || answer.binding !== binding))
+      throw new MeshError('forbidden', 'Only the selected session can answer this question. Use its live reply tool.');
     if (answer) to = parent.sender;
     if (to != null && !canSee(db, to, room)) throw new MeshError('forbidden', `"${to}" cannot read "${room}", so the message would never arrive`);
     const now = Date.now();
@@ -153,7 +155,7 @@ export const wakeable = (db, me) => ({ ...db.prepare(`SELECT count(*) AS n, COAL
  */
 export const nextMail = (db, me, { trustedOnly = false, wakeSince = 0, now = Date.now(), after = 0 } = {}) => db.prepare(`SELECT * FROM messages WHERE ${pending} AND ${unhandled}
   AND id > :after AND NOT EXISTS (SELECT 1 FROM retired WHERE agent=messages.sender)
-  AND NOT EXISTS (SELECT 1 FROM direct_asks d WHERE d.request=messages.id AND (d.wake_id IS NOT NULL OR d.failed_at IS NOT NULL))
+  AND NOT EXISTS (SELECT 1 FROM direct_asks d WHERE d.request=messages.id AND (d.live_id IS NOT NULL OR d.wake_id IS NOT NULL OR d.failed_at IS NOT NULL))
   AND (${unseen} OR EXISTS (SELECT 1 FROM direct_asks d WHERE d.request=messages.id
     AND d.sender=messages.sender AND json_extract(d.route,'$.status') IN ('automatic','queued')))
   AND at > :since AND at >= :wakeSince AND at <= :now
