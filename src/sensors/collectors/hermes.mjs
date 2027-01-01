@@ -62,7 +62,7 @@ export async function hermesJobs(home, failPatterns = []) {
         const run = known ?? (job.last_status ? { id: job.last_run_at, status: LAST_STATUS[job.last_status] ?? String(job.last_status), at: job.last_run_at ? Date.parse(job.last_run_at) : null } : null);
         const answer = /^[\w-]+$/.test(id) ? await latestAnswer(join(cron, 'output', id), run?.since) : '';
         const problems = on ? [RUN_FAILED.includes(run?.status) && run.status, ...failuresIn(answer, failPatterns), incidents.includes(id) && 'has an open incident'].filter(Boolean) : []; // Switched off on purpose, so an old result is not a problem.
-        found.push({ id, name: String(job.name || id), profile: root === home ? null : basename(root), on, offSince: on ? null : Date.parse(job.paused_at), run, answer: on && !run?.current && run?.status === 'completed' ? answer : '', problems });
+        found.push({ id, name: String(job.name || id), scheduled: job.enabled === true && job.state === 'scheduled' && !job.paused_at, profile: root === home ? null : basename(root), on, offSince: on ? null : Date.parse(job.paused_at), run, answer: on && !run?.current && run?.status === 'completed' ? answer : '', problems });
       }
     } finally { runs.close(); }
   }

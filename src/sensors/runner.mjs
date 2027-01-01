@@ -12,6 +12,7 @@ import { SYSTEM, assertAgent, canSee, isOpen, requireCommunity } from '../core/s
 import { saveSessions } from '../core/sessions.mjs';
 import { cancel, delegate } from '../core/tasks.mjs';
 import { checkSchema, runCheck } from './builtins.mjs';
+import { reviewDrafts } from './draft-review.mjs';
 import { MINUTE, duration, iso, routesOf } from './collectors/shared.mjs';
 
 const TRUST = 'untrusted_artifact', DAY = 86_400_000, MAX_RUNS = 2, MAX_META = 8000;
@@ -24,10 +25,13 @@ const schema = z.strictObject({
   check: checkSchema, message: z.string().max(300).optional(), severity, after: times, clear_after: times,
   invariants: z.array(z.strictObject({ id: name, path: z.string().min(1), min: z.number().optional(), max: z.number().optional(), equals: z.union([z.string(), z.number(), z.boolean()]).optional(), message: z.string().max(300).optional(), severity, after: times }))
     .refine(list => new Set(['check', ...list.map(i => i.id)]).size === list.length + 1, 'each needs its own id, and "check" is taken').default([]),
+  on_x_draft: z.string().regex(/^[a-f0-9]{12}$/, 'use an existing Hermes job ID').optional(),
   witness: name.optional(), // Looks into an incident at tier 0.
   fix: z.strictObject({ agent: name, prompt: z.string().min(1).max(8000), tier: z.union([z.literal(1), z.literal(2)]).default(2) }).optional(),
   workspace: z.string().transform(expand).optional(), // The folder the witness and the fix work in.
-});
+}).refine(({ on_x_draft: job, check }) => !job || (check.type === 'grok_bot' && check.transcripts === undefined &&
+  check.hermes_home === undefined && check.outputs.some(o => o.hermes_job === job)),
+{ message: 'on_x_draft needs a linked Hermes job and the default Grok Bot cache and Hermes home', path: ['on_x_draft'] });
 
 export function parseSensor(id, text) {
   const result = schema.safeParse(parse(text) ?? {});
@@ -205,7 +209,7 @@ export function retire(db, sensors, keep = []) {
 
 /** With a database, a check can also ask which communities are open to every agent. Without one, none counts as open. */
 export async function observe(sensor, signal, db = null) {
-  try { return await runCheck(sensor.check, signal, { community: sensor.community, isOpen: community => db !== null && isOpen(db, community) }); } catch (error) {
+  try { return await runCheck(sensor.check, signal, { reviewJob: db && sensor.on_x_draft, community: sensor.community, isOpen: community => db !== null && isOpen(db, community) }); } catch (error) {
     console.error(`agentmesh: the check of sensor ${sensor.name} failed:`, error.message);
     return { error: 'The check could not run; the hub\'s log has the details' };
   }
@@ -228,5 +232,8 @@ export function repeat(sensors, handle, db) {
 export function startSensors(db, sensors, { repos = [], broken = [] } = {}) {
   const usable = sensors.filter(sensor => { try { alertsOf(db, sensor); return true; } catch (error) { console.error(`agentmesh: sensor ${sensor.name} is off: ${error.message}`); return false; } });
   retire(db, usable, [...broken, ...sensors.filter(s => !usable.includes(s)).map(s => s.name)]);
-  return repeat(usable, (sensor, result) => record(db, sensor, result, { repos }), db);
+  return repeat(usable, (sensor, { review, ...result }, signal) => {
+    record(db, sensor, result, { repos });
+    if (sensor.on_x_draft && review) reviewDrafts(db, sensor.on_x_draft, review, signal);
+  }, db);
 }

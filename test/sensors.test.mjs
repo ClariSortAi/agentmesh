@@ -17,6 +17,8 @@ import { OWNER, SYSTEM, defineCommunity, grantTier } from '../src/core/scopes.mj
 import { cancel, claim, delegate, finish, getTask, listTasks, pause, respond } from '../src/core/tasks.mjs';
 import { isConflictCopy, startFolderDrop } from '../src/edges/folder-drop.mjs';
 import { runCheck } from '../src/sensors/builtins.mjs';
+import { draftScan, claimReview } from '../src/sensors/draft-review.mjs';
+import { assignSensors } from '../src/sensors/push.mjs';
 import { alertsOf, loadSensors, parseSensor, record, retire, startSensors } from '../src/sensors/runner.mjs';
 import { listening } from '../src/protocols/http.mjs';
 import { softKey } from './helpers/passkey.mjs';
@@ -44,6 +46,38 @@ const script = (dir, name, body) => { const file = join(dir, name); writeFileSyn
 const check = (type, options) => runCheck(parseSensor('x', JSON.stringify({ check: { type, ...options } })).check);
 
 describe('sensors and synced folders', { concurrency: 5 }, () => {
+
+test('a local Grok review consumes only new owner cards, once, without sharing text', t => {
+  const { db } = mesh(t), now = Date.now(), job = '0123456789ab';
+  const check = { type: 'grok_bot', outputs: [{ name: 'review', hermes_job: job }] };
+  const sensor = sensorOf('grok', { check, on_x_draft: job });
+  assert.equal(assignSensors({ tokens: { 'worker-bee': 'x' } }, [sensor]).usable.length, 0);
+  for (const override of [{ outputs: [] }, { transcripts: 'other' }, { hermes_home: 'other' }])
+    assert.throws(() => sensorOf('grok', { check: { ...check, ...override }, on_x_draft: job }), /on_x_draft/);
+  const scan = draftScan(now);
+  const item = (type, extra) => ({ card: { kind: 'x', x: { view: 'draft', state: 'draft', draft: { type, text: 'private' }, ...extra } } });
+  const entry = { kind: 'send-message', id: 'local-id', timestampMs: now, message: { cards: { items: [
+    item('post'), item('reply'), item('chat'), item('reply', { state: 'discarded' }), item('post', { sentPostId: '10' }),
+  ] } } };
+  // Base32 keys for u.roster.last-roster, x.transcript.replicas.bot and u.transcript.replicas.bot.
+  scan.read('ouxhe33torsxeltmmfzxillsn5zxizls.blob', { rows: [{ id: 'bot', viewerIsOwner: true }, { id: 'unused', viewerIsOwner: true }] });
+  scan.read('paxhi4tbnzzwg4tjob2c44tfobwgsy3bomxge33u.blob', { entries: [entry] });
+  assert.equal(scan.current(), undefined);
+  scan.read('ouxhi4tbnzzwg4tjob2c44tfobwgsy3bomxge33u.blob', { entries: [entry, { ...entry, timestampMs: now - DAY }] });
+  const cards = scan.current();
+  assert.equal(cards.length, 2);
+  assert.doesNotMatch(JSON.stringify(cards), /local-id|private|bot/);
+  const review = (options, at) => claimReview(db, job, { cards, enabled: true, ...options }, at);
+  assert.ok(!review({ cards: [] }, now - 1), 'first scan only records a baseline');
+  assert.ok(!review({ busy: true }));
+  assert.ok(!review({ enabled: false, cards: [cards[0]] }));
+  assert.ok(!review({ cards: [cards[0]] }), 'a paused card stays skipped');
+  assert.ok(review({}));
+  db.exec('UPDATE wakes SET started=0, ended=1');
+  assert.ok(!review({}), 'the other card is consumed');
+  assert.equal(db.prepare('SELECT count(*) n FROM wakes').get().n, 1);
+  assert.equal(db.prepare('SELECT count(*) n FROM messages').get().n, 0);
+});
 
 test('sensor files are strict, and a broken one does not stop the others', t => {
   const home = tempDir(t); mkdirSync(join(home, 'sensors'));

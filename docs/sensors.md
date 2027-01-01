@@ -96,3 +96,23 @@ check:
     - { name: check-in, hermes_job: "grok check-in", max_age: 5h }
     - { name: review, path: ~/reviews, match: "\\.md$" }
 ```
+
+#### Wake a linked review for new X cards
+
+On the hub computer, you can start an **existing Hermes job** when Grok Bot caches a new X Post or Reply draft. This is off by default. Review the job’s permissions and prompt first. Each start runs the entire job with your account and may consume quota or perform external actions. The job must verify the visible card, target, holds and previous results before acting. Count a publication only after checking the destination and its post ID.
+
+Use the same 12-character job ID in both places. Keep the default Grok Bot cache and main Hermes profile. Restart the hub after editing the sensor.
+
+```yaml
+agent: grok-bot
+every: 30s
+on_x_draft: "0123456789ab"
+check:
+  type: grok_bot
+  outputs:
+    - { name: review, hermes_job: "0123456789ab" }
+```
+
+The first scan sets a baseline. A later scan can start one `hermes cron run` for new owner cards up to ten minutes old. Only the configured job ID goes to the command. The hub remembers a fingerprint before launch and respects [wake limits](workers.md#what-can-start-a-turn). Cards observed while the job is paused stay skipped.
+
+Keep the job’s scheduled checks. An incomplete cache, a busy job or an interrupted launch can delay review. A cache entry alone cannot tell you whether a button is enabled. Remove `on_x_draft` and restart the hub to return to observation only.

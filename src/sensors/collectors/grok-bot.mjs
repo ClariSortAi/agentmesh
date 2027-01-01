@@ -4,6 +4,7 @@ import { readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { draftScan } from '../draft-review.mjs';
 import { describeRun, failuresIn, hermesHome, hermesJobs } from './hermes.mjs';
 import { DAY, HOUR, ago, digest, duration, hoursSince, iso, parseJson, path, pattern, patterns, plural, readPart, redactor } from './shared.mjs';
 
@@ -25,12 +26,13 @@ async function daemon(file, maxAge, now) {
 }
 
 /** Counts and times only. File names in the cache contain an account id, so they are never reported. */
-async function transcripts(folder, now, clean, withText) {
+async function transcripts(folder, now, clean, withText, scan) {
   let newest = null, today = 0, last = '', on = 0, known = 0;
   for (const name of (await readdir(folder, { recursive: true })).filter(file => file.endsWith('.blob'))) {
     const file = join(folder, name), info = await stat(file);
     if (info.size > MAX_CACHE || info.size < 100) continue;
     const { value } = parseJson((await readPart(file, MAX_CACHE)).data.toString('utf8')) ?? {};
+    scan?.read(name, value);
     for (const { timestampMs: at } of Array.isArray(value?.entries) ? value.entries : []) if (Number.isFinite(at)) { newest = Math.max(newest ?? 0, at); if (now - at <= DAY) today++; }
     for (const row of Array.isArray(value?.rows) ? value.rows : []) if (row?.lastEntry?.text) last = row.lastEntry.text;
     for (const { automations = [] } of Array.isArray(value?.agents) ? value.agents : []) { known += automations.length; on += automations.filter(a => a.isEnabled).length; }
@@ -72,12 +74,14 @@ async function exchange(folder, now) {
   return { meta, summary: `Synced folder: ${meta.taken_in_24h} taken in and ${meta.refused_24h} refused in the last 24 h, ${meta.waiting} waiting`, key: `${taken.length} ${refused.length} ${out.length}`, problem: meta.refused_24h ? `${plural(meta.refused_24h, 'file')} in the synced folder ${meta.refused_24h === 1 ? 'was' : 'were'} refused` : null };
 }
 
-export async function grokBot(check, signal, { now = Date.now() } = {}) {
+export async function grokBot(check, signal, { now = Date.now(), reviewJob } = {}) {
   const log = check.log ?? join(homedir(), '.grokbot', 'local-exec-daemon.log'), cache = check.transcripts ?? join(appData(), 'Grok Bot', 'sand-client-persistence'), clean = redactor(check.redact_patterns), parts = [], meta = {}, problems = [], keys = [];
   const add = (part, name) => { parts.push(part.summary); problems.push(...part.problems ?? [part.problem].filter(Boolean)); if (name) meta[name] = part.meta; else Object.assign(meta, part.meta); };
   if (existsSync(log)) { const part = await daemon(log, check.log_max_age, now); add(part); keys.push(part.state === 'not connected'); } else if (check.log) problems.push('the daemon log is missing');
   signal?.throwIfAborted();
   const jobs = check.outputs.some(o => o.hermes_job) ? await hermesJobs(hermesHome(check.hermes_home), check.fail_patterns) : [];
+  const scan = reviewJob && draftScan(now);
+  const job = reviewJob && jobs.find(j => !j.profile && j.id === reviewJob);
   let latestAnswer;
   for (const wanted of check.outputs) {
     const part = await linked(wanted, jobs, check, clean, now);
@@ -89,12 +93,16 @@ export async function grokBot(check, signal, { now = Date.now() } = {}) {
   }
   // Neither a completed check nor a new message proves Grok Bot is working.
   if (cache && existsSync(cache)) {
-    const part = await transcripts(cache, now, clean, check.summary);
+    const part = await transcripts(cache, now, clean, check.summary, scan);
     add(part); keys.push(part.newest && Math.floor(part.newest / HOUR));
     if (part.newest && (!meta.now || part.meta.last_message > meta.now.at)) meta.now = { state: 'seen', doing: 'Last message', at: part.meta.last_message };
   } else if (check.transcripts) problems.push('the transcript cache is missing');
   if (check.folder) { const part = await exchange(check.folder, now); add(part, 'folder'); keys.push(part.key); }
   if (!parts.length && !problems.length) throw new Error('Nothing of Grok Bot was found here; set "log", "transcripts", "outputs" or "folder" in the check');
-  return { ok: !problems.length, summary: [problems.length && `Problems: ${problems.join('; ')}`, ...parts, latestAnswer && `Latest answer from ${latestAnswer.name}: ${clean(latestAnswer.meta.answer, 240)}`].filter(Boolean).join('. '), meta,
+  const cards = scan?.current();
+  if (scan && !cards) problems.push('Grok Bot owner cache unavailable for draft review');
+  if (scan && !job) problems.push('the linked draft review job is missing from the main Hermes profile');
+  const review = job && cards && { cards, enabled: job.on, busy: Boolean(job.run?.current || (job.on && !job.scheduled)) };
+  return { ...(review && { review }), ok: !problems.length, summary: [problems.length && `Problems: ${problems.join('; ')}`, ...parts, latestAnswer && `Latest answer from ${latestAnswer.name}: ${clean(latestAnswer.meta.answer, 240)}`].filter(Boolean).join('. '), meta,
     key: digest([...keys, ...problems.map(problem => problem.replace(/[\d.]+ (?:min|h|days)$/, ''))].join('\n')) };
 }

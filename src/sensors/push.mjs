@@ -3,7 +3,7 @@ import { checkHubUrl } from '../protocols/remote.mjs';
 import { MAX_META } from '../protocols/rest.mjs';
 import { breaches, repeat } from './runner.mjs';
 
-const HUB_ONLY = ['alerts', 'witness', 'fix', 'workspace']; // These decide what the hub does, and a peer has no say in that.
+const HUB_ONLY = ['alerts', 'witness', 'fix', 'workspace', 'on_x_draft']; // These decide what the hub does, and a peer has no say in that.
 
 /** Which agent each sensor reports as. A machine can hold tokens for several, such as one for Codex and one for Claude Code. */
 export function assignSensors({ agent, tokens }, sensors) {
