@@ -28,7 +28,9 @@ test('Grok routing requires an exact live reservation, explicit CLI read, matchi
   assert.equal(routeFor(db, { me:'owner' }, input).status, 'check-in');
   assert.equal(routeFor(db, client, input).code, 'webhook');
   const { id } = sendAsk(db, { ...client, sentVia:'cli' }, input);
-  const status = () => checkDelivery(db, { expect:'reviewer,grok-bot' }).rows.map(r => r.status);
+  const checks = () => checkDelivery(db, { expect:'reviewer,grok-bot' }).rows;
+  const status = () => checks().map(r => r.status);
+  assert.equal(checks()[0].current, 'automatic');
   const inspect = () => inspectConversation(db, { key:'m'+id });
   assert.equal(recordWebhookAcceptance(db, bot, slot, id), false);
   assert.equal(grokRequest(db, bot.me, id), undefined);
@@ -97,6 +99,8 @@ test('Grok routing requires an exact live reservation, explicit CLI read, matchi
   closeLive(db, bot, slot);
   assert.equal(routeFor(db, client, input).status, 'check-in');
   assert.equal(status()[0], 'automatic', 'the receipt survives a closed subscription');
+  assert.equal(checks()[0].current, 'check-in', 'the next call needs a new listener');
+  assert.equal(checks()[0].callerBound, false, 'an agent handle alone does not identify a unique session');
   db.prepare('UPDATE message_sessions SET binding=? WHERE post=?').run(digest('different session'), sent.id);
   assert.equal(status()[0], 'incomplete transport', 'the selected listener must have supplied the answer');
 });

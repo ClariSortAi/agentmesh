@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { meshHome } from '../src/core/db.mjs';
+import { messageRoute } from '../src/core/routing.mjs';
 import { DatabaseSync } from '../src/core/sqlite.mjs';
 import { conversations } from '../src/edges/conversations.mjs';
 import { coverage } from '../src/edges/coverage.mjs';
@@ -28,6 +29,7 @@ export function checkDelivery(db, { expect, hours, since, now = Date.now() }) {
   const names = report.expect.agents;
   const latest = db.prepare(`SELECT q.id, q.at, q.sender, q.recipient, d.answer, d.received_at,
       json_extract(d.route, '$.status') AS mode, d.failed_at,
+      EXISTS(SELECT 1 FROM message_sessions WHERE post=q.id) AS callerBound,
       json_extract(d.route, '$.sentVia') AS bridge, s.kind AS listener,
       CASE WHEN d.live_id IS NULL AND json_type(d.route,'$.live') IS NULL THEN json_extract(d.route,'$.pickedVia') END AS worker,
       length(trim(a.body, ${blanks})) > 0 AS hasAnswer
@@ -60,7 +62,12 @@ export function checkDelivery(db, { expect, hours, since, now = Date.now() }) {
       !delivered ? 'unconfirmed' : q.mode === 'queued' ? 'queued' :
       q.mode === 'automatic' && known ? 'automatic' : 'incomplete transport';
     // Only the sanitized label can leave this function. Keep route JSON and text local.
-    rows.push({ from, to, status, delivered, request: q?.id, ...(delivered && {
+    // One-shot listeners can disappear immediately after answering. Project a new
+    // request from this handle in general, independently of the recorded exchange.
+    const { state } = messageRoute(db, from, to, { direct: true, now });
+    const current = state === 'mailbox' ? 'check-in' : state;
+    rows.push({ from, to, status, current, delivered, request: q?.id, ...(delivered && {
+      callerBound: Boolean(q.callerBound),
       answer: q.answer, transport: trip.transport, pickupMs: trip.pickupMs, confirmedMs: trip.confirmedMs,
     }) });
   }
@@ -80,10 +87,11 @@ function main() {
     for (const r of rows) {
       const ids = r.request ? ' #' + r.request + (r.answer ? ' → #' + r.answer : '') : '';
       const times = r.delivered ? ' · pickup ' + r.pickupMs + 'ms · return ' + r.confirmedMs + 'ms' : '';
-      console.log(r.from + ' → ' + r.to + ids, r.status, (r.transport ?? '') + times);
+      console.log(r.from + ' → ' + r.to + ids, r.status + (r.transport ? ' ' + r.transport : '') + times + ' · now ' + r.current);
     }
     const automatic = rows.filter(r => r.status === 'automatic').length;
     console.log(`${rows.filter(r => r.delivered).length}/${rows.length} confirmed deliveries. ${automatic}/${rows.length} automatic routes with both transports recorded and no initial queue.`);
+    console.log(`${rows.filter(r => r.callerBound).length} confirmations bound to a caller session. ${rows.filter(r => r.current === 'automatic').length}/${rows.length} routes can start now in general.`);
     if (truncated) console.log('The dashboard history is bounded. Missing receipts are inconclusive.');
     console.log('Receipts cannot establish app identity, absence of approval or answer quality.');
     if (automatic !== rows.length) process.exitCode = 2;

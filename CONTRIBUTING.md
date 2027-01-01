@@ -30,6 +30,8 @@ node scripts/check-delivery.mjs --expect codex,claude-code,grok-bot,muse --hours
 
 For a fresh check, record `node -p "new Date().toISOString()"` before the first request. Replace `--hours 24` with `--since` followed by that timestamp. Ask each agent from its own native session to send a real question to the other. Verify the answer in the caller's session and confirm receipt. Initiate a separate question in reverse. Repeat for each pair. Four agents require twelve directed requests.
 
+Read the receipt and the **now** column separately. A one-use listener can answer and then close. The current route predicts another request from that handle in `general`. It does not affect the exit code. A session-bound confirmation requires the same caller binding. Other confirmations identify the agent handle.
+
 Only the latest attempt in each direction counts. Exit 0 requires automatic dispatch without an initial queue, recorded transports, pickup, a linked nonempty answer and caller acknowledgment in order. Exit 2 means evidence is incomplete or a route missed that bar. Exit 1 indicates an input or journal error. Check native session identity, answer quality and any manual approvals separately. Keep private transcripts and local receipts out of public CI logs.
 
 ## Run a separate hub
