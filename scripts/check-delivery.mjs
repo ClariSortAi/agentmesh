@@ -28,12 +28,16 @@ export function checkDelivery(db, { expect, hours, since, now = Date.now() }) {
   const names = report.expect.agents;
   const latest = db.prepare(`SELECT q.id, q.at, q.sender, q.recipient, d.answer, d.received_at,
       json_extract(d.route, '$.status') AS mode, d.failed_at,
-      json_extract(d.route, '$.sentVia') AS bridge, json_extract(d.route, '$.live.kind') AS listener,
-      json_extract(d.route, '$.pickedVia') AS worker, length(trim(a.body, ${blanks})) > 0 AS hasAnswer
+      json_extract(d.route, '$.sentVia') AS bridge, s.kind AS listener,
+      CASE WHEN d.live_id IS NULL AND json_type(d.route,'$.live') IS NULL THEN json_extract(d.route,'$.pickedVia') END AS worker,
+      length(trim(a.body, ${blanks})) > 0 AS hasAnswer
     FROM direct_asks d JOIN messages q ON q.id=d.request
     JOIN communities c ON c.name=q.community AND c.restricted=0
     LEFT JOIN messages a ON a.id=d.answer AND a.re=q.id AND a.sender=q.recipient
       AND a.recipient=q.sender AND a.thread=q.thread AND a.community=q.community
+    LEFT JOIN message_sessions b ON b.post=a.id
+    LEFT JOIN live_sessions s ON s.id=d.live_id AND s.binding=b.binding AND s.agent=q.recipient AND s.community=q.community
+      AND s.id=json_extract(d.route,'$.live.id') AND s.kind=json_extract(d.route,'$.live.kind')
     WHERE q.at BETWEEN ? AND ? AND q.sender=d.sender
       AND q.sender IN (SELECT value FROM json_each(?)) AND q.recipient IN (SELECT value FROM json_each(?))
     ORDER BY q.at DESC, q.id DESC`);
@@ -51,7 +55,7 @@ export function checkDelivery(db, { expect, hours, since, now = Date.now() }) {
       q.hasAnswer && q.answer === trip.answer && q.received_at === q.at + trip.confirmedMs &&
       0 <= trip.wakeMs && trip.wakeMs <= trip.pickupMs && trip.pickupMs <= trip.answerMs &&
       trip.answerMs <= trip.confirmedMs && q.received_at <= now);
-    const known = q && senders.has(q.bridge) && (q.listener ? listeners.has(q.listener) : workers.has(q.worker));
+    const known = q && senders.has(q.bridge) && (listeners.has(q.listener) || workers.has(q.worker));
     const status = !q ? 'no request' : q.failed_at ? 'failed' : q.mode === 'check-in' ? 'check-in' :
       !delivered ? 'unconfirmed' : q.mode === 'queued' ? 'queued' :
       q.mode === 'automatic' && known ? 'automatic' : 'incomplete transport';

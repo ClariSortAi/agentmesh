@@ -48,7 +48,8 @@ export function boardDom(url, inspect) {
       } catch (error) {
         const failed = browser;
         browser = undefined;
-        await failed.close();
+        try { await failed.close(); }
+        catch (cleanup) { throw new AggregateError([error, cleanup], 'Browser visit and cleanup failed'); }
         if (attempt || !(error instanceof LaunchTimeout)) throw error;
       }
     }
@@ -88,6 +89,7 @@ async function launch() {
   input.on('error', error => interruption?.reject(error));
 
   async function visit(url, inspect, launchMs) {
+    if (sequence) errors = '';
     let stage = 'launch', sessionId;
     interruption = Promise.withResolvers();
     const timeout = Type => interruption.reject(new Type('Chromium timeout during ' + stage + '\n' + errors));

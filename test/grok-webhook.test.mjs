@@ -96,6 +96,9 @@ test('Grok routing requires an exact live reservation, explicit CLI read, matchi
   assert.deepEqual([...story.events.filter(e=>e.to).map(e=>e.from)], [client.me,bot.me]);
   closeLive(db, bot, slot);
   assert.equal(routeFor(db, client, input).status, 'check-in');
+  assert.equal(status()[0], 'automatic', 'the receipt survives a closed subscription');
+  db.prepare('UPDATE message_sessions SET binding=? WHERE post=?').run(digest('different session'), sent.id);
+  assert.equal(status()[0], 'incomplete transport', 'the selected listener must have supplied the answer');
 });
 
 test('late or unrelated webhook receipts cannot insert another delivery stage', t => {
