@@ -68,6 +68,8 @@ test('the state of an agent rests on the best evidence, and says how old it is',
   db.prepare("UPDATE agent_cards SET last_heartbeat = ? WHERE name = 'bot'").run(Date.now());
   record(db, sensor('bot'), { ok: true, summary: 'Fine', meta: { now: { state: 'working', doing: 'Running the export', at: iso(Date.now() - HOUR) } } }, { now: Date.now() - 20 * MIN });
   assert.equal(now('bot').doing, 'Reading the mail', 'a running worker does not keep an old report alive');
+  record(db, sensor('bot'), { ok: true, summary: 'Fine', meta: { now: { state: 'waiting', doing: 'Claimed', at: iso(Date.now() - HOUR) } } }, { now: Date.now() - 20 * MIN });
+  assert.equal(now('bot').doing, 'Reading the mail', 'an expired claim cannot keep an agent waiting');
   open('bot', [session('a', 'shop', 'working', MIN), session('b', 'shop', 'working', 2 * MIN), session('d', 'chat without a project', 'working', 3 * MIN)]);
   assert.equal(agentBrief(db, 'guest', { agent: 'bot' }).now.doing, 'Working in shop (2), a chat');
 });

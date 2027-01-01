@@ -82,6 +82,8 @@ A rule is a regular expression that ignores case. It is compared with the folder
 
 ### Hermes jobs and Grok Bot
 
+A claimed Hermes job shows as waiting until it starts. The dashboard uses the recorded start time for running jobs. A cached message or completed check alone never marks Grok Bot as working. Check the destination for the result of a post or other external action.
+
 Hermes jobs that are switched off are listed and never count as problems. Add `fail_patterns` for words in an answer that mean a job failed even though it finished. For Grok Bot, `outputs` links the work that belongs to it:
 
 ```yaml

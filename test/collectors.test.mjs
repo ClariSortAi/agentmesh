@@ -335,12 +335,40 @@ test('Hermes failures are named without repeating what the job said', async t =>
   assert.equal(result.ok, false);
   assert.match(result.summary, /Problems: the gateway has not reported for 40 min; job f1 failed; job m1 missed; job r1 failed; job i1 has an open incident; job x1 reported a failure; job p1 matched 1 failure pattern\./);
   assert.match(result.summary, /job r1 running now, before that failed/);
+  const polled = await run({ type: 'hermes', home }, 'activity', Date.now() + MIN);
+  assert.deepEqual(polled.meta.now, result.meta.now, 'a poll cannot move the start time forward');
   assert.doesNotMatch(JSON.stringify(result), /SPOKEN/);
   assert.equal((await run({ type: 'hermes', home, fail_patterns: ['not logged in'] })).key, result.key, 'the same state is not news');
   const stopped = hermesHome(tempDir(t), { gateway: { gateway_state: 'stopped' } });
   assert.match((await run({ type: 'hermes', home: stopped })).summary, /the gateway is stopped.*No scheduled jobs/);
   const older = tempDir(t); put(join(older, 'cron/jobs.json'), JSON.stringify({ jobs: [{ id: 'a', name: 'a', last_status: 'error', last_run_at: new Date().toISOString() }, { id: 'b', name: 'b', last_status: 'ok', last_run_at: new Date().toISOString() }] }));
   assert.match((await run({ type: 'hermes', home: older })).summary, /^Gateway not started yet\. Problems: a failed\./, 'without a run history, the job list decides');
+});
+
+test('Hermes owns the live run and keeps its previous result separate from Grok Bot', async t => {
+  const dir = tempDir(t), log = put(join(dir, 'daemon.log'), 'connected after 1 ms');
+  const home = hermesHome(dir, { jobs: [{ id: 'a', name: 'publish' }, { id: 'b', name: 'review' }],
+    runs: [['a', 'completed', MIN], ['a', 'running', 30000], ['b', 'claimed', 10000]], answers: { a: 'Previous result' } });
+  const check = { type: 'grok_bot', log, transcripts: false, hermes_home: home, outputs: [{ name: 'publish', hermes_job: 'a' }], summary: true };
+  const grok = await run(check), active = await run({ type: 'hermes', home, summary: true });
+  assert.equal(grok.meta.now.state, 'idle');
+  assert.doesNotMatch(JSON.stringify(grok), /Previous result/);
+  assert.doesNotMatch(JSON.stringify(active), /Previous result/);
+  assert.equal(active.meta.now.doing, 'Running publish', 'a new claim cannot hide a running job');
+  const db = new DatabaseSync(join(home, 'cron/executions.db')), start = new Date().toISOString();
+  let waiting;
+  try {
+    db.exec("UPDATE executions SET status = 'completed' WHERE status = 'running'");
+    waiting = await run({ type: 'hermes', home });
+    assert.equal(waiting.meta.now.state, 'waiting');
+    assert.match(waiting.meta.now.doing, /review/);
+    db.prepare("UPDATE executions SET status = 'running', started_at = ? WHERE job_id = 'b'").run(start);
+  } finally { db.close(); }
+  const running = await run({ type: 'hermes', home });
+  assert.deepEqual(running.meta.now, { state: 'working', doing: 'Running review', at: start });
+  assert.notEqual(running.key, waiting.key);
+  put(join(home, 'cron/output/a/2026-01-02_00-00-00.md'), '## Job\n## Response\nOld answer', HOUR);
+  assert.doesNotMatch(JSON.stringify(await run(check)), /Old answer/, 'a silent run cannot inherit an older result');
 });
 
 test('Grok Bot reports its daemon, messages and linked work without names or account ids', async t => {
@@ -358,6 +386,13 @@ test('Grok Bot reports its daemon, messages and linked work without names or acc
   const full = await run({ ...check, summary: true });
   assert.equal(full.meta.outputs['check-in'].answer, 'Posted 2 cards from (path)');
   assert.equal(full.meta.latest, 'SPOKEN last');
+  assert.match(full.summary, /Latest answer from review: All reviewed$/, 'the latest output wins regardless of configuration order');
+  put(join(cache, 'fresh.blob'), JSON.stringify({ value: { entries: [{ timestampMs: now, message: { content: 'SPOKEN'.repeat(16) } }] } }));
+  const fresh = await run(check);
+  assert.deepEqual(fresh.meta.now, { state: 'idle', doing: 'Last message', at: new Date(now).toISOString() });
+  const path = put(join(dir, 'done.md'), 'Completed');
+  const done = await run({ ...check, transcripts: false, outputs: [{ name: 'last', path }] });
+  assert.equal(done.meta.now.state, 'idle', 'a recent result does not mean a task is running');
 
   const problems = async (extra, change = () => {}) => { change(); return (await run({ ...check, ...extra })).summary.split('. Daemon')[0]; };
   assert.equal(await problems({ outputs: [{ name: 'late', hermes_job: 'j1', max_age: '1h' }, { name: 'gone', hermes_job: 'nope' }, { name: 'none', path: join(dir, 'nothing'), max_age: '1h' }, { name: 'paused', hermes_job: 'j2', max_age: '1h' }] }), 'Problems: late is late (expected every 1.0 h); gone was not found in Hermes; none is late (expected every 1.0 h)');
