@@ -1,12 +1,14 @@
 // An address belongs to one local transport, one room and an explicit list of peers.
 // Its public id is not a credential. Never accept the binding from a message.
 import { randomUUID } from 'node:crypto';
-import { MeshError, tx } from './db.mjs';
+import { BUSY_TIMEOUT_MS, MeshError, tx } from './db.mjs';
 import { MAX_HOPS, claimWake, endWake, hasMailAnswer, markMail, post, register, touch } from './forum.mjs';
 import { OWNER, SYSTEM, assertAgent, canSee, requireCommunity, visible } from './scopes.mjs';
 
 const oneShot = kind => kind === 'terminal' || kind === 'receive';
-const lease = kind => oneShot(kind) ? 3000 : 30_000;
+// A one-shot listener renews every second. Leave room for a blocked SQLite
+// write before expiring it. Disconnects and explicit cursor holds stay separate.
+const lease = kind => oneShot(kind) ? BUSY_TIMEOUT_MS + 3000 : 30_000;
 const TURN = 5 * 60_000;
 const missing = () => new MeshError('not_found', 'No live question for this session.');
 const retired = (db, agent) => db.prepare('SELECT 1 FROM retired WHERE agent=?').get(agent);

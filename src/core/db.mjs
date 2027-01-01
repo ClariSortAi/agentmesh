@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from './sqlite.mjs';
 
+export const BUSY_TIMEOUT_MS = 5000;
 export const meshHome = () => process.env.AGENTMESH_HOME || join(homedir(), '.agentmesh');
 
 const STATUS = { invalid: 400, sign_in: 401, forbidden: 403, passkey_needed: 403, not_found: 404, conflict: 409, already_resolved: 409, too_large: 413, wrong_type: 415, loop_limit: 429, rate_limited: 429 };
@@ -165,7 +166,7 @@ export function openDb(file = join(meshHome(), 'mesh.db')) {
   // SQLite would let other accounts on macOS and Linux read a new file, and its WAL files copy the mode. Never done to a file that exists: closing it would drop the locks of other connections in this process.
   if (file !== ':memory:' && !existsSync(file)) closeSync(openSync(file, 'a', 0o600));
   const db = new DatabaseSync(file);
-  db.exec('PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON');
+  db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}; PRAGMA foreign_keys = ON`);
   // Switching a brand-new file to WAL ignores busy_timeout, so processes starting together can collide; retry for about 2s.
   for (let attempt = 0; ; attempt++) {
     try { db.exec('PRAGMA journal_mode = WAL'); break; } catch (error) {

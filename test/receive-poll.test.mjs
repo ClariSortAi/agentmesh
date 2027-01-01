@@ -137,11 +137,15 @@ test('holding a slot is bounded, optional on every call, and cancellation ends t
   assert.deepEqual(await receive({ peer: '*', wait_ms: 1, cursor }), { state: 'timeout' });
   assert.equal(routeFor(db, caller, question).status, 'check-in');
   const held = await receive(poll), controller = new AbortController();
+  const before = Date.now(), busy = db.prepare('PRAGMA busy_timeout').get().timeout;
   const waiting = receive({ ...poll, cursor: held.cursor, wait_ms: 20000 }, controller.signal);
+  const { expires } = db.prepare('SELECT expires FROM live_sessions WHERE id=?').get(held.cursor.split('.')[0]);
   assert.equal(routeFor(db, caller, question).status, 'automatic');
   assert.deepEqual(activeReceivers(db).get(client.me), ['receive']);
   controller.abort();
   await assert.rejects(waiting, /canceled/);
+  assert.ok(expires >= before + 1000 + 300 + busy, 'a renewal can miss one poll and wait for SQLite');
+  assert.ok(expires < held.expiresAt, 'resuming replaces the longer cursor hold with an active lease');
   assert.equal(routeFor(db, caller, question).status, 'check-in');
 });
 
