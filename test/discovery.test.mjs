@@ -551,14 +551,14 @@ test('a dry run says what would happen and saves nothing', async t => {
   assert.deepEqual([names(db), rosterView(db).running, rosterView(db).checked_at], [[], [], null]);
 });
 
-test('doctor reuses discovery and only reports older full MCP servers of this install', async t => {
+test('doctor compares local MCP servers with the tools and delivery rules each loads', async t => {
   const { db, home } = mesh(t), root = join(home, 'Mesh install'), self = join(root, 'bin', 'agentmesh.mjs');
   const touchFile = (file, when) => {
     writeFileSync(file, '');
     utimesSync(file, new Date(when), new Date(when));
   };
-  const protocols = join(root, 'src', 'protocols'), ui = join(root, 'src', 'ui');
-  for (const folder of [protocols, ui, join(root,'bin')]) mkdirSync(folder, { recursive: true });
+  const protocols = join(root, 'src', 'protocols'), ui = join(root, 'src', 'ui'), core = join(root, 'src', 'core');
+  for (const folder of [protocols, ui, core, join(root,'bin')]) mkdirSync(folder, { recursive: true });
   touchFile(self, T0 + MIN);
   touchFile(join(ui, 'page.mjs'), T0 + MIN);
   touchFile(join(protocols, 'mcp.mjs'), T0 - MIN);
@@ -569,7 +569,12 @@ test('doctor reuses discovery and only reports older full MCP servers of this in
     proc(9, `node "${join(home,'other','bin','agentmesh.mjs')}" mcp`), proc(10, 'node bin/agentmesh.mjs mcp'),
     proc(11, `node -e "${self}" mcp`), proc(12, `node other.mjs "${self}" mcp`), proc(13, `python "${self}" mcp`),
     proc(14, 'codex', { ppid: 0, started: T0 + MIN }), proc(15, command, { ppid: 14 }),
-    proc(16, 'private-host', { ppid: 0 }), proc(17, command, { ppid: 16 })
+    proc(16, 'private-host', { ppid: 0 }), proc(17, command, { ppid: 16 }),
+    proc(18, command + ' --messages-only --community private-room'),
+    proc(19, command + ' --community=general --messages-only'),
+    proc(20, command + ' --community general'), proc(21, command + ' --messages-only other'),
+    proc(22, command + ' --messages-only --community'), proc(23, command + ' --messages-only --invalid'),
+    proc(24, command + ' --messages-only --community general', { started: T0 + MIN - 500 })
   ];
   let scans = 0;
   const finder = discovery(db, { self, config: config(), look: async () => {
@@ -579,10 +584,23 @@ test('doctor reuses discovery and only reports older full MCP servers of this in
   } });
   const check = async () => (await finder.preview({ checkMcp: true })).olderMcp;
   assert.equal(await check(), undefined, 'new UI and CLI files do not imply new MCP tools');
+  touchFile(join(protocols, 'work.mjs'), T0 + MIN);
+  assert.deepEqual(await check(), { count: 4, messagesOnly: 0, apps: ['Claude Code'] }, 'a change to work tools leaves messaging connections alone');
+  touchFile(join(core, 'routing.mjs'), T0 + MIN);
+  const both = { count: 7, messagesOnly: 3, apps: ['Claude Code'] };
+  assert.deepEqual(await check(), both, 'a delivery change affects both modes without disclosing rooms or private labels');
+  touchFile(join(core, 'routing.mjs'), T0 - MIN);
   touchFile(join(protocols, 'ask.mjs'), T0 + MIN);
-  assert.deepEqual(await check(), { count: 4, apps: ['Claude Code'] }, 'a reused PID or private label cannot identify a host');
+  assert.deepEqual(await check(), both, 'both modes expose agent_ask');
+  touchFile(join(protocols, 'ask.mjs'), Date.now() + HOUR);
+  assert.deepEqual(await check(), { count: 4, messagesOnly: 0, apps: ['Claude Code'] }, 'a clock error cannot hide a valid work change or implicate other clients');
+  processes.splice(0, processes.length, proc(1, 'claude'),
+    proc(25, command + ' --messages-only --community private-room'),
+    proc(26, command + ' --messages-only --community private-room', { started: T0 + MIN + 1 }));
+  touchFile(join(core, 'ask-status.mjs'), T0 + MIN);
+  assert.deepEqual(await check(), { count: 1, messagesOnly: 1, apps: ['Claude Code'] }, 'only the older sibling is stale');
   assert.ok(!('olderMcp' in await finder.preview()), 'ordinary preview is unchanged');
-  assert.equal(scans, 3);
+  assert.equal(scans, 7);
   assert.deepEqual(names(db), []);
 });
 

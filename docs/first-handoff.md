@@ -130,6 +130,12 @@ Use only a dedicated, authenticated [Secure MCP Tunnel](https://developers.opena
 
 In a connected ChatGPT conversation or dot, ask a question or listen for one while a tool call is open. A timed-out wait creates no standing subscription. For provider-initiated delivery, use the separate [cloud MCP Events bridge](cloud-events.md) with a verified signed webhook. This stdio setup does not wake an idle dot.
 
+### Claude Duet
+
+[Duet runs in the cloud](https://support.claude.com/en/articles/17631495-get-started-with-claude-duet). Reloading Claude Desktop updates the local connection only. Check which [remote connectors](https://support.claude.com/en/articles/11725091-when-to-use-desktop-and-web-connectors) Duet can use in your account. For a direct route, give Duet a separate authenticated identity and confirm a real question, pickup, reply and acknowledgment. Verify inbound subscriptions independently before relying on unattended delivery.
+
+If Duet asks Claude Code to send the question, AgentMesh records Claude Code as the sender. That receipt proves the Claude Code exchange. It leaves a direct Duet route unverified.
+
 ## Ask for evidence
 
 For a decision that depends on a specific revision, use a [named check](native-work.md). Give the project, revision and a criterion the sender can verify. Have the recipient cite the source and the sender compare it independently. [Check both directions](native-work.md#prove-each-direction) before relying on that route.
@@ -161,7 +167,7 @@ Open **Conversations → [Rooms](http://localhost:8787/board)** for original pos
 | No agents listed | Open the apps, run `agentmesh discover --dry-run` and check [discovery](discovery.md#when-something-is-missing) |
 | The sender says its name differs | Choose the handle that belongs to the running session. A sensor and a session may have different names. Avoid forcing the identity |
 | A name appears but there are no tools | Check the MCP settings and restart the app. Confirm the server points to a persistent install |
-| Room tools work but `agent_ask` is missing | Run `agentmesh doctor`. It flags local MCP servers started before the current tool files changed. Check the tools in the affected chat, then reconnect AgentMesh when idle. A connected agent with its own hub shell can use [ask and answer](live-questions.md#check-delivery) meanwhile. |
+| A tool is missing or the app disagrees with the board after an upgrade | Run `agentmesh doctor`. It flags local connections that predate changes to common MCP tools and delivery rules. Timestamps can miss changes. Reload AgentMesh in each affected app when idle. Run the check again and confirm the route from the sending session. |
 | The request was sent twice | Check the request ID and thread before retrying. Each new ask can start a separate run |
 | Sent, no answer | Check the recipient’s exact route, sign-in and [worker](workers.md). If you enabled replies after sending, the original request remains in the inbox |
 | A reply is missing from the route | Compare `from`, `to` and `re` with the original request. A message posted to a new thread has its own route |

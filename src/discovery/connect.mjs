@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process';
 import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative } from 'node:path';
-import { promisify } from 'node:util';
+import { parseArgs, promisify } from 'node:util';
 import { findCommand } from '../core/process.mjs';
 import { describeProcess, lineOf } from './harnesses.mjs';
 import { BUILT_IN } from './signatures.mjs';
@@ -12,19 +12,36 @@ const run = promisify(execFile), OPTIONS = { windowsHide: true, timeout: 60_000,
 
 const envOf = meshHome => ({ AGENTMESH_AGENT: 'auto', ...(meshHome && { AGENTMESH_HOME: meshHome }) }); // Each session finds out its own name.
 
-// An MCP client can retain the tools it saw on startup. Compare only this
-// installation's full stdio servers against the modules that define tools.
-// A timestamp is a hint. Never open a path supplied by a process or return it.
+// A running stdio server keeps the tools and delivery rules loaded at startup.
+// Compare only modules from our own installation. Never read or print a path from a process.
 export function olderMcp(self, { processes, agents }) {
   if (!self || !processes?.length) return;
-  const folder = join(dirname(self), '..', 'src', 'protocols');
-  const changed = Math.max(...['mcp', 'ask', 'work', 'tasks'].map(name => statSync(join(folder, name + '.mjs'), { throwIfNoEntry: false })?.mtimeMs ?? 0));
-  if (!changed || changed > Date.now()) return;
+  const folder = join(dirname(self), '..', 'src'), now = Date.now();
+  const changed = name => {
+    const at = statSync(join(folder, name + '.mjs'), { throwIfNoEntry: false })?.mtimeMs ?? 0;
+    return at <= now ? at : 0;
+  };
+  // A change to task tools alone leaves messaging-only clients unaffected.
+  const messaging = Math.max(...[
+    'protocols/mcp', 'protocols/ask', 'core/ask', 'core/ask-status', 'core/forum', 'core/live', 'core/receive',
+    'core/routing', 'core/scopes', 'core/db', 'core/work-routes', 'core/refusals'
+  ].map(changed));
+  const full = Math.max(messaging, ...[
+    'protocols/work', 'protocols/tasks', 'core/work', 'core/work-notices', 'core/tasks', 'core/brief', 'core/blindspots'
+  ].map(changed));
+  let messagesOnly = 0;
   const older = processes.filter(p => {
-    if (!p.command?.includes('mcp') || !(p.started > 0 && p.started + 5000 < changed)) return false; // ps can round start times.
+    if (!p.command?.includes('mcp') || !(p.started > 0 && p.started + 5000 < full)) return false; // ps can round start times.
     const { exe, script, args } = describeProcess(p);
-    return (exe === 'node' || exe === 'nodejs') && args.length === 1 && args[0] === 'mcp' &&
-      isAbsolute(script) && relative(self, script) === '';
+    if (!['node', 'nodejs'].includes(exe) || args[0] !== 'mcp' || !isAbsolute(script) || relative(self, script) !== '') return false;
+    if (args.length === 1) return true;
+    if (p.started + 5000 >= messaging) return false;
+    try {
+      const { values } = parseArgs({ args: args.slice(1), options: { 'messages-only': { type: 'boolean' }, community: { type: 'string' } } });
+      if (!values['messages-only']) return false;
+    } catch { return false; }
+    messagesOnly++;
+    return true;
   });
   if (!older.length) return;
   const byId = new Map(processes.map(p => [p.pid, p])), hosts = new Map(agents.map(a => [a.pid, a])), apps = new Set();
@@ -32,7 +49,7 @@ export function olderMcp(self, { processes, agents }) {
     const host = lineOf(byId, p.pid).slice(1).map(q => hosts.get(q.pid)).find(Boolean);
     if (host?.sure && !host.hidden && BUILT_IN.some(h => h.id === host.harness && h.label === host.label)) apps.add(host.label);
   }
-  return { count: older.length, apps: [...apps].sort() };
+  return { count: older.length, messagesOnly, apps: [...apps].sort() };
 }
 
 /** Fills in a command from harnesses.yaml. The word before "{env}" is repeated for each variable. */

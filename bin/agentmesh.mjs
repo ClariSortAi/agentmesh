@@ -523,9 +523,11 @@ async function doctor() {
       applyConfig(empty, config);
       const { joined, agents, olderMcp } = await seeker(empty, config).preview({ checkMcp: true });
       if (olderMcp) {
-        const { count, apps } = olderMcp;
-        print(`WARN  MCP: ${count} connection${count === 1 ? '' : 's'} may still use older tools${apps.length ? ' (' + apps.join(', ') + ')' : ''}. If agent_ask or agent_answer is missing, reconnect AgentMesh when idle.`);
-        print("           The agent can use agentmesh ask <agent> - and agentmesh answer <id> in its configured hub shell.");
+        const { count, apps, messagesOnly } = olderMcp;
+        print(`WARN  MCP: ${count} connection${count === 1 ? '' : 's'} may still use older tools or delivery rules${apps.length ? ' (' + apps.join(', ') + ')' : ''}.`);
+        if (messagesOnly) print(`           This includes ${messagesOnly} messaging-only connection${messagesOnly === 1 ? '' : 's'}. Check the route after reloading.`);
+        print("           Reconnect AgentMesh in the affected apps when idle. Run agentmesh doctor again to check.");
+        if (count > messagesOnly) print("           An agent with a configured hub shell can use agentmesh ask <agent> - and agentmesh answer <id> meanwhile.");
       }
       return `${agents.length} program(s) found, ${joined.length} of them agents for certain${config.discovery.auto ? '' : '; they only join when you run "agentmesh discover"'}`;
     } finally { empty.close(); }
