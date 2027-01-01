@@ -44,7 +44,7 @@ const orderAgents=(a,b)=>rankRoute(a)-rankRoute(b)||nameOf(a.name).localeCompare
 // Worker heartbeats show availability. Always sort by the activity clock shown on the row.
 function homeTime(a){
   const now=a.now;
-  const heartbeat=now?.from==='check'&&['silent','seen'].includes(now.state);
+  const heartbeat=now?.from==='check'&&(now.state==='silent'||(now.state==='seen'&&now.at===a.checkedAt));
   const contact=a.lastSeen!==a.workerHeartbeat?a.lastSeen:null;
   return Date.parse((!heartbeat&&now?.at)||contact)||0;
 }

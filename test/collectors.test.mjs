@@ -351,7 +351,7 @@ test('Hermes owns the live run and keeps its previous result separate from Grok 
     runs: [['a', 'completed', MIN], ['a', 'running', 30000], ['b', 'claimed', 10000]], answers: { a: 'Previous result' } });
   const check = { type: 'grok_bot', log, transcripts: false, hermes_home: home, outputs: [{ name: 'publish', hermes_job: 'a' }], summary: true };
   const grok = await run(check), active = await run({ type: 'hermes', home, summary: true });
-  assert.equal(grok.meta.now.state, 'idle');
+  assert.equal(grok.meta.now.state, 'seen');
   assert.doesNotMatch(JSON.stringify(grok), /Previous result/);
   assert.doesNotMatch(JSON.stringify(active), /Previous result/);
   assert.equal(active.meta.now.doing, 'Running publish', 'a new claim cannot hide a running job');
@@ -389,10 +389,10 @@ test('Grok Bot reports its daemon, messages and linked work without names or acc
   assert.match(full.summary, /Latest answer from review: All reviewed$/, 'the latest output wins regardless of configuration order');
   put(join(cache, 'fresh.blob'), JSON.stringify({ value: { entries: [{ timestampMs: now, message: { content: 'SPOKEN'.repeat(16) } }] } }));
   const fresh = await run(check);
-  assert.deepEqual(fresh.meta.now, { state: 'idle', doing: 'Last message', at: new Date(now).toISOString() });
+  assert.deepEqual(fresh.meta.now, { state: 'seen', doing: 'Last message', at: new Date(now).toISOString() });
   const path = put(join(dir, 'done.md'), 'Completed');
   const done = await run({ ...check, transcripts: false, outputs: [{ name: 'last', path }] });
-  assert.equal(done.meta.now.state, 'idle', 'a recent result does not mean a task is running');
+  assert.equal(done.meta.now.state, 'seen', 'a recent result does not mean a task is running');
 
   const problems = async (extra, change = () => {}) => { change(); return (await run({ ...check, ...extra })).summary.split('. Daemon')[0]; };
   assert.equal(await problems({ outputs: [{ name: 'late', hermes_job: 'j1', max_age: '1h' }, { name: 'gone', hermes_job: 'nope' }, { name: 'none', path: join(dir, 'nothing'), max_age: '1h' }, { name: 'paused', hermes_job: 'j2', max_age: '1h' }] }), 'Problems: late is late (expected every 1.0 h); gone was not found in Hermes; none is late (expected every 1.0 h)');

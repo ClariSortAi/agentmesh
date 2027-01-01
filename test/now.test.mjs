@@ -86,6 +86,8 @@ test('reports that stop are noticed, and a stopped worker does not hide a sensor
   assert.equal(health(), 'degraded', 'the sensor speaks once the worker is gone');
   receivePulse(db, 'guest', { ok: true, summary: 'x'.repeat(10), meta: { now: { state: 'asleep', doing: 'Resting', at: iso(Date.now()) } } });
   assert.deepEqual([now('guest').state, now('guest').from], ['seen', 'check'], 'a state nobody knows is not repeated');
+  record(db, sensor('guest'), { ...good, meta: { now: { state: 'seen', doing: 'Last message', at: iso(Date.now() - 5 * MIN) } } });
+  assert.deepEqual(now('guest'), { state: 'seen', doing: 'Last message', from: 'check', minutes: 5 }, 'the event time survives the poll');
   for (const odd of [{ toString: null }, 5, null]) { receivePulse(db, 'guest', { ok: true, summary: 'Odd', meta: { now: { state: 'idle', doing: 'x', at: odd }, jobs: { a: { on: false, off_since: odd } } } }); assert.equal(now('guest').from, 'check'); assert.deepEqual(blindSpots(db, OWNER).filter(s => s.kind === 'switched_off'), [], 'odd values from a peer break nothing'); }
   record(db, sensor('alpha'), { ok: true, summary: 'Long', meta: { now: { state: 'idle', doing: 'Rest', at: iso(Date.now()) }, filler: 'x'.repeat(9000) } });
   assert.deepEqual([now('alpha').doing, listAgents(db).find(a => a.name === 'alpha').meta.filler], ['Rest', undefined]);

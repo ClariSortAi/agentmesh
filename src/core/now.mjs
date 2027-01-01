@@ -22,7 +22,7 @@ export function agentNow(db, me, card, { once = false } = {}) {
   if (task) return { state: 'working', doing: line(task.prompt), at: task.updated_at, from: 'task' };
   const sessions = listSessions(db, me, { agent: card.name, once }), top = sessions[0];
   const checked = card.meta?.checked_at ?? null, now = card.meta?.now, silent = card.health === 'offline';
-  const found = ['working', 'idle', 'waiting', 'running', 'ended'].includes(now?.state) && [now.doing, now.at].every(value => typeof value === 'string') && !Number.isNaN(Date.parse(now.at)) && !(['working', 'waiting'].includes(now.state) && Date.parse(card.meta.expected_by) <= Date.now()) ? { state: now.state, doing: line(now.doing), at: now.at, from: 'check' } : null;
+  const found = ['working', 'idle', 'waiting', 'running', 'ended', 'seen'].includes(now?.state) && [now.doing, now.at].every(value => typeof value === 'string') && !Number.isNaN(Date.parse(now.at)) && !(['working', 'waiting'].includes(now.state) && Date.parse(card.meta.expected_by) <= Date.now()) ? { state: now.state, doing: line(now.doing), at: now.at, from: 'check' } : null;
   if (found?.state === 'working' && !silent && !['waiting', 'working'].includes(top?.state)) return found;
   if (top && top.state !== 'recent') {
     const same = sessions.filter(s => s.state === top.state), detail = same.length === 1 && top.state === 'working' ? top.goal ?? top.step : null; // Only the owner gets these.

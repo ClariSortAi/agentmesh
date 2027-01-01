@@ -84,14 +84,14 @@ export async function grokBot(check, signal, { now = Date.now() } = {}) {
     parts.push(part.summary); problems.push(...part.problems); keys.push(part.key);
     (meta.outputs ??= {})[wanted.name] = part.meta;
     if (!part.meta.at) continue;
-    if (!meta.now || part.meta.at > meta.now.at) meta.now = { state: 'idle', doing: part.doing, at: part.meta.at };
+    if (!meta.now || part.meta.at > meta.now.at) meta.now = { state: 'seen', doing: part.doing, at: part.meta.at };
     if (part.meta.answer && (!latestAnswer || part.meta.at > latestAnswer.meta.at)) latestAnswer = part;
   }
   // Neither a completed check nor a new message proves Grok Bot is working.
   if (cache && existsSync(cache)) {
     const part = await transcripts(cache, now, clean, check.summary);
     add(part); keys.push(part.newest && Math.floor(part.newest / HOUR));
-    if (part.newest && (!meta.now || part.meta.last_message > meta.now.at)) meta.now = { state: 'idle', doing: 'Last message', at: part.meta.last_message };
+    if (part.newest && (!meta.now || part.meta.last_message > meta.now.at)) meta.now = { state: 'seen', doing: 'Last message', at: part.meta.last_message };
   } else if (check.transcripts) problems.push('the transcript cache is missing');
   if (check.folder) { const part = await exchange(check.folder, now); add(part, 'folder'); keys.push(part.key); }
   if (!parts.length && !problems.length) throw new Error('Nothing of Grok Bot was found here; set "log", "transcripts", "outputs" or "folder" in the check');
