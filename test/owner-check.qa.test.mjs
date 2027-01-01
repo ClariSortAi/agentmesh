@@ -1,5 +1,4 @@
-// The independent QA of Release Gate #1, written by another agent against commit 6c3476c and kept as it was. Only the owner's decisions after it changed something here:
-// a passkey question is free to ask (its own test below), "Go find my agents" is free until there is a passkey (another one), and a passkey without a code is refused with 403 and not 400.
+// Original owner release gate. Requests share a shape. Each suite checks refusals independently.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -20,6 +19,7 @@ import { discovery } from '../src/discovery/index.mjs';
 import { inputs, serveBoard } from '../src/edges/web-board.mjs';
 import { serveHub } from '../src/protocols/http.mjs';
 import { softKey } from './helpers/passkey.mjs';
+import { protectedPosts } from './helpers/permission-matrix.mjs';
 
 const cli = fileURLToPath(new URL('../bin/agentmesh.mjs', import.meta.url));
 const respond = '/api/tasks/respond';
@@ -218,20 +218,8 @@ for (const [name, useFirst, change] of [
 
 // Every route, also the one that the board makes public on purpose.
 const boardCases = {
-  '/api/actions/refresh': () => ({}),
-  '/api/ask': () => ({ to:'opencode', body:'Review?', expected:'check-in' }),
-  '/api/work': () => ({ operation:'follow',data:{ id:1, follow:true } }),
+  ...protectedPosts('opencode', { title: 'Review', body: 'Read notes' }),
   '/api/posts': c => ({ body: 'Review', re: c.task.thread_id }),
-  '/api/pin': c => ({ id: c.task.thread_id, pinned: true }),
-  '/api/kickoff': c => ({ title: 'Review', body: 'Read notes', agents: [c.agent] }),
-  [respond]: c => ({ ...approval(c.task), decision: 'decline' }),
-  '/api/tasks/cancel': c => ({ id: c.task.task_id }),
-  '/api/spots/ack': () => ({ id: 'qa-spot' }),
-  '/api/spots/back': () => ({ id: 'qa-spot' }),
-  '/api/discover': () => ({}),
-  '/api/discover/add': c => ({ id: c.spot }),
-  '/api/discover/ignore': c => ({ id: c.spot }),
-  '/api/discover/connect': c => ({ id: c.spot }),
   [options]: () => ({ for: 'sign-in' }),
   '/api/owner/sign-in': async c => {
     const { prove } = await c.ok(options, { for: 'sign-in' });

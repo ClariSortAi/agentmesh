@@ -14,15 +14,36 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  plan:
+    name: Select test coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      scope: ${{ steps.select.outputs.scope }}
+      jobs: ${{ steps.select.outputs.jobs }}
+      smoke: ${{ steps.select.outputs.smoke }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - id: select
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: node .github/ci-plan.mjs >> "$GITHUB_OUTPUT"
+
   test:
+    needs: plan
     name: Tests (${{ matrix.os }}, Node ${{ matrix.node }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-        node: ['22.13.0', '24', '26']
+        include: ${{ fromJSON(needs.plan.outputs.jobs) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,16 +53,20 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci
-      - run: npm test
+      - if: needs.plan.outputs.scope == 'docs'
+        run: node --test --test-timeout=120000 test/guide.test.mjs test/first-run.test.mjs
+      - if: needs.plan.outputs.scope != 'docs'
+        run: npm test
 
   quickstart:
+    needs: plan
     name: README quickstart (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: ${{ fromJSON(needs.plan.outputs.smoke) }}
     defaults:
       run:
         shell: bash
@@ -67,13 +92,14 @@ jobs:
         run: cat hub.log
 
   install:
+    needs: plan
     name: One-line install (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: ${{ fromJSON(needs.plan.outputs.smoke) }}
     defaults:
       run:
         shell: bash

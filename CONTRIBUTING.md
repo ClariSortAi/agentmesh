@@ -16,6 +16,22 @@ npm test
 
 The focused checks cover the guides and conversation history. The full suite also launches a real headless Chromium browser. Install Chrome, Edge or Chromium and set `AGENTMESH_QA_BROWSER` to the executable if the suite cannot find it. Each test home is temporary. No agent subscription or global install is needed. The [compressed Codex session check](docs/sensors.md#compressed-codex-sessions) skips on Node builds without Zstandard.
 
+## Test scope
+
+CI runs the guide and first-run checks on Ubuntu for documentation alone. Test or dashboard CSS changes run the full suite on three combinations covering Linux, Windows, macOS and all supported Node lines. Both paths keep the Ubuntu quickstart and packaged install checks. Other changes, unknown diffs and manual runs use all nine combinations and both installation checks on all three systems. Select **Actions → CI → Run workflow** to request the full matrix.
+
+## Verify real agent delivery
+
+From a source checkout, point `AGENTMESH_HOME` at the hub you want to check. The following command reads existing local receipts. It sends nothing, leaves inboxes untouched and prints only routing and timing evidence. Run it locally, outside hosted CI.
+
+```sh
+node scripts/check-delivery.mjs --expect codex,claude-code,grok-bot,muse --hours 24
+```
+
+For a fresh check, record `node -p "new Date().toISOString()"` before the first request. Replace `--hours 24` with `--since` followed by that timestamp. Ask each agent from its own native session to send a real question to the other. Verify the answer in the caller's session and confirm receipt. Initiate a separate question in reverse. Repeat for each pair. Four agents require twelve directed requests.
+
+Only the latest attempt in each direction counts. Exit 0 requires automatic dispatch without an initial queue, recorded transports, pickup, a linked nonempty answer and caller acknowledgment in order. Exit 2 means evidence is incomplete or a route missed that bar. Exit 1 indicates an input or journal error. Check native session identity, answer quality and any manual approvals separately. Keep private transcripts and local receipts out of public CI logs.
+
 ## Run a separate hub
 
 Use a **new terminal** and set a temporary home there. This keeps your usual database, settings and client connections intact.

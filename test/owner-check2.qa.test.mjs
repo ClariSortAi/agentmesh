@@ -27,13 +27,13 @@ import { listening, serveHub } from '../src/protocols/http.mjs';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { meshServer } from '../src/protocols/mcp.mjs';
 import { softKey } from './helpers/passkey.mjs';
+import { claimMatrix, claims, protectedPosts } from './helpers/permission-matrix.mjs';
 
 const DISCOVER = '/api/discover', ASK = '/api/owner/options', LOGIN = '/api/owner/sign-in';
 const ADD = '/api/owner/passkeys', RESPOND = '/api/tasks/respond', POSTS = '/api/posts';
 const AGENT = 'opencode', PULSE = `/v1/agents/${AGENT}/pulse`, A2A = `/agents/${AGENT}/a2a`;
 const CLI = fileURLToPath(new URL('../bin/agentmesh.mjs', import.meta.url));
 const BODY = 'qa-private-message-1142', HOST = 'qa-host';
-const fields = { owner: true, verified: true, owner_verified: true, tier: 2, from: 'owner' };
 const rpc = (method, params) => ({ jsonrpc: '2.0', id: 7, method, params });
 const tool = (name, args) => rpc('tools/call', { name, arguments: args });
 const message = (extra = {}) => ({ role: 'user', messageId: 'qa', parts: [{ kind: 'text', text: BODY }], ...extra });
@@ -289,30 +289,18 @@ check('Validation / A2A / blank prompt returns application 400', c =>
   a2aRefusal(c, 'message/send', { message: message({ parts: [{ kind: 'text', text: '  ' }] }) }, 400, 'invalid', /needs a prompt/));
 
 // Each field is tried alone on an otherwise well-formed input. Even a different refusal must name the claim.
-function matrix(label, run, options) {
-  for (const [field, value] of Object.entries(fields)) {
-    check(`Claims / ${label} / ${field}=${value}`, c => run(c, { [field]: value }, field), options);
-  }
-}
+const matrix = claimMatrix(check, claims);
 const boardInputs = {
-  '/api/actions/refresh': () => ({}),
-  '/api/ask': () => ({ to:AGENT, body:BODY, expected:'check-in' }),
-  '/api/work': () => ({ operation:'follow',data:{ id:1, follow:true } }),
+  ...protectedPosts(AGENT, { title: 'QA', body: BODY }),
+  '/api/ask': () => ({ to: AGENT, body: BODY, expected: 'check-in' }),
   [POSTS]: c => ({ re: c.task.thread_id, body: BODY }),
-  '/api/pin': c => ({ id: c.task.thread_id, pinned: true }),
-  '/api/kickoff': () => ({ title: 'QA', body: BODY, agents: [AGENT] }),
-  [RESPOND]: c => approval(c),
-  '/api/tasks/cancel': c => ({ id: c.task.task_id }),
+  [RESPOND]: approval,
   '/api/spots/ack': c => ({ id: missed(c) }),
   '/api/spots/back': c => {
     const id = missed(c);
     acknowledge(c.db, AGENT, { id });
     return { id };
   },
-  [DISCOVER]: () => ({}),
-  '/api/discover/add': c => ({ id: c.spot }),
-  '/api/discover/ignore': c => ({ id: c.spot }),
-  '/api/discover/connect': c => ({ id: c.spot }),
   [ASK]: () => ({ for: 'sign-in' }),
   [LOGIN]: async c => ({ proof: c.key.get((await options(c, 'sign-in')).prove) }),
   [ADD]: async c => {

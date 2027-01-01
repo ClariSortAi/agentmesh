@@ -23,6 +23,7 @@ import { StdioTransport, meshServer } from '../src/protocols/mcp.mjs';
 import { connectRemote } from '../src/protocols/remote.mjs';
 import { addressOf } from './helpers/localhost.mjs';
 import { softKey } from './helpers/passkey.mjs';
+import { checkCliRefusals } from './helpers/cli-options.mjs';
 
 const CLI = fileURLToPath(new URL('../bin/agentmesh.mjs', import.meta.url));
 const LOG = [], SECRET = 'hunter2-do-not-log', TOKEN = 'b'.repeat(40);
@@ -265,17 +266,28 @@ test('an MCP host that connects through stdio or from another machine gets the s
 });
 
 test('every command refuses an option that it does not know, before it reads or writes', async t => {
-  const { db, dir } = await mesh(t), run = (args, env = {}) => spawnSync(process.execPath, ['--no-warnings', CLI, ...args], { encoding: 'utf8', timeout: 30_000, env: { ...process.env, AGENTMESH_HOME: dir, AGENTMESH_AGENT: 'beta', AGENTMESH_SELF: '', ...env } });
+  const { db, dir } = await mesh(t);
+  const env = { ...process.env, AGENTMESH_HOME: dir, AGENTMESH_AGENT: 'beta', AGENTMESH_SELF: '' };
+  const run = (args, override) => {
+    const result = spawnSync(process.execPath, ['--no-warnings', CLI, ...args], {
+      encoding: 'utf8', timeout: 30_000, windowsHide: true, env: { ...env, ...override },
+    });
+    if (result.error) throw result.error;
+    return result;
+  };
   touch(db, 'beta'); post(db, 'alpha', { title: 'Unread', body: 'x', to: 'beta' });
   const rows = () => JSON.stringify([peek(db, 'beta'), db.prepare('SELECT * FROM agents').all(), db.prepare('SELECT * FROM messages').all()]), before = rows();
   const known = { up: [], start: [], discover: [], passkey: [], init: [], worker: [], doctor: [], ui: [], viewer: [], coverage: [], connect: ['x'], checkin: ['x'], peer: ['add', 'x'], token: ['x'], join: ['http://localhost:1/mcp'], work: ['status'], task: ['status'], run: [], record: ['{}'], ask: ['beta','Review?'], answer: ['1'], route: ['beta'], send: ['hello'], brief: [], inbox: [], read: [], ack: ['x'], mcp: [], remote: [], version: [], help: [], 'codex-session':['beta'], 'claude-session':['beta'], 'mcp-events':[], receive:[], request:['1','-'], reply:['1','-'] };
   const usage = run(['help']).stdout;
   assert.deepEqual([...new Set([...usage.matchAll(/^  ([a-z-]+)\b/gm)].map(m => m[1]))].filter(name => !Object.hasOwn(known, name)), [], 'no command is left out here');
-  await Promise.all(Object.entries(known).map(async ([command, words], i) => {
-    const [args, claim] = [[['--owner'], 'owner'], [['--sender', 'owner'], 'sender'], [['--approved-by=me'], 'approved-by'], [['--nonsense'], null]][i % 4], { status, stdout, stderr } = run([command, ...words, ...args]), lines = stderr.trim().split('\n');
-    assert.deepEqual([command, status, stdout, lines.length], [command, 1, '', 1], stderr);
-    assert.ok(lines[0].startsWith(claim ? `agentmesh: ${command}: refused owner claim (${claim}): Unknown option '${args[0].split('=')[0]}'` : "agentmesh: Unknown option '--nonsense'"), lines[0]);
-  }));
+  const options = [[['--owner'], 'owner'], [['--sender', 'owner'], 'sender'], [['--approved-by=me'], 'approved-by'], [['--nonsense'], null]];
+  const attempts = Object.entries(known).map(([command, words], i) => {
+    const [args, claim] = options[i % options.length];
+    const expected = claim ? `agentmesh: ${command}: refused owner claim (${claim}): Unknown option '${args[0].split('=')[0]}'`
+      : "agentmesh: Unknown option '--nonsense'";
+    return [[command, ...words, ...args], expected];
+  });
+  checkCliRefusals(attempts, { env });
   for (const args of [['inbox', 'beta'], ['ack', 'a', 'b'], ['inbox', '--limit', '5'], ['viewer','--port','65536'], ['viewer','--port','-1']]) assert.equal(run(args).status, 1, args.join(' '));
   assert.equal(rows(), before, 'nothing was read, posted or marked');
   assert.match(run(['inbox', '--owner'], { AGENTMESH_AGENT: 'auto' }).stderr, /Unknown option/, 'also before it looks for its own name');

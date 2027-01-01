@@ -21,6 +21,7 @@ import { serveBoard } from '../src/edges/web-board.mjs';
 import { meshServer } from '../src/protocols/mcp.mjs';
 import { rest } from '../src/protocols/rest.mjs';
 import { addressOf } from './helpers/localhost.mjs';
+import { checkDelivery } from '../scripts/check-delivery.mjs';
 
 const input = { to: 'reviewer', body: 'Which version is supported?' };
 const forged = { sentVia: 'codex-app', pickedVia: 'hermes' };
@@ -140,17 +141,39 @@ test('round trip uses the actual worker and bridge from the receipt, including a
   const { mail } = claimMail(db, input.to, { confined:true, harness:'hermes' });
   const reply = returnMail(db, input.to, mail, 'Check the release.');
   const report = () => coverage(conversations(db, { includeRegistered:true }));
+  const acceptance = options => checkDelivery(db, { expect:'codex,reviewer', ...options }).rows;
+  assert.deepEqual(acceptance().map(r => r.status), ['unconfirmed', 'no request']);
   assert.equal(report().routes[0].roundTrip, undefined);
   await answer(db, who, { id, received:reply.id });
   db.prepare("UPDATE agent_cards SET harness='pi' WHERE name=?").run(input.to);
   const label = 'REST → Hermes chat --oneshot';
   assert.equal(report().routes[0].roundTrip.transport, label);
+  assert.deepEqual(acceptance().map(r => r.status), ['automatic', 'no request']);
+  const after = Date.now() + 1;
+  assert.equal(acceptance({ since:after, now:after })[0].status, 'no request');
+  assert.throws(() => acceptance({ since:after, hours:'24' }), /--hours/);
+  assert.doesNotMatch(JSON.stringify(acceptance()), /Check the release|Which version/);
   assert.ok(printCoverage(report(), {roundTrips:true}).includes(label));
   assert.equal(inspectConversation(db, {key:'m'+id}).route.transport, label);
   assert.doesNotMatch(JSON.stringify(conversations(db)), /transport|sentVia|pickedVia|Hermes chat/);
+  db.exec('SAVEPOINT delivery_checks');
+  db.prepare('UPDATE messages SET body=? WHERE id=?').run(' \n\t\u00a0', reply.id);
+  assert.equal(acceptance()[0].delivered, false, 'whitespace is not an answer');
+  db.exec('ROLLBACK TO delivery_checks');
+  for (const field of ['sentVia', 'pickedVia']) {
+    db.prepare("UPDATE direct_asks SET route=json_remove(route, ?) WHERE request=?").run('$.' + field, id);
+    assert.equal(acceptance()[0].status, 'incomplete transport', field);
+    db.exec('ROLLBACK TO delivery_checks');
+  }
+  db.exec('RELEASE delivery_checks');
   db.prepare("UPDATE direct_asks SET route=json_set(route,'$.sentVia','raw-bridge','$.pickedVia','raw-worker') WHERE request=?").run(id);
   assert.equal(report().routes[0].roundTrip.transport, 'Automatic worker');
   assert.doesNotMatch(JSON.stringify(report()), /raw-bridge|raw-worker/);
+  assert.equal(acceptance()[0].status, 'incomplete transport');
+  const next = sendAsk(db, who, input);
+  assert.equal(report().routes[0].roundTrip.request, id, 'history retains the previous success');
+  assert.equal(acceptance()[0].request, next.id);
+  assert.equal(acceptance()[0].status, 'unconfirmed', 'an older return cannot confirm a newer attempt');
 });
 
 test('unknown values and identity alone cannot supply transport labels', t => {

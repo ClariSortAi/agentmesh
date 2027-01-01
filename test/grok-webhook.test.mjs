@@ -14,6 +14,7 @@ import { grokRequest, startGrokWebhook } from '../src/drivers/grok-webhook.mjs';
 import { conversations } from '../src/edges/conversations.mjs';
 import { screenFrame } from '../src/edges/viewer-frame.mjs';
 import { inspectConversation } from '../src/edges/inspect.mjs';
+import { checkDelivery } from '../scripts/check-delivery.mjs';
 
 const client = { me: 'reviewer' };
 const bot = { me: 'grok-bot', kind: 'grok-webhook', binding: digest('dispatcher') };
@@ -26,7 +27,8 @@ test('Grok routing requires an exact live reservation, explicit CLI read, matchi
   const slot = openLive(db, bot, { from: '*' }).id;
   assert.equal(routeFor(db, { me:'owner' }, input).status, 'check-in');
   assert.equal(routeFor(db, client, input).code, 'webhook');
-  const { id } = sendAsk(db, client, input);
+  const { id } = sendAsk(db, { ...client, sentVia:'cli' }, input);
+  const status = () => checkDelivery(db, { expect:'reviewer,grok-bot' }).rows.map(r => r.status);
   const inspect = () => inspectConversation(db, { key:'m'+id });
   assert.equal(recordWebhookAcceptance(db, bot, slot, id), false);
   assert.equal(grokRequest(db, bot.me, id), undefined);
@@ -44,6 +46,7 @@ test('Grok routing requires an exact live reservation, explicit CLI read, matchi
   const pending = owner().items.find(g => g.key === 'm'+id);
   assert.equal(pending.events[0].webhookAcceptedAt, accepted);
   assert.equal(pending.events[0].picked, undefined);
+  assert.deepEqual(status(), ['unconfirmed', 'no request'], 'webhook acceptance is not pickup');
   assert.equal(pending.updated, accepted);
   assert.doesNotMatch(JSON.stringify(screenFrame(owner())), /webhookAcceptedAt/);
   assert.doesNotMatch(JSON.stringify(conversations(db)), /webhookAcceptedAt/);
@@ -75,8 +78,10 @@ test('Grok routing requires an exact live reservation, explicit CLI read, matchi
   assert.equal(result.state, 'answered');
   assert.equal(result.reply.id, sent.id);
   assert.equal(result.reply.body, reply.body);
+  assert.deepEqual(status(), ['unconfirmed', 'no request'], 'the caller must acknowledge this answer');
   assert.equal((await answer(db, client, { id, received: sent.id })).state, 'received');
   assert.equal(inspect().route.webhookAcceptedAt, accepted);
+  assert.deepEqual(status(), ['automatic', 'no request']);
   // Even when several steps fall in the same millisecond, the latest step is
   // the caller's receipt. Delivery updates do not add a second directed path.
   const view = owner(), group = view.items.find(g => g.key === 'm'+id);

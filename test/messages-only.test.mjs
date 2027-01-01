@@ -15,12 +15,15 @@ import { register, touch } from '../src/core/forum.mjs';
 import { ignoreFound, programs, retireStopped, syncRoster } from '../src/core/roster.mjs';
 import { liveRoute } from '../src/core/live.mjs';
 import { defineCommunity } from '../src/core/scopes.mjs';
+import { checkCliRefusals } from './helpers/cli-options.mjs';
 
 const cli = join(import.meta.dirname, '../bin/agentmesh.mjs');
-const connect = (home, ...args) => execFileSync(process.execPath, [cli, 'connect', ...args], {
+const connectOptions = home => ({
   cwd: dirname(home), encoding: 'utf8', stdio: 'pipe', timeout: 30000, windowsHide: true,
   env: { ...process.env, HOME: home, USERPROFILE: home, AGENTMESH_HOME: basename(home), AGENTMESH_AGENT: 'auto', AGENTMESH_CHANNEL: '1', AGENTMESH_TOKEN: 'omit-me' }
 });
+
+const connect = (home, ...args) => execFileSync(process.execPath, [cli, 'connect', ...args], connectOptions(home));
 
 const desktopSettings = (home, ...args) => {
   const steps = connect(home, ...args);
@@ -103,14 +106,17 @@ test('connect refuses ambiguous scopes and unavailable rooms before creating a h
   t.after(() => { db?.close(); rmSync(root, { recursive: true, force: true, maxRetries: 5 }); });
   const refuse = (args, reason) => assert.throws(() => connect(home, ...args), error =>
     error.status === 1 && !error.stdout && reason.test(error.stderr), args.join(' '));
-  for (const name of ['auto', 'agentmesh', 'owner', 'bad.name']) refuse([name, '--messages-only'], /explicit|reserved|lowercase/);
-  refuse(['client', '--community', 'general'], /requires --messages-only/);
-  refuse(['client', '--messages-only', '--write'], /--write/);
-  refuse(['client', '--messages-only', '--community', '*'], /Community names/);
-  refuse(['client', '--messages-only', '--community', 'unknown'], /No community/);
-  refuse(['client', '--messages-only', '--community', 'a', '--community=general'], /only one/);
-  refuse(['claude-desktop', '--community', 'unknown'], /No community/);
-  refuse(['claude-desktop', '--community', 'a', '--community=general'], /only one/);
+  checkCliRefusals([
+    ...['auto', 'agentmesh', 'owner', 'bad.name'].map(name =>
+      [['connect', name, '--messages-only'], /explicit|reserved|lowercase/]),
+    [['connect', 'client', '--community', 'general'], /requires --messages-only/],
+    [['connect', 'client', '--messages-only', '--write'], /--write/],
+    [['connect', 'client', '--messages-only', '--community', '*'], /Community names/],
+    ...[['client', '--messages-only'], ['claude-desktop']].flatMap(args => [
+      [['connect', ...args, '--community', 'unknown'], /No community/],
+      [['connect', ...args, '--community', 'a', '--community=general'], /only one/],
+    ]),
+  ], connectOptions(home));
   assert.equal(existsSync(home), false);
   db = openDb(join(home, 'mesh.db'));
   defineCommunity(db, { name: 'review', members: ['peer'] });

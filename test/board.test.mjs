@@ -26,7 +26,7 @@ import { parseConfig } from '../src/core/config.mjs';
 import { boardStatus, kickoff, serveBoard } from '../src/edges/web-board.mjs';
 import { threadAssets } from '../src/ui/threads/page.mjs';
 import { addressOf } from './helpers/localhost.mjs';
-import { boardDom, browserTestTimeout } from './helpers/board-dom.mjs';
+import { boardDom as inspectDashboard, browserTestTimeout, dashboardBrowser } from './helpers/board-dom.mjs';
 import { softKey } from './helpers/passkey.mjs';
 
 const CLI = fileURLToPath(new URL('../bin/agentmesh.mjs', import.meta.url));
@@ -133,16 +133,20 @@ test('agents home and conversations share a strict policy and self-contained cli
   new Script(remote.js);
 });
 
-const dashboardBrowser = [process.env.AGENTMESH_QA_BROWSER,
-    'C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
-    '/usr/bin/google-chrome', '/usr/bin/chromium', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-].find(p=>p&&existsSync(p));
 const dashboardOptions = { timeout:browserTestTimeout, skip:dashboardBrowser?false:'Set AGENTMESH_QA_BROWSER for the dashboard browser check.' };
-const inspectDashboard = (dir,base,inspect) => boardDom(dashboardBrowser,[
-  ...(process.platform==='linux'&&process.env.CI?['--no-sandbox']:[]),
-  '--headless','--disable-background-networking','--disable-extensions','--disable-sync','--no-first-run',
-  '--no-default-browser-check','--no-proxy-server','--user-data-dir='+join(dir,'browser')
-],base,inspect);
+
+test('dashboard visits to the same origin share neither storage nor cookies', dashboardOptions, async t => {
+  const { base } = await board(t);
+  const written = await inspectDashboard(base, () => {
+    localStorage.setItem('isolation-check', 'first');
+    document.cookie = 'isolation=first; SameSite=Strict';
+    return [localStorage.getItem('isolation-check'), document.cookie.includes('isolation=first')];
+  });
+  assert.deepEqual(written, ['first', true]);
+  assert.deepEqual(await inspectDashboard(base, () => [
+    localStorage.getItem('isolation-check'), document.cookie.includes('isolation=first')
+  ]), [null, false]);
+});
 
 test('the local roster separates peer listeners from the owner route and withholds subscription details',async t=>{
   const {db,get}=await board(t);
@@ -172,7 +176,7 @@ test('the local roster separates peer listeners from the owner route and withhol
 });
 
 test('direction timing opens the exact receipt, with no reverse call inferred from a reply',dashboardOptions,async t=>{
-  const {db,dir,base}=await board(t);
+  const {db,base}=await board(t);
   const caller={me:'beta',sentVia:'rest'}, receiver={...connection(),me:'alpha',kind:'mcp-events'};
   const slot=openLive(db,receiver,{from:'*'}).id;
   const {id}=sendAsk(db,caller,{to:'alpha',body:'Confirm pickup',expected:'automatic'});
@@ -181,7 +185,7 @@ test('direction timing opens the exact receipt, with no reverse call inferred fr
   const reply=replyLive(db,receiver,slot,id,'I read the question.');
   await answer(db,caller,{id,received:reply.id});
   closeLive(db,receiver,slot);
-  const view=await inspectDashboard(dir,base+'/#coverage?expect=alpha,beta',async()=>{
+  const view=await inspectDashboard(base+'/#coverage?expect=alpha,beta',async()=>{
     const wait=async selector=>{
       for(let i=0;i<180;i++){
         const node=document.querySelector(selector);
@@ -206,10 +210,10 @@ test('direction timing opens the exact receipt, with no reverse call inferred fr
 });
 
 test('Now and Connections explain peer listening and Ask checks delivery for the chosen sender',dashboardOptions,async t=>{
-  const {db,dir,base}=await board(t);
+  const {db,base}=await board(t);
   const receiver={...connection(),me:'grok-bot',kind:'grok-webhook'};
   const {id}=openLive(db,receiver,{from:'*'});
-  const view=await inspectDashboard(dir,base+'/#connect',async()=>{
+  const view=await inspectDashboard(base+'/#connect',async()=>{
     const read=async selector=>{
       for(let n=0;n<200;n++){
         const node=document.querySelector(selector);
@@ -252,7 +256,7 @@ test('the board can reply in a thread without claiming to notify a listener-only
 });
 
 test('Ask keeps a scoped draft until the chosen peer can reach its listener',dashboardOptions,async t=>{
-  const {db,dir,base,server}=await board(t);
+  const {db,base,server}=await board(t);
   const receiver={...connection(),me:'claude-desktop',kind:'receive'};
   registerConnection(db,receiver.me,true);
   // Start listening after the first peer preview. Check again must fetch a new route.
@@ -265,7 +269,7 @@ test('Ask keeps a scoped draft until the chosen peer can reach its listener',das
         renew=setInterval(()=>keepLive(db,receiver,slot),500);
       });
   });
-  const view=await inspectDashboard(dir,base,async()=>{
+  const view=await inspectDashboard(base,async()=>{
     const q=s=>document.querySelector(s);
     const wait=async s=>{
       for(let n=0;n<150&&!q(s);n++)await new Promise(r=>setTimeout(r,40));
@@ -311,8 +315,8 @@ test('Ask keeps a scoped draft until the chosen peer can reach its listener',das
 });
 
 test('opening empty Conversations leaves the primary action reachable on a compact screen',dashboardOptions,async t=>{
-  const {base,dir}=await board(t);
-  const result=await inspectDashboard(dir,base,async()=>{
+  const {base}=await board(t);
+  const result=await inspectDashboard(base,async()=>{
     const q=s=>document.querySelector(s);
     for(let n=0;!q('#welcomeAgents')&&n<180;n++)await new Promise(resolve=>setTimeout(resolve,40));
     q('#threadsView').click();
@@ -325,10 +329,10 @@ test('opening empty Conversations leaves the primary action reachable on a compa
 });
 
 test('home keeps the original direction when the recipient returns a cancellation', dashboardOptions, async t => {
-  const {db,base,dir}=await board(t);
+  const {db,base}=await board(t);
   const task=delegate(db,'alpha',{target:'beta',prompt:'Inspect the selected revision.'});
   cancel(db,'beta',{id:task.task_id});
-  const result=await inspectDashboard(dir,base,async()=>{
+  const result=await inspectDashboard(base,async()=>{
     const current=()=>document.querySelector('#recent [data-state=canceled]');
     for(let n=0;!current()&&n<150;n++)await new Promise(resolve=>setTimeout(resolve,40));
     const row=current();
@@ -352,7 +356,7 @@ test('home keeps the original direction when the recipient returns a cancellatio
 test('home ranks working sessions across families by displayed activity and follows live changes', dashboardOptions, async t => {
   const now=Date.now();
   let scanned=false;
-  const {db,base,dir,send}=await board(t,[],async()=>{
+  const {db,base,send}=await board(t,[],async()=>{
     const rows=[
       ['claude-code','claude-code','idle',3600],
       ['claude-project','claude-code','working',16],
@@ -371,7 +375,7 @@ test('home ranks working sessions across families by displayed activity and foll
   assert.equal((await send('/api/discover',{})).status,200);
   // A fresh worker heartbeat with no actual usage must not jump the queue.
   db.prepare("UPDATE agent_cards SET last_heartbeat=? WHERE name='alpha'").run(now);
-  const result=await inspectDashboard(dir,base,async()=>{
+  const result=await inspectDashboard(base,async()=>{
     const q=id=>document.querySelector(id);
     const names=()=>[...document.querySelectorAll('.agentRow')].map(row=>row.dataset.agent);
     const until=async ok=>{
@@ -398,7 +402,7 @@ test('home ranks working sessions across families by displayed activity and foll
 });
 
 test('Now links pending decisions to the exact task or evidence without opening private content', dashboardOptions, async t=>{
-  const {db,base,dir,send,signIn}=await board(t);
+  const {db,base,send,signIn}=await board(t);
   await signIn();
   const approval=delegate(db,'alpha',{target:'beta',prompt:'Approval text stays in the room',tier:2});
   const peer={me:'beta',...connection()}, project='Project';
@@ -407,7 +411,7 @@ test('Now links pending decisions to the exact task or evidence without opening 
     title:'Protected review title',question:'Ready?',criterion:'Include a source',idempotency_key:'review decision'}});
   workCall(db,peer,'work_update',{id:work.id,expected_revision:1,action:'accept'});
   workCall(db,peer,'work_update',{id:work.id,expected_revision:2,action:'answer',note:'Yes',evidence:'Entry 82'});
-  const result=await inspectDashboard(dir,base,async()=>{
+  const result=await inspectDashboard(base,async()=>{
     const q=s=>document.querySelector(s);
     for(let n=0;n<180 && (!q('#needsYou a')||!q('#list [data-pick]'));n++)
       await new Promise(resolve=>setTimeout(resolve,40));
@@ -430,12 +434,12 @@ test('Now links pending decisions to the exact task or evidence without opening 
 });
 
 test('Now, the 15-participant live map and Conversations share stored receipts without a player',dashboardOptions,async t=>{
-  const {db,base,dir}=await board(t);
+  const {db,base}=await board(t);
   for(let i=1;i<=14;i++){
     const request=post(db,'alpha',{to:'peer-'+i,title:'Review '+i,body:'Review this change'});
     post(db,'peer-'+i,{to:'alpha',re:request.id,body:'Reviewed'});
   }
-  const result=await inspectDashboard(dir,base,async()=>{
+  const result=await inspectDashboard(base,async()=>{
     const q=s=>document.querySelector(s),count=s=>document.querySelectorAll(s).length;
     for(let n=0;n<180 && !q('#recent button.feedRow');n++)await new Promise(resolve=>setTimeout(resolve,40));
     const folded=count('#recent .feedRow');
@@ -462,13 +466,13 @@ test('Now, the 15-participant live map and Conversations share stored receipts w
 });
 
 test('Now keeps a forwarded request separate from the reply on its original parent',dashboardOptions,async t=>{
-  const {db,base,dir}=await board(t);
+  const {db,base}=await board(t);
   const copy=post(db,'alpha',{to:'gamma',title:'Daily check-in',body:'For your information.'});
   db.prepare('UPDATE messages SET at=? WHERE id=?').run(Date.now()-7200000,copy.id);
   const first=post(db,'alpha',{to:'beta',title:'Review',body:'Inspect the revision.'});
   const handoff=post(db,'beta',{to:'gamma',re:first.id,body:'Can you check too?'});
   post(db,'beta',{to:'alpha',re:first.id,body:'Reviewed.'});
-  const result=await inspectDashboard(dir,base,async()=>{
+  const result=await inspectDashboard(base,async()=>{
     const q=s=>document.querySelector(s);
     for(let n=0;n<150&&!q('#awaiting button.feedRow');n++)await new Promise(resolve=>setTimeout(resolve,40));
     const direction=s=>q(s+' .pair')?.textContent;
@@ -484,9 +488,9 @@ test('Now keeps a forwarded request separate from the reply on its original pare
 });
 
 test('blocked connection help keeps an unsent question in the open form only', dashboardOptions, async t => {
-  const {db,base,dir}=await board(t);
+  const {db,base}=await board(t);
   // A tier grant alone does not establish an inbox for alpha.
-  const result=await inspectDashboard(dir,base,async()=>{
+  const result=await inspectDashboard(base,async()=>{
     const q=id=>document.querySelector(id);
     const wait=async id=>{
       for(let n=0;!q(id)&&n<150;n++)await new Promise(resolve=>setTimeout(resolve,40));
@@ -521,11 +525,11 @@ test('blocked connection help keeps an unsent question in the open form only', d
 });
 
 test('the local dashboard follows a recorded pickup and sends only a directed owner request', dashboardOptions, async t => {
-  const {db,base,dir}=await board(t);
+  const {db,base}=await board(t);
   status(db,'writer','Reviewing delivery checks');
   const {id}=post(db,'writer',{to:'beta',title:'Delivery checks',body:'When can a worker claim mail?'});
   claimWake(db,'beta',{hops:1});markMail(db,'beta',id);
-  const result=await inspectDashboard(dir,base,async()=>{
+  const result=await inspectDashboard(base,async()=>{
     const q=selector=>document.querySelector(selector);
     const until=async check=>{
       const start=performance.now();
@@ -931,13 +935,13 @@ test('direct requests and confirmed replies cross the board in opposite directio
 });
 
 test('the map stays focused on participants even when discovery finds unrelated programs',dashboardOptions,async t=>{
-  const now=Date.now(),{db,base,dir,send}=await board(t,[],async()=>({
+  const now=Date.now(),{db,base,send}=await board(t,[],async()=>({
     agents:[{pid:101,started:now-50000,at:now-6000,harness:'codex',state:'running',spot:'unrelated',
       base:['unrelated'],label:'Other program',wanted:[],sure:true}],processes:[]
   }));
   await send('/api/discover',{});
   const request=post(db,'alpha',{to:'beta',body:'Review this change'});
-  const result=await inspectDashboard(dir,base+'/#live',async()=>{
+  const result=await inspectDashboard(base+'/#live',async()=>{
     const q=s=>document.querySelector(s);
     for(let n=0;n<160&&!q('#meshRoutes .netArc');n++)await new Promise(resolve=>setTimeout(resolve,40));
     const people=[...document.querySelectorAll('#meshRoutes [data-member]')].map(b=>b.dataset.member);

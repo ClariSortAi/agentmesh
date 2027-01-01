@@ -11,6 +11,7 @@ import { conversations } from '../src/edges/conversations.mjs';
 import { digest } from '../src/core/work-routes.mjs';
 import { askCall } from '../src/protocols/ask.mjs';
 import { listening, serveHub } from '../src/protocols/http.mjs';
+import { checkDelivery } from '../scripts/check-delivery.mjs';
 
 const caller = { me: 'sender' }, client = { me: 'reader' }, third = { me: 'other' };
 const question = { to: client.me, body: 'Which methods are allowed?' };
@@ -66,6 +67,8 @@ test('a private HTTP continuation reserves only one new question across calls', 
   assert.equal((await answer(db, third, { id })).state, 'picked');
   const reply = await request('reply', { id, receipt, body: 'Only POST.' });
   assert.equal((await answer(db, third, { id, received: reply.id })).state, 'received');
+  const [delayed] = checkDelivery(db, { expect:'other,reader' }).rows;
+  assert.deepEqual([delayed.status, delayed.delivered], ['queued', true]);
   assert.equal((await answer(db, caller, earlier)).state, 'sent');
   await assert.rejects(askCall(db, client, 'agent_receive', { ...poll, cursor: waiting.cursor }), /No live/);
 });

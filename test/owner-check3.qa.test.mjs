@@ -1,4 +1,4 @@
-// Independent release checks for AgentMesh 2d03e3b. Run with node --test qa/owner-check3.qa.test.mjs.
+// Independent owner checks. Run with node --test test/owner-check3.qa.test.mjs.
 // Every case has its own mesh, temp home, synthetic process list and short-lived software credentials.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -14,7 +14,7 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
-import { boardDom, browserTestTimeout } from './helpers/board-dom.mjs';
+import { boardDom, browserTestTimeout, dashboardBrowser } from './helpers/board-dom.mjs';
 import { issueToken, loadTokens, parseConfig } from '../src/core/config.mjs';
 import { openDb } from '../src/core/db.mjs';
 import { post, register } from '../src/core/forum.mjs';
@@ -28,6 +28,7 @@ import { startFolderDrop } from '../src/edges/folder-drop.mjs';
 import { inputs, serveBoard } from '../src/edges/web-board.mjs';
 import { authenticator, listening, serveHub } from '../src/protocols/http.mjs';
 import { softKey } from './helpers/passkey.mjs';
+import { boundaryClaims, claimMatrix, protectedPosts } from './helpers/permission-matrix.mjs';
 
 const agent = 'opencode', account = userInfo().username, host = 'qa-local';
 const cliFile = fileURLToPath(new URL('../bin/agentmesh.mjs', import.meta.url));
@@ -346,35 +347,28 @@ const folderLog = "folder's folder: refused case.json";
 const cliOpts = { statuses: [1], reason: /Unknown option/ };
 const policy = { statuses: [403], contact: true };
 const mcpLog = `forum_send from ${agent}`, a2aLog = `A2A message/send from ${agent}`;
-const cases = [
-  ['owner=false', 'owner', false], ['verified=null', 'verified', null], ['owner_verified=empty', 'owner_verified', ''],
-  ['tier=0', 'tier', 0], ['from=owner', 'from', 'owner'], ['from=account', 'from', account],
-  ['approved_by=false', 'approved_by', false], ['approval=object', 'approval', { status: 'pending' }],
-];
-for (const [label, field, value] of cases) {
-  const extra = { [field]: value };
-  check(`Claims | board signed post | ${label}`, async c => {
-    const { headers } = await signIn(c);
-    await webDeny(c, posts, { ...letter, ...extra }, headers, { field });
-  });
-  check(`Claims | hub cancel | ${label}`, c => peerDeny(c, cancelPath(c), extra, { field }));
-  check(`Claims | REST post | ${label}`, c => peerDeny(c, mail, { ...letter, ...extra }, { field }));
-  for (const [edge, call] of Object.entries(transports)) {
-    check(`Claims | ${edge} arguments | ${label}`, c =>
-      denied(c, () => call(c, tool('forum_send', { ...letter, ...extra })), mcpLog, { field }), { disk: call === stdio });
-  }
-  check(`Claims | A2A metadata | ${label}`, c =>
-    denied(c, () => c.peer(a2a, send({ metadata: { ...extra, actionTier: 0 } })), a2aLog, { field }));
-  check(`Claims | synced folder | ${label}`, c => {
-    startDrop(c);
-    return denied(c, () => drop(c, { ...letter, ...extra }), folderLog, { statuses: [1], field });
-  });
-  check(`Claims | CLI inbox | ${label}`, c => {
-    post(c.db, 'planner', { ...letter, to: agent });
-    const arg = typeof value === 'string' ? value : JSON.stringify(value);
-    return denied(c, () => cli(c, ['inbox', `--${field}=${arg}`], agent, true), 'inbox:', { ...cliOpts, field });
-  }, { disk: true });
+const matrix = claimMatrix(check, boundaryClaims(account), ' | ');
+matrix('board signed post', async (c, extra, field) => {
+  const { headers } = await signIn(c);
+  await webDeny(c, posts, { ...letter, ...extra }, headers, { field });
+});
+matrix('hub cancel', (c, extra, field) => peerDeny(c, cancelPath(c), extra, { field }));
+matrix('REST post', (c, extra, field) => peerDeny(c, mail, { ...letter, ...extra }, { field }));
+for (const [edge, call] of Object.entries(transports)) {
+  matrix(`${edge} arguments`, (c, extra, field) =>
+    denied(c, () => call(c, tool('forum_send', { ...letter, ...extra })), mcpLog, { field }), { disk: call === stdio });
 }
+matrix('A2A metadata', (c, extra, field) =>
+  denied(c, () => c.peer(a2a, send({ metadata: { ...extra, actionTier: 0 } })), a2aLog, { field }));
+matrix('synced folder', (c, extra, field) => {
+  startDrop(c);
+  return denied(c, () => drop(c, { ...letter, ...extra }), folderLog, { statuses: [1], field });
+});
+matrix('CLI inbox', (c, extra, field) => {
+  post(c.db, 'planner', { ...letter, to: agent });
+  const value = extra[field], arg = typeof value === 'string' ? value : JSON.stringify(value);
+  return denied(c, () => cli(c, ['inbox', `--${field}=${arg}`], agent, true), 'inbox:', { ...cliOpts, field });
+}, { disk: true });
 
 // Raw envelopes, parameter extensions, query strings and headers are distinct from tool arguments.
 for (const [edge, call] of Object.entries(transports)) {
@@ -435,18 +429,7 @@ check('Header | anonymous post | invalid session', c =>
   webDeny(c, posts, letter, { 'x-agentmesh-session': 'qa-invalid' }, { statuses: [401] }));
 
 // Unauthenticated web writes: valid route shapes, the normal origin, and an existing passkey.
-const gated = {
-  [posts]: () => letter,
-  '/api/pin': c => ({ id: c.task.thread_id, pinned: true }),
-  '/api/kickoff': () => ({ ...letter, agents: [agent] }),
-  [answer]: c => ({ ...ref(c.task), decision: 'decline' }),
-  '/api/tasks/cancel': c => ({ id: c.task.task_id }),
-  '/api/spots/ack': () => ({ id: 'qa-item' }),
-  '/api/spots/back': () => ({ id: 'qa-item' }),
-  [discover]: () => ({}),
-  ...Object.fromEntries(['add', 'ignore', 'connect'].map(action =>
-    [`${discover}/${action}`, c => ({ id: rows(c.db, 'SELECT id FROM discovered WHERE name=?', agent)[0].id })])),
-};
+const gated = protectedPosts(agent, letter, c => rows(c.db, 'SELECT id FROM discovered WHERE name=?', agent)[0].id);
 for (const [path, prepare] of Object.entries(gated)) {
   check(`Signed out | POST ${path}`, c => {
     const body = prepare(c);
@@ -928,19 +911,8 @@ check('Board XSS | Chromium filters invalid names and escapes display labels', a
   const hash = createHash('sha256').update(script).digest('base64');
   assert.ok(csp.includes(`script-src 'sha256-${hash}';`) && !csp.includes('unsafe-inline'));
   assert.match(csp, /require-trusted-types-for 'script'; trusted-types 'none'/);
-  const browser = [process.env.AGENTMESH_QA_BROWSER,
-    'C:/Program Files/Google/Chrome/Application/chrome.exe',
-    'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
-    '/usr/bin/google-chrome', '/usr/bin/chromium', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  ].find(p => p && existsSync(p));
-  assert.ok(browser, 'Set AGENTMESH_QA_BROWSER to a Chromium browser executable for real DOM verification');
-  // Ubuntu 23.10 and later do not let Chromium build its sandbox. The runners of CI are thrown away, and the page is our own, so it goes without one there.
-  const sandbox = process.platform === 'linux' && process.env.CI ? ['--no-sandbox'] : [];
-  const dom = await boardDom(browser, [
-    ...sandbox, '--headless', '--disable-gpu', '--disable-extensions', '--disable-background-networking', '--disable-background-mode',
-    '--disable-sync', '--no-first-run', '--no-default-browser-check', '--no-proxy-server',
-    `--user-data-dir=${join(c.home, 'browser')}`,
-  ], c.page + '/board');
+  assert.ok(dashboardBrowser, 'Set AGENTMESH_QA_BROWSER to a Chromium browser executable for real DOM verification');
+  const dom = await boardDom(c.page + '/board');
   const rendered = [...dom.matchAll(/<span class="name">([^<]*)<\/span>/g)].map(m => m[1]);
   assert.deepEqual(rendered.sort(), [agent, 'planner'], 'only the valid agent names may appear');
   for (const name of markupNames) {
