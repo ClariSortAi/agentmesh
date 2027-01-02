@@ -87,13 +87,13 @@ function main() {
     for (const r of rows) {
       const ids = r.request ? ' #' + r.request + (r.answer ? ' → #' + r.answer : '') : '';
       const times = r.delivered ? ' · pickup ' + r.pickupMs + 'ms · return ' + r.confirmedMs + 'ms' : '';
-      console.log(r.from + ' → ' + r.to + ids, r.status + (r.transport ? ' ' + r.transport : '') + times + ' · now ' + r.current);
+      console.log(r.from + ' → ' + r.to + ids, r.status + (r.transport ? ' ' + r.transport : '') + times + ' · receiver now ' + r.current);
     }
     const automatic = rows.filter(r => r.status === 'automatic').length;
-    console.log(`${rows.filter(r => r.delivered).length}/${rows.length} confirmed deliveries. ${automatic}/${rows.length} automatic routes with both transports recorded and no initial queue.`);
-    console.log(`${rows.filter(r => r.callerBound).length} confirmations bound to a caller session. ${rows.filter(r => r.current === 'automatic').length}/${rows.length} routes can start now in general.`);
+    console.log(`${rows.filter(r => r.delivered).length}/${rows.length} confirmed deliveries. ${automatic}/${rows.length} had both transports recorded and no initial queue.`);
+    console.log(`${rows.filter(r => r.callerBound).length} confirmations bound to a caller session. ${rows.filter(r => r.current === 'automatic').length}/${rows.length} directions have a ready receiver in general.`);
     if (truncated) console.log('The dashboard history is bounded. Missing receipts are inconclusive.');
-    console.log('Receipts cannot establish app identity, absence of approval or answer quality.');
+    console.log('The hub cannot see a send held in the app. Check sender identity, approvals and answer quality there.');
     if (automatic !== rows.length) process.exitCode = 2;
   } finally { db.close(); }
 }
