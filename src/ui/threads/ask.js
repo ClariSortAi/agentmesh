@@ -83,7 +83,7 @@ function askInHarness(agents,{from='owner',to='',re=null,check=false}={}) {
   const chosen=name=>ranked.find(a=>a.name===name);
   const owner=()=>caller.value==='owner';
   const isCheck=()=>!owner()&&kind.value==='check';
-  let serial=0,route=null,busy=false,key=crypto.randomUUID();
+  let serial=0,route=null,choice=null,busy=false,watch=false,key=crypto.randomUUID();
   function request(){
     return {to:callee.value,body:draft.value.trim(),...(title.value.trim()&&{title:title.value.trim()}),expected:route.status,key};
   }
@@ -100,18 +100,18 @@ function askInHarness(agents,{from='owner',to='',re=null,check=false}={}) {
       work&&version.value.trim().length>120?'Use up to 120 characters for the version.':
       work&&criterion.value.trim().length>600?'Use up to 600 characters for the criterion.':
       work&&/[\p{Cc}\p{Cf}]/u.test(project.value+version.value)?'Use plain text for the project and version.':'';
-    const ready=!invalid&&sender&&target&&text&&route&&route.status!=='blocked'&&
+    const ready=!invalid&&sender&&target&&text&&route&&route.status!=='blocked'&&route.status===choice&&
       (!work||project.value.trim()&&version.value.trim()&&criterion.value.trim());
     send.disabled=busy||!ready;review.hidden=!native||!ready;
     send.textContent=busy?'Sending…':native?'Copy for '+(sender?nameOf(sender):'sender'):re?'Send reply':route?delivery[route.status][2]:'Send request';
     if(invalid)notice.textContent=invalid;
     help.textContent=route?.code==='listener_required'?'Everyone in the general room can read this request.':(native?(work?'The sender needs work_open. Messaging-only connections can send a message instead. ':
-      'Paste into the sending agent’s own session. It needs AgentMesh tools, authenticated HTTP or a hub shell. '):'Sent as you. ')+
-      (re?'Anyone in the original room can read this reply.':'Everyone in the general room can read this request.');
+      'Paste into '+(sender?nameOf(sender):'the sending agent')+' to send. '):'Sent as you. ')+
+      (re?'Anyone in the original room can read this reply.':'Everyone in general can read this request.');
     prompt.textContent=review.hidden?'':work?checkPrompt(sender,target,text,project.value.trim(),version.value.trim(),criterion.value.trim(),key):requestPrompt(sender,request());
   }
   function checkAgain(){
-    const retry=btn('plain','Check again');retry.id='checkRoute';retry.onclick=()=>preview(true);
+    const retry=btn('plain','Check again');retry.id='checkRoute';retry.onclick=()=>preview({refresh:true});
     return retry;
   }
   function connectionHelp(a){
@@ -124,15 +124,27 @@ function askInHarness(agents,{from='owner',to='',re=null,check=false}={}) {
         el('code','snippet','agentmesh connect '+a.name)):p('Choose another session or check the agent’s connection.')),
       div('dialogActions',more,checkAgain()));
   }
-  async function preview(refresh=false){
+  // Follow the local feed only while a peer question is open. Preserve the
+  // chosen delivery method until the user accepts a change.
+  routeBox.refreshRoute=()=>{if(watch&&!busy)preview({follow:true});};
+  async function preview({refresh=false,follow=false}={}){
     const ticket=++serial,sender=caller.value,target=callee.value;
-    route=null;routeBox.replaceChildren();update();
-    if(!sender||!target||sender===target)return;
-    routeBox.append(p('Checking delivery…'));
+    const stale=()=>ticket!==serial||!pane.isConnected||!$('sheet').open;
+    let restore=false;
+    function clearCopy(){
+      restore=routeBox.contains(document.activeElement)||send===document.activeElement;
+      notice.textContent='';
+    }
+    watch=false;
+    if(!follow){
+      route=null;routeBox.replaceChildren();update();
+      if(!sender||!target||sender===target)return;
+      routeBox.append(p('Checking delivery…'));
+    }
     try{
       if(refresh){
         const data=await api('/api/agents');
-        if(ticket!==serial||!pane.isConnected)return;
+        if(stale())return;
         ranked=available(data.agents);
         fillAgents(caller,ranked,sender,{sender:true});
         fillAgents(callee,recipients(),target,{byRoute:owner()});
@@ -146,36 +158,57 @@ function askInHarness(agents,{from='owner',to='',re=null,check=false}={}) {
       }
       const query=new URLSearchParams({to:target});
       if(!owner())query.set('source',sender);
-      const result=await api('/api/route?'+query);
-      if(ticket!==serial||!pane.isConnected)return;
+      const result=await api('/api/route?'+query,undefined,!follow);
+      if(stale())return;
       if(!Object.hasOwn(delivery,result.status))throw Error('The hub returned an unknown delivery method.');
+      watch=!re&&!owner()&&(result.status!=='blocked'||result.code==='listener_required');
+      if(follow){
+        // Evidence requests always use the work inbox.
+        if(isCheck()&&route&&route.status!=='blocked'&&result.status!=='blocked')return;
+        if(route&&['status','code','reason','retryAt'].every(k=>route[k]===result[k])&&route.live?.kind===result.live?.kind)return;
+        clearCopy();
+      }
       // A reply attaches to an existing post. It does not need a new listener.
       const replyOnly=re&&result.code==='listener_required';
       route=replyOnly?{status:'check-in',code:'thread_reply'}:result;
+      if((!choice||isCheck()||owner())&&route.status!=='blocked')choice=route.status;
       const mailbox=isCheck()&&route.status!=='blocked';
       const listener=route.code==='listener_required';
       const reason=replyOnly?'This reply stays in the thread. It won’t notify the agent.':
         listener&&owner()?'Choose an agent in From. Only agents can ask '+nameOf(target)+' a live question.':
-        listener?'Ask '+nameOf(target)+' to listen for '+nameOf(sender)+' in the general room on AgentMesh. Then check again.':
+        listener?'Ask '+nameOf(target)+' to listen for '+nameOf(sender)+' in the general room on AgentMesh.':
         mailbox?'The recipient must check its work inbox. Keep the sending session open.':
         owner()&&route.status==='check-in'&&listening(a)?hint({...a,ownerRoute:route}):
         route.reason+(route.retryAt?' Retry after '+moment(route.retryAt)+'.':'');
       const caption=replyOnly?'Thread reply':listener&&(owner()?listenerLabel(a):'Needs listener');
       routeBox.replaceChildren(deliveryLabel(mailbox?'check-in':route.status,route.live,caption),p(reason));
-      if(route.status==='blocked')routeBox.append(listener?checkAgain():connectionHelp(a));
+      if(route.status==='blocked'){
+        if(!listener)routeBox.append(connectionHelp(a));
+        else if(owner())routeBox.append(checkAgain());
+      }else if(route.status!==choice){
+        const use=btn('plain',({automatic:'Use automatic delivery',queued:'Use queue','check-in':'Use check-in'})[route.status]);
+        use.id='useRoute';
+        use.onclick=()=>{choice=route.status;notice.textContent='';use.remove();update();(send.disabled?draft:send).focus();};
+        routeBox.append(use);
+      }
     }catch(err){
-      if(ticket!==serial||!pane.isConnected)return;
+      if(stale())return;
+      watch=follow&&(err.offline||err.status>=500);
+      if(follow)clearCopy();
       route=null;
-      const retry=btn('plain','Retry');retry.onclick=()=>preview(true);
+      const retry=btn('plain','Retry');retry.onclick=()=>preview({refresh:true});
       routeBox.replaceChildren(p(err.message),retry);
     }
     update();
+    if(restore)draft.focus();
   }
   for(const x of fields){
     const change=()=>{
       key=crypto.randomUUID();notice.textContent='';
       if(x===caller)fillAgents(callee,recipients(),callee.value,{byRoute:owner()});
-      if(x===caller||x===callee||x===kind)preview();else update();
+      if(x===caller||x===callee||x===kind){
+        choice=null;preview({refresh:x===caller&&owner()});
+      }else update();
     };
     if(x.tagName==='SELECT')x.onchange=change;else x.oninput=change;
   }
@@ -188,7 +221,7 @@ function askInHarness(agents,{from='owner',to='',re=null,check=false}={}) {
         await navigator.clipboard.writeText(text);
         if(prompt.textContent===text)notice.textContent='Copied. Paste into '+nameOf(caller.value)+' to send.';
       }catch(err){
-        review.open=true;notice.textContent='Select and copy the request above.';
+        if(prompt.textContent===text){review.open=true;notice.textContent='Select and copy the request above.';}
       }
       return;
     }

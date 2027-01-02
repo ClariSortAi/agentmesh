@@ -258,6 +258,7 @@ const currentHost={
   },
   atHome,leaveHome,navigate,asEntry:namedEntry,
   onFrame(changed){
+    if($('sheet').open)$('sheetContent').querySelector('.routePreview')?.refreshRoute?.();
     if(changed&&rosterData)renderAgents();
     refreshAgents(changed);refreshTitles(changed);
   },

@@ -128,5 +128,10 @@
  .homeBody{padding-inline:17px}
  #agentFilter,#handoffBody{font-size:16px}
  #agentFilter::placeholder{font-size:13px}
+ .handoffGuide>.inputGroup:has(select){grid-template-columns:auto minmax(0,1fr);align-items:center;gap:15px;margin-top:7px}
+ #handoffBody{height:clamp(84px,14dvh,132px);min-height:84px}
+ .handoffGuide .twins select{padding-inline:6px}
+}
+@media(max-width:369px){
  .handoffGuide .twins{grid-template-columns:minmax(0,1fr);gap:6px}
 }

@@ -255,11 +255,53 @@ test('the board can reply in a thread without claiming to notify a listener-only
   assert.equal(db.prepare('SELECT recipient FROM messages WHERE id=?').get(reply.id).recipient,null);
 });
 
+test('Ask watches the selected peer without silently changing delivery',dashboardOptions,async t=>{
+  const {db,base,server}=await board(t);
+  const client={...connection(),me:'beta',kind:'receive'};
+  let slot;
+  server.prependListener('request',(req,res)=>{
+    const u=new URL(req.url,base);
+    if(u.pathname!=='/api/route'||u.searchParams.get('source')!=='alpha'||u.searchParams.get('to')!=='beta')return;
+    res.once('finish',()=>{
+      if(!slot)slot=openLive(db,client,{from:['alpha']}).id;
+      else closeLive(db,client,slot);
+    });
+  });
+  const result=await inspectDashboard(base,async()=>{
+    const q=s=>document.querySelector(s);
+    const wait=async selector=>{
+      for(let n=0;n<180&&!q(selector);n++)await new Promise(r=>setTimeout(r,40));
+      if(!q(selector))throw Error('Missing '+selector);
+      return q(selector);
+    };
+    q('#new').click();
+    const caller=await wait('#caller'),callee=q('#callee'),draft=q('#handoffBody');
+    caller.value='alpha';caller.dispatchEvent(new Event('change'));
+    callee.value='beta';callee.dispatchEvent(new Event('change'));
+    draft.value='Keep my question';draft.dispatchEvent(new Event('input'));draft.focus();
+    await wait('.routePreview .check-in');
+    Object.defineProperty(navigator,'clipboard',{value:{writeText:async()=>{}}});
+    const send=q('#sendPost');
+    send.click();await Promise.resolve();
+    if(!q('.sendNotice').textContent.includes('Copied'))throw Error('Copy was not confirmed');
+    await wait('.routePreview .automatic');
+    if(q('.sendNotice').textContent)throw Error('Stale copy confirmation');
+    const wasDisabled=send.disabled,focused=document.activeElement===draft;
+    q('#useRoute').focus();q('#useRoute').click();
+    const updated=!send.disabled&&document.activeElement===send&&q('.snippet').textContent.includes('"expected":"automatic"');
+    await wait('.routePreview .check-in');
+    if(document.activeElement!==draft)throw Error('Lost focus when Copy became unavailable');
+    return [wasDisabled,focused,updated,send.disabled,draft.value,caller.value,callee.value];
+  });
+  assert.deepEqual(result,[true,true,true,true,'Keep my question','alpha','beta']);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM messages').get().n,0);
+});
+
 test('Ask keeps a scoped draft until the chosen peer can reach its listener',dashboardOptions,async t=>{
   const {db,base,server}=await board(t);
   const receiver={...connection(),me:'claude-desktop',kind:'receive'};
   registerConnection(db,receiver.me,true);
-  // Start listening after the first peer preview. Check again must fetch a new route.
+  // Start listening after the first peer preview, without another click.
   let slot,renew;
   server.prependListener('request',(req,res)=>{
     const {pathname,searchParams}=new URL(req.url,base);
@@ -290,10 +332,12 @@ test('Ask keeps a scoped draft until the chosen peer can reach its listener',das
     const group=option.parentElement.label;
     edit('#callee',option.value);edit('#newTitle','Route review');edit('#handoffBody','Which peer can send?');
     const owner=await blocked();
+    if(!q('#checkRoute'))throw Error('Owner cannot recheck the listener');
     edit('#caller','beta');
-    const peer=await blocked(), retry=await wait('#checkRoute');
-    if(!retry.getClientRects().length||retry.disabled||retry.textContent!=='Check again')throw Error('No visible retry');
-    retry.click();await wait('.routePreview .delivery.automatic');
+    const peer=await blocked();
+    q('#handoffBody').focus();
+    await wait('.routePreview .delivery.automatic');
+    if(document.activeElement!==q('#handoffBody'))throw Error('The live update moved focus');
     let copied;
     // Keep the copy action inside this disposable browser profile.
     Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{copied=text;}}});
