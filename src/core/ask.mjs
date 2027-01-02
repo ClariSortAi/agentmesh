@@ -41,7 +41,7 @@ function stableBinding(who) {
   return who.binding;
 }
 
-export function sendAsk(db, who, { to, body, title, community = 'general', key, expected }) {
+export function sendAsk(db, who, { to, body, title, community = 'general', key, expected }, poll) {
   const { me, binding, proven = false, sentVia } = who;
   assertOwner(db, me, proven);
   if (me !== OWNER) assertAgent(me);
@@ -63,8 +63,14 @@ export function sendAsk(db, who, { to, body, title, community = 'general', key, 
     }
     const route = routeFor(db, who, { to, community });
     if (route.status === 'blocked') throw new MeshError('forbidden', route.reason);
-    if (expected && route.status !== expected)
+    if (expected && route.status !== expected) {
+      if (poll && !poll.id && route.code === 'next_poll') return { paused: route.live.id };
       throw new MeshError('conflict', 'Delivery changed to ' + route.status + '. ' + route.reason + ' Check the route before sending.');
+    }
+    if (poll?.id && poll.id !== route.live?.id)
+      throw new MeshError('conflict', 'The listener changed. Check the route before sending.');
+    if (poll?.id && performance.now() >= poll.until)
+      throw new MeshError('conflict', 'The wait expired before sending.');
     const sent = post(db, me, { to, body, title, community, proven }, binding);
     const record = senderTransports.has(sentVia) ? { ...route, sentVia } : route;
     db.prepare('INSERT INTO direct_asks(request,sender,retry_key,fingerprint,route,live_id) VALUES(?,?,?,?,?,?)')
@@ -135,7 +141,24 @@ export async function answer(db, who, { id, received, wait_ms = 0 }, signal) {
 
 export async function ask(db, who, input, signal) {
   if (signal?.aborted) throw new MeshError('conflict', 'Request canceled before sending.');
-  const sent = sendAsk(db, who, input);
-  const wait_ms = input.wait_ms ?? (sent.route.status === 'automatic' ? 25000 : 0);
+  const start = performance.now(), budget = input.wait_ms ?? 25000;
+  const poll = input.expected === 'automatic' && budget > 0 && { until: start + Math.min(600, budget) };
+  let sent = sendAsk(db, who, input, poll);
+  if (sent.paused) {
+    // A client exchanging cursors may resume in a fraction of a second. Wait
+    // outside the transaction. Only the original slot may take this question.
+    poll.id = sent.paused;
+    while (performance.now() < poll.until) {
+      await delay(Math.min(50, poll.until - performance.now()), undefined, { signal }).catch(error => {
+        if (!signal?.aborted) throw error;
+      });
+      if (signal?.aborted) throw new MeshError('conflict', 'Request canceled before sending.');
+      const route = routeFor(db, who, input);
+      if (route.code !== 'next_poll' || route.live.id !== poll.id) break;
+    }
+    sent = sendAsk(db, who, input, poll);
+  }
+  const wait_ms = poll?.id ? Math.max(0, start + budget - performance.now())
+    : input.wait_ms ?? (sent.route.status === 'automatic' ? 25000 : 0);
   return { ...sent, ...await answer(db, who, { id: sent.id, wait_ms }, signal) };
 }

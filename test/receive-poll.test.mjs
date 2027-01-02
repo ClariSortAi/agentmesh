@@ -23,6 +23,67 @@ function setup(t) {
   return db;
 }
 
+test('a polling gap never queues, changes listeners or outlives the caller', async t => {
+  const db = setup(t);
+  const listen = options => askCall(db, client, 'agent_receive', { ...poll, ...options });
+  const send = (wait_ms, signal) => askCall(db, caller, 'agent_ask',
+    { ...question, key: 'review', expected: 'automatic', wait_ms }, signal);
+  const first = await listen();
+  await assert.rejects(send(0), /queued/);
+  await assert.rejects(send(25), /queued/);
+  const cancel = new AbortController();
+  const canceled = assert.rejects(send(5000, cancel.signal), /canceled/);
+  setTimeout(() => cancel.abort(), 10);
+  await canceled;
+
+  const lost = assert.rejects(send(5000), /listener changed/i);
+  await listen({ cursor: first.cursor, hold_ms: undefined });
+  const next = await listen();
+  const ready = listen({ cursor: next.cursor, wait_ms: 10000 });
+  await lost;
+  assert.equal(db.prepare('SELECT count(*) AS n FROM direct_asks').get().n, 0);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM wakes').get().n, 0);
+  const sent = send(0);
+  assert.equal((await ready).id, (await sent).id);
+});
+
+test('a returning poll gets just one automatic question, even on a concurrent retry', async t => {
+  const db = setup(t), input = { ...question, key: 'same', expected: 'automatic' };
+  const { cursor } = await askCall(db, client, 'agent_receive', poll);
+  const send = wait_ms => askCall(db, caller, 'agent_ask', { ...input, wait_ms });
+  const pending = Promise.all([send(500), send()]);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM direct_asks').get().n, 0);
+  const { id, receipt } = await askCall(db, client, 'agent_receive', { ...poll, cursor, wait_ms: 5000 });
+  await askCall(db, client, 'agent_request', { id, receipt });
+  const reply = await askCall(db, client, 'agent_reply', { id, receipt, body: 'Only POST.' });
+  const [first, retry] = await pending;
+  assert.equal(first.route.status, 'automatic');
+  assert.equal(first.route.live.id, cursor.split('.')[0]);
+  assert.equal(first.id, id);
+  assert.equal(retry.reply.id, reply.id);
+  assert.ok(first.reused || retry.reused);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM direct_asks').get().n, 1);
+});
+
+test('a returning listener cannot override access changes, a busy agent or a ready worker', async t => {
+  for (const reason of ['access', 'busy', 'worker']) {
+    const db = setup(t);
+    await askCall(db, client, 'agent_receive', poll);
+    const pending = askCall(db, caller, 'agent_ask', { ...question, expected: 'automatic' });
+    if (reason === 'access') {
+      db.prepare('INSERT INTO retired(agent,at,why) VALUES(?,?,?)').run(client.me, Date.now(), 'Disconnected');
+    } else if (reason === 'busy') {
+      claimWake(db, client.me, { hops: 1 });
+    } else {
+      const now = Date.now();
+      db.prepare("INSERT INTO agent_cards(name,harness,health,last_heartbeat) VALUES(?,'codex','ok',?)").run(client.me, now);
+      db.prepare('INSERT INTO work_workers(agent,at,confined,reply_confined) VALUES(?,?,0,1)').run(client.me, now);
+    }
+    await assert.rejects(pending, { access: /left the mesh/, busy: /working/, worker: /listener changed/i }[reason]);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM direct_asks').get().n, 0);
+  }
+});
+
 test('a private HTTP continuation reserves only one new question across calls', async t => {
   const db = setup(t), tokens = { reader: randomBytes(32).toString('hex') };
   const server = serveHub({ db }, { tokens, port: 0 });
