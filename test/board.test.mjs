@@ -978,6 +978,31 @@ test('direct requests and confirmed replies cross the board in opposite directio
   assert.equal((await read())[0].replied, undefined, 'a partial line cannot establish a return');
 });
 
+test('a local thread title leaves the live handoff on the same map',dashboardOptions,async t=>{
+  const {db,base,server}=await board(t);
+  post(db,'alpha',{to:'beta',body:'First question'});
+  // The second request arrives after the map opens. Its local subject comes
+  // from a separate owner read after the traffic feed has drawn the handoff.
+  function sendNext(req,res){
+    if(req.url!=='/api/threads')return;
+    server.off('request',sendNext);
+    res.once('finish',()=>post(db,'beta',{to:'alpha',title:'Delivery review',body:'Which route is ready?'}));
+  }
+  server.prependListener('request',sendNext);
+  const result=await inspectDashboard(base+'/#live',async()=>{
+    const network=document.querySelector('#meshRoutes');
+    const route=()=>network.querySelector('[data-from="beta"][data-to="alpha"]');
+    let first=route();
+    const observer=new MutationObserver(()=>{first??=route();});
+    observer.observe(network,{childList:true});
+    const title=()=>document.querySelector('#meshLog .netTopic')?.textContent;
+    for(let n=0;n<180&&title()!=='Delivery review';n++)await new Promise(r=>setTimeout(r,40));
+    observer.disconnect();
+    return [title(),!!first&&first===route()];
+  });
+  assert.deepEqual(result,['Delivery review',true]);
+});
+
 test('the map stays focused on participants even when discovery finds unrelated programs',dashboardOptions,async t=>{
   const now=Date.now(),{db,base,send}=await board(t,[],async()=>({
     agents:[{pid:101,started:now-50000,at:now-6000,harness:'codex',state:'running',spot:'unrelated',

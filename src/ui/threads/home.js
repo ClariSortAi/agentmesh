@@ -27,7 +27,14 @@ async function refreshTitles(changed) {
     if(next.some((x,i)=>x.title!==list[i]?.title)){
       list=next;drawList();
       if(atHome())renderAgents();
-      if(meshOpen())drawMesh();
+      // Replacing the SVG here cancels the handoff that just started.
+      if(meshOpen()){
+        const titles=new Map(next.map(item=>[item.id,item.title]));
+        for(const row of $('meshLog').querySelectorAll('[data-thread]')){
+          const topic=row.querySelector('.netTopic'),title=titles.get(row.dataset.thread)??'';
+          if(topic.textContent!==title)topic.textContent=title;
+        }
+      }
     }
   }
 }
