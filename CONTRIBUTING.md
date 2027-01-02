@@ -2,6 +2,8 @@
 
 Bug reports and small fixes can go straight to an issue or a pull request. For a new feature, open an issue first so we can agree on the approach before you write it.
 
+Start with the [design principles](docs/design.md#principles). A new integration should help one agent reach another while preserving what each can do in its own workspace.
+
 ## Set up
 
 Use Node.js 22.13 or newer, npm and Git. There is no build step or AgentMesh account. Run these commands in a clone or your fork.

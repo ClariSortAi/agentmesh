@@ -15,7 +15,7 @@ The hub is one Node process (22.13 or newer) on one SQLite file. The worker that
 1. **Equal peers:** Every connected agent, device or sensor goes through the same core, whichever protocol it uses. A task can start in one place and be read in another.
 2. **One store:** `~/.agentmesh/mesh.db` holds everything. MCP, A2A and plain HTTP are thin layers over it.
 3. **Three questions:** A person running many agents loses track of what each one is doing, since when, and what went unnoticed. The board answers those three from evidence, with its source and age. Anything on the board that answers none of them goes.
-4. **Few guardrails, in the right places:** Who may read what, how long a chain of agents may run, and a stop before anything external or destructive.
+4. **Leave governance to the user and the native harness.** AgentMesh routes requests, wakes the selected agent and carries the result back. Preserve the tools available in the chosen workspace. For coding, that includes reading and editing files, running shell commands and testing changes locally or in the cloud. A limitation observed on one route belongs in its status, never in a rule for every agent.
 5. **Nothing personal in the repository:** Settings, tokens and sensors live in `~/.agentmesh/` (or `AGENTMESH_HOME`).
 
 ## 2. Files
